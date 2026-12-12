@@ -1,0 +1,49 @@
+* { box-sizing: border-box }
+body { margin: 0; color: #172f36; background: #f5f7f8; font: 15px/1.5 system-ui, sans-serif }
+header { background: white; border-bottom: 1px solid #dfe5e6 }
+main, header .bar { width: min(1120px, 94%); margin: auto }
+header .bar { padding: 16px 0 }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+strong, h1, #search { margin-right: auto }
+strong { font-size: 19px; letter-spacing: -.5px }
+.mark, .primary { color: white; background: #12675e; border-color: transparent }
+.mark { padding: 4px 8px; border-radius: 9px; margin-right: 6px }
+h1 { font-size: 34px; letter-spacing: -1px; margin-block: 34px 22px }
+h2 { margin-top: 0 }
+button, input, select { font: inherit; color: inherit; background: white; border: 1px solid #cdd7db; border-radius: 8px; padding: 9px 13px }
+button { font-weight: 600; cursor: pointer }
+button:hover { background: #edf5f3 }
+.primary:hover { background: #095149 }
+button:disabled { opacity: .5; cursor: default }
+:focus-visible { outline: 3px solid #3e87ce; outline-offset: 2px }
+section, dialog { border: 1px solid #dfe5e6; border-radius: 14px; background: white; box-shadow: 0 3px 8px #152b3508 }
+section .bar { padding: 18px }
+#search { width: min(100%, 380px) }
+#revision, #count, small, th, #empty { color: #546571; font-size: 14px }
+.results { overflow: auto }
+table { border-collapse: collapse; width: 100%; text-align: left }
+td, th { padding: 14px 20px; border-top: 1px solid #e8edef; overflow-wrap: anywhere; min-width: 128px }
+th { background: #f7f9fa; font-weight: 600 }
+td button { padding: 0; color: #115c55; border: 0; text-align: left; overflow-wrap: anywhere }
+small { display: block }
+td span { display: inline-block; font-size: 13px; padding: 4px 10px; border-radius: 20px; background: #edf1f5; white-space: nowrap }
+.contacted { background: #e6ecff; color: #354e97 }
+.replied { background: #d7f4e3; color: #1d5b41 }
+#empty { padding: 55px 20px; text-align: center }
+dialog { width: min(620px, 96%); padding: 26px; color: inherit }
+dialog::backdrop { background: #12283166 }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px,100%), 1fr)); gap: 14px; align-items: end }
+#contacts .grid { padding-block: 14px; border-top: 1px solid #e8edef }
+label { font-size: 14px; font-weight: 600 }
+label input { display: block; width: 100%; margin-top: 4px; font-weight: 400 }
+dialog .bar { justify-content: flex-end; margin-top: 24px }
+#error, #status { overflow-wrap: anywhere }
+#error { color: #963821 }
+p:empty { margin: 0 }
+@media (max-width: 600px) {
+  h1 { width: 100%; margin-block: 16px 0 }
+  main > .bar { margin-bottom: 16px }
+  button { padding: 8px; font-size: 14px }
+  td, th { min-width: 110px; padding: 12px }
+}

@@ -15,3 +15,5 @@ HTTP: Host must be 127.0.0.1:<port> on every request, Origin must be http://127.
 GET /api/state does not expose the ledger	The ledger holds every command payload; the UI needs only crm and revision	tests/test_http.py	kept
 add_prospect is the only command shipped; id = P- + sha256(first email)[:12]	The log needs one real handler; a deterministic id keeps the command idempotent by content. PR 8 extends research rules	core/prospects.py	kept
 One worker implemented the PR	About 900 lines in a strict import chain codec -> model -> commands -> store -> http	git log 0cb5252..HEAD	kept
+HTTP answers 400 to deeply nested JSON and to a lone surrogate in a key, and queues 64 connections	Independent verifier made the server drop the connection with no reply (RecursionError; UnicodeEncodeError while echoing the key) and saw resets above 5 concurrent clients	tests/test_http.py hostile-body tests fail on 6b80fde and pass after	kept
+Independent verifier: all four predicate points VERIFIED	Fresh subagent with its own harnesses: 40 rounds x 6 processes, 450 random kill -9, curl Origin/Host variants against a real sdr serve	PR body Verification	kept

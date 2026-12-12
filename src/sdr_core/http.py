@@ -14,7 +14,8 @@ MAX_BODY = 1_000_000
 def _handler_for(store: Store) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def _respond(self, status: int, body: object) -> None:
-            payload = json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
+            # ASCII escapes keep a lone surrogate echoed from the request encodable.
+            payload = json.dumps(body, allow_nan=False).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(payload)))
@@ -79,6 +80,8 @@ def _handler_for(store: Store) -> type[BaseHTTPRequestHandler]:
                 executed = store.execute(body["revision"], Command.parse(body["command"]))
             except RevisionConflict as error:
                 return self._error(409, str(error))
+            except RecursionError:
+                return self._error(400, "body is nested too deeply")
             except ValueError as error:
                 return self._error(400, str(error))
             except (StoreCorrupt, OSError):
@@ -98,8 +101,12 @@ def _handler_for(store: Store) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class _Server(ThreadingHTTPServer):
+    request_queue_size = 64
+
+
 def make_server(store: Store, port: int = 0) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer(("127.0.0.1", port), _handler_for(store))
+    return _Server(("127.0.0.1", port), _handler_for(store))
 
 
 def serve(directory: Path, port: int) -> None:

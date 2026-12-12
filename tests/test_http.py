@@ -146,3 +146,29 @@ def test_oversize_body(server):
     response = connection.getresponse()
     assert response.status == 413
     connection.close()
+
+
+def post_raw(port, data):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
+    connection.request("POST", "/api/commands", data, headers)
+    response = connection.getresponse()
+    payload = json.loads(response.read())
+    connection.close()
+    return response.status, payload
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"[" * 200_000 + b"]" * 200_000,
+        b'{"revision": 0, "command": {"\\ud800": 1}}',
+    ],
+    ids=["deep-nesting", "lone-surrogate-key"],
+)
+def test_hostile_body_gets_a_400_not_a_dropped_connection(server, data):
+    store, port = server
+    status, payload = post_raw(port, data)
+    assert status == 400
+    assert payload["error"]
+    assert store.read().revision == 0

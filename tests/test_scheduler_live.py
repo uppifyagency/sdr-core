@@ -1,6 +1,6 @@
 """Install, read back and remove a real job; the system must end as it started.
 
-cron: Linux with crontab on PATH, when CI or SDR_SCHEDULER_LIVE=1 is set.
+cron: Linux, when CI or SDR_SCHEDULER_LIVE=1 is set; a missing crontab fails the test.
 launchd: macOS with SDR_SCHEDULER_LIVE=1.
 """
 
@@ -35,10 +35,12 @@ def _sdr_labels():
 
 
 @pytest.mark.skipif(
-    not (sys.platform == "linux" and shutil.which("crontab") and (LIVE or os.environ.get("CI"))),
-    reason="live cron test: Linux, crontab on PATH, CI or SDR_SCHEDULER_LIVE=1",
+    not (sys.platform == "linux" and (LIVE or os.environ.get("CI"))),
+    reason="live cron test: Linux with CI or SDR_SCHEDULER_LIVE=1",
 )
 def test_cron_live(tmp_path):
+    # On a CI runner a missing crontab must fail, not skip: this test is the Linux proof.
+    assert shutil.which("crontab"), "crontab is not on PATH"
     name, before = _name(), _crontab()
     cron = select_backend(name, "cron", tmp_path)
     try:

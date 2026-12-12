@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from sdr_core.adapters.scheduler.base import (
+    LOCKED,
     Backend,
     Job,
     SchedulerError,
@@ -23,6 +24,7 @@ from sdr_core.adapters.scheduler.base import (
     minutes,
     unwrap,
 )
+from sdr_core.adapters.scheduler.locked import decode_job, encode_job
 
 NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 MAX_EVERY = timedelta(days=31)
@@ -63,8 +65,10 @@ def render_task_xml(job: Job, start: datetime) -> str:
     ]:
         _add(settings, tag, value)
     _add(task, "Actions", Context="Author")
-    _add(task, "Actions/Exec/Command", job.command[0])
-    _add(task, "Actions/Exec/Arguments", subprocess.list2cmdline(job.command[1:]))
+    payload = encode_job(str(job.lockfile), str(job.log), job.argv)
+    args = subprocess.list2cmdline(["-I", str(LOCKED), "--job", payload])
+    _add(task, "Actions/Exec/Command", job.python)
+    _add(task, "Actions/Exec/Arguments", args)
     _add(task, "Actions/Exec/WorkingDirectory", str(job.workdir))
     ET.indent(task)
     body = ET.tostring(task, encoding="unicode")
@@ -116,7 +120,15 @@ def parse_task_xml(xml: str) -> tuple[timedelta, tuple[str, ...] | None]:
         raise SchedulerError(f"unexpected repetition interval {interval!r} in the task")
     command = task.findtext("t:Actions/t:Exec/t:Command", "", ns)
     arguments = task.findtext("t:Actions/t:Exec/t:Arguments", "", ns)
-    return timedelta(minutes=int(match[1])), unwrap([command, *split_cmdline(arguments)])
+    args = split_cmdline(arguments)
+    if len(args) == 4 and args[2] == "--job":
+        try:
+            argv = tuple(decode_job(args[3])[2])
+        except (ValueError, TypeError) as exc:
+            raise SchedulerError("invalid task payload") from exc
+    else:
+        argv = unwrap([command, *args])
+    return timedelta(minutes=int(match[1])), argv
 
 
 def _missing(result: subprocess.CompletedProcess[str]) -> bool:

@@ -4,7 +4,7 @@ import dataclasses
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import ClassVar
 from urllib.parse import urlsplit
@@ -170,8 +170,8 @@ class Research:
     angle: str
     material: str  # what they already publish that our work would build on, and where
     current_solution: str  # whether they already have what we sell, and where you looked
-    notes: Notes
     sources: tuple[str, ...]  # public pages the facts come from
+    notes: Notes | None = None  # incomplete snapshots must return to research
 
     def __post_init__(self) -> None:
         _chars("what_they_do", self.what_they_do, 40, 1500)
@@ -311,10 +311,22 @@ class Outreach:
 
 
 @dataclass(frozen=True)
+class ProspectingBlock:
+    market: str
+    day: date  # local date at admission, independent of later profile changes
+    region: str
+    prospect_ids: tuple[ProspectId, ...]
+    evidence: str
+    at: datetime
+    region_reason: str | None = None
+
+
+@dataclass(frozen=True)
 class CrmState:
     prospects: Mapping[ProspectId, Prospect] = field(default_factory=dict)
     messages: Mapping[MessageId, Message] = field(default_factory=dict)
     outbox: Mapping[OutreachId, Outreach] = field(default_factory=dict)
+    prospecting: tuple[ProspectingBlock, ...] = ()
 
     def __post_init__(self) -> None:
         for name, entries in (

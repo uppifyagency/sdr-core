@@ -13,7 +13,7 @@ companies you must not contact are in `context.md`, under the excluded companies
 
 `sdr queue` shows each open segment with its quota and the companies ready to contact
 (`ready`). Start where `ready` is lowest against the quota. A prospecting block names its
-market and a suggested segment: search the countries of that market.
+market, a region and a suggested segment. Search the suggested region first.
 
 Pick one signal from the segment's `signals`, or one of these:
 
@@ -50,11 +50,12 @@ name, guess it with a tool, buy it, or copy it from a social profile.
 
 Add each qualified company with `sdr add-prospect`: name, site, country, language, email,
 segment, the URL where you found the address, and the signal with its date. Add the
-contact's name and role if you have them. Skip unknown or off segments and avoid duplicates. A duplicate is not an error: move to the next company.
+contact's name and role if you have them. Skip unknown or off segments and avoid duplicates.
+If you find a duplicate, move on to the next company.
 
 When a prospecting block is done, record it with the region, sources and companies you
-added, even when you added none. If you changed the suggested region, explain why. If you could not do the block, leave it due and write the
-reason in the checkpoint.
+added, even when you added none. If you changed the suggested region, explain why.
+If you could not do the block, leave it due and write the reason in the checkpoint.
 
 ## How many
 

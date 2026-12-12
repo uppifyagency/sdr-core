@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="800" height="360" role="img" aria-labelledby="t d">
+<title id="t">Follow-ups stay in one thread</title>
+<desc id="d">A timeline marks day 0, 4 and 11; at each mark one more step appears in the same email thread, and the third says it is the last one.</desc>
+<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:var(--muted)"/></marker></defs>
+<style>
+svg{--bg:#F6F8FA;--surface:#FFFFFF;--ink:#1F2328;--muted:#57606A;--line:#D0D7DE;--brand:#5B4BDB;--brand-soft:#ECE9FF;--ok:#1A7F37;--ok-soft:#DAFBE1;--no:#CF222E;--no-soft:#FFEBE9;--wait:#9A6700;--wait-soft:#FFF8C5}
+@media (prefers-color-scheme:dark){svg{--bg:#0D1117;--surface:#161B22;--ink:#E6EDF3;--muted:#9198A1;--line:#3D444D;--brand:#A79BFF;--brand-soft:#2A2550;--ok:#3FB950;--ok-soft:#12361F;--no:#F85149;--no-soft:#3D1416;--wait:#D29922;--wait-soft:#3A2D0B}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--ink);font-size:14px}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+.h{font-size:20px;font-weight:650}.cap{fill:var(--muted)}.mu{fill:var(--muted)}.s12{font-size:12px}.s13{font-size:13px}.s15{font-size:15px}.b{font-weight:600}
+.bg{fill:var(--bg)}.card{fill:var(--surface);stroke:var(--line)}.model{fill:var(--brand-soft);stroke:var(--brand)}.br{fill:var(--brand)}
+.okb{fill:var(--ok-soft);stroke:var(--ok)}.nob{fill:var(--no-soft);stroke:var(--no)}.okt{fill:var(--ok)}.not{fill:var(--no)}
+.wire{stroke:var(--muted);stroke-width:1.5;fill:none}.ico{stroke:var(--bg);stroke-width:2.4;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.strike{stroke:var(--no);stroke-width:2.5}.tok{fill:var(--brand);opacity:0}
+@keyframes k1{0%,2%{opacity:0;transform:translate(0px,6px)}7%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k1{animation:k1 8s ease-in-out infinite}
+@keyframes k2{0%,30%{opacity:0;transform:translate(0px,6px)}35%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k2{animation:k2 8s ease-in-out infinite}
+@keyframes k3{0%,62%{opacity:0;transform:translate(0px,6px)}67%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k3{animation:k3 8s ease-in-out infinite}
+@keyframes k4{0%,22%{opacity:0}27%,93%{opacity:1}99%,100%{opacity:0}}.k4{animation:k4 8s ease-in-out infinite}
+@keyframes k5{0%,52%{opacity:0}57%,93%{opacity:1}99%,100%{opacity:0}}.k5{animation:k5 8s ease-in-out infinite}
+@keyframes k6{0%,2%{opacity:0;transform:translate(0px,0px)}3%{opacity:1}2%{transform:translate(0px,0px)}8%{transform:translate(0px,0px)}28%{transform:translate(232px,0px)}36%{transform:translate(232px,0px)}60%{transform:translate(638px,0px)}61%{opacity:1}63%,100%{opacity:0;transform:translate(638px,0px)}}.k6{animation:k6 8s ease-in-out infinite}
+@keyframes k7{0%,6%{opacity:0;transform:translate(0px,10px)}11%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k7{animation:k7 8s ease-in-out infinite}
+@keyframes k8{0%,34%{opacity:0;transform:translate(0px,10px)}39%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k8{animation:k8 8s ease-in-out infinite}
+@keyframes k9{0%,66%{opacity:0;transform:translate(0px,10px)}71%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k9{animation:k9 8s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="800" height="360" rx="16" class="bg"/>
+<text x="28" y="44" class="h">Follow-ups stay in one thread</text>
+<text x="28" y="68" class="cap">Three steps: day 0, day 4 and day 11 after the first send. A reply stops the rest.</text>
+<path d="M60 122H740" style="stroke:var(--line);stroke-width:3"/>
+<g class="k1"><circle cx="60" cy="122" r="7" class="br"/><text x="60" y="106" class="m s13 b" text-anchor="middle">day 0</text></g>
+<g class="k2"><circle cx="292" cy="122" r="7" class="br"/><text x="292" y="106" class="m s13 b" text-anchor="middle">day 4</text></g>
+<g class="k3"><circle cx="698" cy="122" r="7" class="br"/><text x="698" y="106" class="m s13 b" text-anchor="middle">day 11</text></g>
+<g class="k4"><text x="176" y="146" class="mu s13" text-anchor="middle">+4 days</text></g>
+<g class="k5"><text x="495" y="146" class="mu s13" text-anchor="middle">+7 days</text></g>
+<circle cx="60" cy="122" r="5" style="fill:var(--surface);stroke:var(--brand);stroke-width:3" class="tok k6"/>
+<rect x="28" y="160" width="744" height="184" rx="4" class="card"/>
+<text x="48" y="184" class="m s13 mu">Thread with dana@northwind.example</text>
+<g class="k7"><rect x="48" y="194" width="704" height="36" rx="4" class="card"/><circle cx="58" cy="212" r="4" class="br"/><text x="74" y="217" class="m s13 b">Step 1</text><text x="134" y="217" class="m s13 mu">day 0</text><text x="206" y="217">Your onboarding process</text><circle cx="480" cy="212" r="8" class="okt"/><path d="M475.5 212.5l3 3l6-6.5" class="ico"/><text x="496" y="217" class="s13 mu">sent</text></g>
+<g class="k8"><path d="M58 228V236" style="stroke:var(--line);stroke-width:2"/><rect x="48" y="236" width="704" height="36" rx="4" class="card"/><circle cx="58" cy="254" r="4" class="br"/><text x="74" y="259" class="m s13 b">Step 2</text><text x="134" y="259" class="m s13 mu">day 4</text><text x="206" y="259">Re: Your onboarding process</text><circle cx="480" cy="254" r="8" class="okt"/><path d="M475.5 254.5l3 3l6-6.5" class="ico"/><text x="496" y="259" class="s13 mu">sent</text></g>
+<g class="k9"><path d="M58 270V278" style="stroke:var(--line);stroke-width:2"/><rect x="48" y="278" width="704" height="36" rx="4" class="card"/><circle cx="58" cy="296" r="4" class="br"/><text x="74" y="301" class="m s13 b">Step 3</text><text x="134" y="301" class="m s13 mu">day 11</text><text x="206" y="301">Re: Your onboarding process</text><rect x="470" y="285" width="92" height="22" rx="11" style="fill:var(--surface);stroke:var(--ink)"/><text x="516" y="300" class="s12 b" text-anchor="middle">last email</text><text x="574" y="301" class="s13 mu">says it is the last one</text></g>
+<circle cx="56" cy="325" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.6"/><path d="M56 321v4h3" style="fill:none;stroke:var(--muted);stroke-width:1.6;stroke-linecap:round"/>
+<text x="72" y="330" class="s13 mu">Steps only go out Mon-Fri 09:00-19:00.</text>
+</svg>

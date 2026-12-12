@@ -1,0 +1,20 @@
+{
+  "id": "workspaces",
+  "name": "Coworking spaces and hotel rooms where people meet",
+  "description": "Coworking spaces, small offices with an open floor, and hotels with a breakfast or meeting room.",
+  "status": "active",
+  "quota": 0.4,
+  "countries": ["IT", "DE", "FR", "ES", "AT", "CH", "NL", "US"],
+  "languages": ["it", "en", "de", "fr", "es"],
+  "service": "Floor fix",
+  "roles": ["founder", "community manager", "office manager", "hotel manager"],
+  "problem": "Calls and conversations carry across the room, and people book a meeting room just to make a phone call.",
+  "signals": [
+    "a new floor or a new location announced with a date",
+    "a job post for a community or office manager",
+    "a renovated breakfast or meeting room"
+  ],
+  "sources": ["the company's own site", "job boards", "press releases"],
+  "disqualifiers": ["companies that sell acoustic products themselves"],
+  "proofs": ["spazio-fornace", "hotel-le-rondini"]
+}

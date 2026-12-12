@@ -25,6 +25,9 @@ Repository = "https://github.com/uppifyagency/sdr-core"
 [tool.setuptools.dynamic]
 version = { attr = "sdr_core.__version__" }
 
+[tool.setuptools.package-data]
+sdr_core = ["skills/*.md", "skills/*/*.md", "skills/*/references/*.md"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

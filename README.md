@@ -8,7 +8,10 @@ Suppose a restaurant asks to stop hearing from you while a follow-up is waiting.
 Once the CRM records the opt-out, it can refuse the send even if the agent still
 has the old draft.
 
-![Of four proposed emails, only one gets a reservation. The others miss the sending window, target a blocked address or exceed the daily cap.](assets/features/rules-in-code.svg)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/rules-in-code.svg">
+  <img src="assets/static/rules-in-code.svg" alt="Of four proposed emails, only one gets a reservation. The others miss the sending window, target a blocked address or exceed the daily cap.">
+</picture>
 
 ## Quickstart
 
@@ -66,7 +69,10 @@ examples for a particular setup.
 Handle replies that need the agent before starting outreach. Research can fill
 a quiet period. The owner can pause new runs.
 
-![Each run picks one lane in priority order, replies, outreach or research. A paused run starts none.](assets/features/lanes.svg)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/lanes.svg">
+  <img src="assets/static/lanes.svg" alt="Each run picks one lane in priority order, replies, outreach or research. A paused run starts none.">
+</picture>
 
 ### Decide which rooms are a fit
 
@@ -74,35 +80,50 @@ Corvino scores five signals, including visible rooms and evidence of an acoustic
 problem. Under its [scoring rules](profiles/corvino-labs/dossier.toml), a restaurant
 with no room photos drops to tier C regardless of its total.
 
-![A score of eight out of ten lands in tier A. Only tiers A and B pass the research gate.](assets/features/research-dossier.svg)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/research-dossier.svg">
+  <img src="assets/static/research-dossier.svg" alt="A score of eight out of ten lands in tier A. Only tiers A and B pass the research gate.">
+</picture>
 
 ### Keep follow-ups in context
 
 A restaurant can read the original proposal and both reminders in one thread.
 The final message tells the reader the sequence ends there.
 
-![Three steps share a thread on days 0, 4 and 11. The third is the last contact.](assets/features/sequence.svg)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/sequence.svg">
+  <img src="assets/static/sequence.svg" alt="Three steps share a thread on days 0, 4 and 11. The third is the last contact.">
+</picture>
 
 ### Space out sends
 
 A daily allowance can grow over time. A separate burst limit makes a fifth
 message wait even when the daily allowance has room.
 
-![The daily cap rises from 15 to 40. Four reservations in ten minutes delay the fifth until 10:10.](assets/features/send-caps.svg)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/send-caps.svg">
+  <img src="assets/static/send-caps.svg" alt="The daily cap rises from 15 to 40. Four reservations in ten minutes delay the fifth until 10:10.">
+</picture>
 
 ### Act on a refusal
 
 When the CRM records a removal request, it suppresses the address, stops
 pending steps and closes the open deal as lost.
 
-![A later draft for the same address is blocked after the recipient asks to be removed.](assets/features/opt-out.svg)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/opt-out.svg">
+  <img src="assets/static/opt-out.svg" alt="A later draft for the same address is blocked after the recipient asks to be removed.">
+</picture>
 
 ### Track an interested prospect
 
 A request for a quote belongs with the owner. Track the offer and the next
 reminder. If the conversation goes quiet, the deal can move into nurture.
 
-![After reminders at three and eight working days, the deal enters nurture for 90 days. A new message returns it to discovery.](assets/features/deal-states.svg)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/deal-states.svg">
+  <img src="assets/static/deal-states.svg" alt="After reminders at three and eight working days, the deal enters nurture for 90 days. A new message returns it to discovery.">
+</picture>
 
 ### Compare drafts offline
 
@@ -110,7 +131,10 @@ Use the [blind benchmark](bench/README.md) to compare saved drafts for the same
 prospect. A reviewer sees only the subject and body before choosing. The
 benchmark neither calls a model nor sends mail.
 
-![Two drafts appear in random order as A and B. The key reveals their origins after the vote.](assets/features/blind-bench.svg)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/blind-bench.svg">
+  <img src="assets/static/blind-bench.svg" alt="Two drafts appear in random order as A and B. The key reveals their origins after the vote.">
+</picture>
 
 ## Development
 

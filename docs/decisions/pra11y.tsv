@@ -1,0 +1,4 @@
+when	what	why	evidence	result
+2026-12-12	Select animation in the page with picture	Chromium 148 page emulation did not reach SVGs embedded via img. The browser-wide reduced-motion flag did stop them. No OS setting was tested.	Before, 8/8 moved with emulated reduce and 0/8 with the browser flag. With picture, 0/8 moved under emulated reduce and 8/8 with no-preference.	verified
+2026-12-12	Generate static SVGs from the original base styles	Retain the complete diagram, hidden alternate labels and both palettes even without source support	16/16 pixel matches against standalone originals rendered with reduce in light and dark. Removing source selected 8/8 static images.	verified
+2026-12-12	Keep all images in view during frame checks	Chromium suspended offscreen SVGs. Only 3/8 moved in the first desktop control.	assets/check_motion.py samples 0.3, 1.6, 3.2 and 6.4 seconds at 1024 and 390 CSS pixels in both themes. Logo stable throughout.	verified

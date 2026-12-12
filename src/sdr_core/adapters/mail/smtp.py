@@ -11,6 +11,7 @@ import email.policy
 import smtplib
 import ssl
 from collections.abc import Callable
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +29,10 @@ class SmtpConfig:
     password: Secret
     cafile: Path | None = None  # extra trust anchor, for tests against a local server
     timeout: float = 30
+
+    def __post_init__(self) -> None:
+        if self.security not in ("starttls", "ssl"):
+            raise ValueError("SMTP requires starttls or ssl")
 
 
 def _now() -> datetime:
@@ -60,7 +65,7 @@ class SmtpSender:
                 )
             else:
                 smtp = smtplib.SMTP(config.host, config.port, timeout=config.timeout)
-            with smtp:
+            with closing(smtp):
                 if config.security == "starttls":
                     smtp.starttls(context=context)  # raises when the server does not offer it
                 smtp.login(config.username, password)
@@ -73,7 +78,12 @@ class SmtpSender:
                 code, reply = smtp.rcpt(msg.to)
                 if code not in (250, 251):
                     raise smtplib.SMTPRecipientsRefused({msg.to: (code, reply)})
-                code, reply = smtp.data(data)  # raises SMTPDataError unless the server says 250
+                code, reply = smtp.data(data)
+                if code != 250:
+                    raise smtplib.SMTPDataError(code, reply)
+                # The server already accepted DATA. A failed QUIT cannot undo it.
+                with suppress(OSError):
+                    smtp.quit()
         except ssl.SSLCertVerificationError as error:
             raise TlsCheckFailed(
                 f"TLS certificate of {config.host}:{config.port} failed verification: "
@@ -85,7 +95,7 @@ class SmtpSender:
                 f"{redact(_describe(error), *secrets)}"
             ) from None
         receipt = SendReceipt(
-            provider_id=f"{code} {reply.decode('utf-8', 'replace')}",
+            provider_id=redact(f"{code} {reply.decode('utf-8', 'replace')}", *secrets),
             thread_id=msg.thread.thread_id if msg.thread else msg.message_id,
             message_id=msg.message_id,
             accepted_at=now,

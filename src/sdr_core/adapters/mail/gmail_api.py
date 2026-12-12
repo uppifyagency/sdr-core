@@ -17,12 +17,11 @@ import base64
 import json
 import logging
 import ssl
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from typing import Any
 
@@ -33,13 +32,10 @@ from .base import (
     PreparedMessage,
     Secret,
     SendReceipt,
-    redact,
     to_mime,
 )
 
 log = logging.getLogger(__name__)
-
-ERROR_BODY_LIMIT = 300
 
 
 @dataclass(frozen=True)
@@ -108,7 +104,6 @@ class GmailApiSender:
         self._context = ssl.create_default_context(cafile=config.cafile)
         self._credential: Credential | None = None
         self._access: str | None = None
-        self._issued: list[str] = []  # every access token held so far, to redact
         self._receipts: dict[str, SendReceipt] = {}
 
     def send(self, msg: PreparedMessage) -> SendReceipt:
@@ -123,12 +118,7 @@ class GmailApiSender:
         sent = self._api("POST", f"/gmail/v1/users/{user}/messages/send", request)
         provider_id, thread_id = _text(sent, "id"), _text(sent, "threadId")
         if msg.thread and thread_id != msg.thread.thread_id:
-            log.warning(
-                "Gmail put message %s in thread %s, not in the requested thread %s",
-                provider_id,
-                thread_id,
-                msg.thread.thread_id,
-            )
+            log.warning("Gmail assigned a different thread than requested")
         receipt = SendReceipt(
             provider_id, thread_id, self._stored_message_id(msg, provider_id), now
         )
@@ -145,8 +135,7 @@ class GmailApiSender:
         try:
             stored = self._api("GET", path)
         except MailError as error:
-            log.warning("cannot read back the Message-ID of %s, keeping the sent one: %s",
-                        provider_id, error)  # fmt: skip
+            log.warning("cannot read back Message-ID, keeping the sent one: %s", error)
             return msg.message_id
         payload = stored.get("payload")
         headers = payload.get("headers") if isinstance(payload, dict) else None
@@ -158,7 +147,7 @@ class GmailApiSender:
                 and MESSAGE_ID.fullmatch(header["value"].strip())
             ):
                 return MessageId(header["value"].strip())
-        log.warning("Gmail returned no Message-ID for %s, keeping the sent one", provider_id)
+        log.warning("Gmail returned no Message-ID, keeping the sent one")
         return msg.message_id
 
     def _api(self, method: str, path: str, body: dict[str, str] | None = None) -> dict[str, Any]:
@@ -174,9 +163,7 @@ class GmailApiSender:
                 continue
             break
         if status >= 400:
-            raise MailError(
-                f"Gmail API {method} {path.split('?')[0]} failed: {self._why(status, reply)}"
-            )
+            raise MailError(f"Gmail API {method} failed: HTTP {status}")
         return self._json(reply, "Gmail API")
 
     def _token(self) -> str:
@@ -191,7 +178,6 @@ class GmailApiSender:
         if self._access is None:
             assert isinstance(self._credential, RefreshGrant)
             self._access = self._refresh(self._credential)
-            self._issued.append(self._access)
         return self._access
 
     def _refresh(self, grant: RefreshGrant) -> str:
@@ -206,7 +192,7 @@ class GmailApiSender:
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         status, reply = self._http("POST", grant.token_uri, form, headers)
         if status >= 400:
-            raise MailError(f"Gmail token refresh failed: {self._why(status, reply)}")
+            raise MailError(f"Gmail token refresh failed: HTTP {status}")
         token = self._json(reply, "Gmail token endpoint").get("access_token")
         if not isinstance(token, str) or not token:
             raise MailError("Gmail token endpoint returned no access_token")
@@ -215,31 +201,24 @@ class GmailApiSender:
     def _http(
         self, method: str, url: str, data: bytes | None, headers: dict[str, str]
     ) -> tuple[int, bytes]:
-        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        endpoint = urllib.parse.urlsplit(url)
+        if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None:
+            raise MailError("Gmail endpoints require HTTPS without embedded credentials")
+        # Never forward an Authorization header or a refresh grant through a redirect.
+        conn = HTTPSConnection(
+            endpoint.hostname, endpoint.port, timeout=self._config.timeout, context=self._context
+        )
         try:
-            with urllib.request.urlopen(
-                request, timeout=self._config.timeout, context=self._context
-            ) as response:
-                return response.status, response.read()
-        except urllib.error.HTTPError as error:
-            return error.code, error.read()
-        except (urllib.error.URLError, OSError) as error:
-            reason = getattr(error, "reason", error)
-            raise MailError(f"cannot reach {urllib.parse.urlsplit(url).netloc}: "
-                            f"{redact(str(reason), *self._secrets())}") from None  # fmt: skip
-
-    def _why(self, status: int, reply: bytes) -> str:
-        text = redact(reply.decode("utf-8", "replace"), *self._secrets())
-        return f"HTTP {status}: {text[:ERROR_BODY_LIMIT]}"
-
-    def _secrets(self) -> list[str]:
-        found = [self._access or "", *self._issued]
-        if isinstance(self._credential, AccessToken):
-            found.append(self._credential.token)
-        elif isinstance(self._credential, RefreshGrant):
-            grant = self._credential
-            found += [grant.access_token or "", grant.refresh_token, grant.client_secret]
-        return [form for s in found if s for form in (s, urllib.parse.quote_plus(s))]
+            target = urllib.parse.urlunsplit(("", "", endpoint.path, endpoint.query, ""))
+            conn.request(method, target, body=data, headers=headers)
+            response = conn.getresponse()
+            if 300 <= response.status < 400:
+                raise MailError("Gmail endpoint redirected the request")
+            return response.status, response.read()
+        except (HTTPException, OSError, ValueError):
+            raise MailError("Gmail HTTPS request failed") from None
+        finally:
+            conn.close()
 
     def _json(self, reply: bytes, what: str) -> dict[str, Any]:
         try:

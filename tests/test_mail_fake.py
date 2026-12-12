@@ -40,7 +40,7 @@ def test_replies_stay_in_the_thread_of_the_first_step() -> None:
     r1 = mail.send(step(1))
     t2 = ThreadRef.after(r1)
     r2 = mail.send(step(2, t2))
-    r3 = mail.send(step(3, ThreadRef.after(r2, t2)))
+    r3 = mail.send(step(3, t2))
     other = mail.send(PreparedMessage(AGENT, LEAD, "Altro", "x", MessageId("<o@sender.example>")))
     assert r1.thread_id == r2.thread_id == r3.thread_id != other.thread_id
 
@@ -51,8 +51,8 @@ def test_replies_stay_in_the_thread_of_the_first_step() -> None:
         "<step3@sender.example>",
         "<o@sender.example>",
     ]
-    assert sent[2].in_reply_to == "<step2@sender.example>"
-    assert sent[2].references == ("<step1@sender.example>", "<step2@sender.example>")
+    assert sent[2].in_reply_to == "<step1@sender.example>"
+    assert sent[2].references == ("<step1@sender.example>",)
     assert sent[2].subject == "Re: Offerta"
 
 

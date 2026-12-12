@@ -96,10 +96,9 @@ class ThreadRef:
     references: tuple[MessageId, ...]
 
     @staticmethod
-    def after(receipt: SendReceipt, prior: ThreadRef | None = None) -> ThreadRef:
-        """The thread for the next step, following the message that receipt confirms."""
-        chain = prior.references if prior else ()
-        return ThreadRef(receipt.thread_id, receipt.message_id, (*chain, receipt.message_id))
+    def after(first: SendReceipt) -> ThreadRef:
+        """Reuse the first receipt for every follow-up, including step three."""
+        return ThreadRef(first.thread_id, first.message_id, (first.message_id,))
 
 
 @dataclass(frozen=True)

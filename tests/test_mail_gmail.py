@@ -169,18 +169,18 @@ def test_three_steps_stay_in_one_gmail_thread(gmail, tls_cert, monkeypatch) -> N
     r1 = mail.send(step(1))
     t2 = ThreadRef.after(r1)
     r2 = mail.send(step(2, t2))
-    r3 = mail.send(step(3, ThreadRef.after(r2, t2)))
+    r3 = mail.send(step(3, t2))
 
     posts = send_requests(gmail)
     assert "threadId" not in posts[0].body
     two, three = sent_mime(posts[1]), sent_mime(posts[2])
     assert two["In-Reply-To"] == r1.message_id == "<step1@sender.example>"
-    assert r1.message_id in two["References"].split()
+    assert two["References"].split() == [r1.message_id]
     assert two["Subject"] == "Re: Offerta"
     assert posts[1].body["threadId"] == r1.thread_id
     assert r2.thread_id == r1.thread_id
-    assert three["In-Reply-To"] == r2.message_id
-    assert three["References"].split() == [r1.message_id, r2.message_id]
+    assert three["In-Reply-To"] == r1.message_id
+    assert three["References"].split() == [r1.message_id]
     assert posts[2].body["threadId"] == r1.thread_id
     assert r3.thread_id == r1.thread_id
 
@@ -270,7 +270,7 @@ def test_no_credential_leaks_when_the_server_echoes_it(
     for text in (str(raised.value), caplog.text, out, err):
         for secret in secrets:
             assert secret not in text
-    assert "[redacted]" in str(raised.value)
+    assert "HTTP" in str(raised.value) and "authorization" not in str(raised.value)
 
 
 @pytest.mark.parametrize(
@@ -282,3 +282,25 @@ def test_a_malformed_credential_is_a_clear_error(gmail, tls_cert, monkeypatch, v
     with pytest.raises(MailError, match="Gmail credential"):
         mail.send(step(1))
     assert gmail.requests == []
+
+
+def test_access_token_from_file(gmail, tls_cert, tmp_path):
+    token_file = tmp_path / "access-token"
+    token_file.write_text(TOKEN + "\n")
+    config = GmailConfig(Secret(file=token_file), api_base=gmail.base, cafile=tls_cert.cert)
+    assert GmailApiSender(config).send(step(1)).provider_id == "id-1"
+    assert send_requests(gmail)[0].headers["Authorization"] == f"Bearer {TOKEN}"
+
+
+def test_no_credentials_over_plain_http(gmail, tls_cert, monkeypatch):
+    gmail.base = gmail.base.replace("https:", "http:")
+    with pytest.raises(MailError, match="HTTPS"):
+        sender(gmail, tls_cert, monkeypatch, TOKEN).send(step(1))
+    assert not gmail.requests
+
+
+def test_redirect_does_not_repeat_send(gmail, tls_cert, monkeypatch):
+    gmail.fail_status = 302
+    with pytest.raises(MailError, match="redirect"):
+        sender(gmail, tls_cert, monkeypatch, TOKEN).send(step(1))
+    assert len(gmail.requests) == 1

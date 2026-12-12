@@ -39,6 +39,7 @@ class FakeSmtp:
         self.security, self.context, self.accept_auth = security, context, accept_auth
         self.log: list[str] = []
         self.messages: list[bytes] = []
+        self.reject_data = False
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.listener.settimeout(0.05)
         self.port = self.listener.getsockname()[1]
@@ -116,6 +117,9 @@ class FakeSmtp:
                 lines = []
                 while (data_line := reader.readline()) != b".\r\n":
                     lines.append(data_line[1:] if data_line.startswith(b"..") else data_line)
+                if self.reject_data:
+                    reply("550 rejected")
+                    continue
                 self.messages.append(b"".join(lines))
                 reply(f"250 2.0.0 Ok: queued as FAKE{len(self.messages)}")
             elif verb == "QUIT":
@@ -167,6 +171,10 @@ def test_step_two_replies_in_the_thread_of_step_one(server, tls_cert, monkeypatc
     r1 = mail.send(step(1))
     r2 = mail.send(step(2, ThreadRef.after(r1)))
 
+    r3 = mail.send(step(3, ThreadRef.after(r1)))
+    three = parsed(server.messages[2])
+    assert three["In-Reply-To"] == three["References"] == r1.message_id
+    assert r3.thread_id == r1.thread_id
     assert r1.thread_id == r1.message_id == "<step1@sender.example>"
     assert r2.thread_id == r1.thread_id
     assert r1.provider_id == "250 2.0.0 Ok: queued as FAKE1"
@@ -211,3 +219,18 @@ def test_the_password_never_leaks_when_auth_is_rejected(
         assert encoded not in text
     assert "535" in str(raised.value) and "[redacted]" in str(raised.value)
     assert server.messages == []
+
+
+def test_rejected_data_does_not_create_a_receipt(server, tls_cert, monkeypatch):
+    mail = sender(server, monkeypatch, tls_cert.cert)
+    server.reject_data = True
+    with pytest.raises(MailError, match="550"):
+        mail.send(step(1))
+    server.reject_data = False
+    assert mail.send(step(1)).provider_id.startswith("250 ")
+    assert len(server.messages) == 1
+
+
+def test_unknown_security_mode_is_rejected_before_login():
+    with pytest.raises(ValueError, match="starttls"):
+        SmtpConfig("smtp.example", 587, "typo", AGENT, Secret(env=ENV))

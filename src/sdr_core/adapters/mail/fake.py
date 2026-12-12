@@ -113,6 +113,10 @@ class FakeMailbox:
         )
         return self._folders.setdefault((mailbox, folder), _Folder()).append(message)
 
+    def ensure_folder(self, mailbox: MailboxId, folder: str) -> None:
+        """Create an empty folder for a rehearsal without inventing a message."""
+        self._folders.setdefault((mailbox, folder), _Folder())
+
     def reset_uid_validity(self, mailbox: MailboxId, folder: str) -> None:
         """A new UIDVALIDITY with the messages renumbered: old cursors no longer apply."""
         old = self._folder(mailbox, folder)

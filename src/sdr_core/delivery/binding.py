@@ -43,6 +43,9 @@ class MailBinding:
         if isinstance(outbound, FakeMailbox):
             if self._sources:
                 raise ValueError("fake mail cannot use IMAP")
+            for mailbox in self.monitored:
+                outbound.ensure_folder(mailbox, "INBOX")
+            outbound.ensure_folder(self.sender, "Sent")
             self._sources = dict.fromkeys(self.monitored, outbound)
             self._transport = outbound
         elif isinstance(outbound, GmailConfig):

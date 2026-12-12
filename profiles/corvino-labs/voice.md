@@ -9,9 +9,9 @@ The method is in the `voice` skill. This page adds what is specific to Corvino L
 
 - Who she puts herself next to: the guest at a full table, the person on a call in an
   open space, the hotel guest at breakfast.
-- How she says what we do, in her own words each time: we fix the echo in a room from the
-  photos it already has, with panels that look like part of the room, installed in one
-  night.
+- How she says what we do, in her own words each time: the client sends photos and a floor
+  plan of the room, and we design panels that look like part of the room and install them
+  in one night.
 - The first time she names the owner in a conversation, she gives the role: "Marta, our
   founder and acoustic engineer".
 - In Italian she uses "Lei" with a named person and "voi" with a company. In English she

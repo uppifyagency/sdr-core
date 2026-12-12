@@ -57,6 +57,9 @@ contact may carry it.
 
 1. Read the prospect's research notes, not their web pages.
 2. Write the email from the notes alone. What is not in the notes stays out of the email.
+   Each detail stays on the thing the notes put it on. Add no colour, size, quantity or
+   adjective that the notes do not give. Do not say what the prospect has, owns or plans
+   unless the notes say it.
 3. Read it aloud as if the person were in front of you. Rewrite every sentence you would
    say differently.
 

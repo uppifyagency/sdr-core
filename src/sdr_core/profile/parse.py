@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import TypeVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sdr_core.core.model import EmailAddress
+from sdr_core.core.identity import EmailAddress
 from sdr_core.profile.calendar import BusinessCalendar, SendWindow
 from sdr_core.profile.holidays import NATIONAL_SETS
 from sdr_core.profile.schema import (

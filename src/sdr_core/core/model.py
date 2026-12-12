@@ -16,22 +16,9 @@ if TYPE_CHECKING:
     from sdr_core.profile.calendar import BusinessCalendar
     from sdr_core.profile.schema import Profile
 
-
-class Id(str):
-    PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,199}")
-
-    def __new__(cls, value: str) -> "Id":
-        if not isinstance(value, str) or not cls.PATTERN.fullmatch(value):
-            raise ValueError(f"invalid {cls.__name__}: {value!r}")
-        return super().__new__(cls, value)
-
-
-class ProspectId(Id):
-    pass
-
-
-class MessageId(Id):
-    pass
+from sdr_core.core.deals import Deal
+from sdr_core.core.experiment_types import Experiment
+from sdr_core.core.identity import EmailAddress, Id, MessageId, ProspectId
 
 
 class OutreachId(Id):
@@ -60,16 +47,6 @@ class CommandRejected(ValueError):
 
 class CommandIdReused(CommandRejected):
     pass
-
-
-class EmailAddress(str):
-    PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
-
-    def __new__(cls, value: str) -> "EmailAddress":
-        normalized = value.strip().lower() if isinstance(value, str) else ""
-        if not cls.PATTERN.fullmatch(normalized):
-            raise ValueError(f"invalid email address: {value!r}")
-        return super().__new__(cls, normalized)
 
 
 class Stage(StrEnum):
@@ -319,6 +296,10 @@ class Outreach:
     thread_id: ThreadId | None = None
     receipt: Receipt | None = None
     farewell: str | None = None
+
+    labels: Mapping[str, str] = field(default_factory=dict)
+    arms: Mapping[str, str] = field(default_factory=dict)
+    outside_experiment: str | None = None
 
     def advance(self, to: OutreachStatus) -> "Outreach":
         if to not in TRANSITIONS[self.status]:
@@ -581,6 +562,13 @@ def _calendar(policy: SendingPolicy) -> "BusinessCalendar":
 
 
 @dataclass(frozen=True)
+class Parked:
+    reason: str
+    until: date
+    at: datetime
+
+
+@dataclass(frozen=True)
 class CrmState:
     prospects: Mapping[ProspectId, Prospect] = field(default_factory=dict)
     messages: Mapping[MessageId, Message] = field(default_factory=dict)
@@ -592,6 +580,10 @@ class CrmState:
     policy: SendingPolicy | None = None
     mailbox_synced_at: datetime | None = None
     follow_up_pause: FollowUpPause | None = None
+    experiments: tuple[Experiment, ...] = ()
+    deals: Mapping[ProspectId, Deal] = field(default_factory=dict)
+    parked: Mapping[ProspectId, Parked] = field(default_factory=dict)
+    report_days: tuple[date, ...] = ()
 
     def __post_init__(self) -> None:
         keyed: tuple[tuple[str, Mapping[str, object], str], ...] = (

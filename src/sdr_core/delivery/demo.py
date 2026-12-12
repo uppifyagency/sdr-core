@@ -40,21 +40,32 @@ class DemoRuntime(RehearsalRuntime):
         return super().run(expected, workdir, timeout, effort)
 
 
+def _copy(**payload) -> RunResult:
+    return RunResult(0, json.dumps({"type": "prepare_step", "payload": payload}))
+
+
+class OfflineRuntime(FakeRuntime):
+    """Match only the three fictional example briefs. Other work needs a local draft."""
+
+    def run(self, prompt, workdir, timeout, effort=None):
+        first = super().run(prompt, workdir, timeout, effort)
+        if prompt == Brief(NOTES, "en", 1, False, LABELS).prompt():
+            return first
+        if prompt == Brief(NOTES, "en", 2, False, {}).prompt():
+            return _copy(body="Could I send a sketch showing where panels fit below the vault?")
+        if prompt == Brief(NOTES, "en", 3, True, {}).prompt():
+            farewell = "This is my last note about the dining room."
+            return _copy(body=farewell + " Thank you for your time.", farewell=farewell)
+        return RunResult(0, "BLOCKED: prepare the message locally")
+
+
 def offline():
-    return FakeRuntime(
-        RunResult(
-            0,
-            json.dumps(
-                {
-                    "type": "prepare_step",
-                    "payload": {
-                        "subject": "the vaulted room",
-                        "body": "Long tables under a vault can make conversation hard. "
-                        "May I send a suggestion for quieter lunches?",
-                        "labels": {"opening": "fact", "subject": "detail", "closing": "permission"},
-                    },
-                }
-            ),
+    return OfflineRuntime(
+        _copy(
+            subject="the vaulted room",
+            body="Long tables under a vault can make conversation hard. "
+            "May I send a suggestion for quieter lunches?",
+            labels={"opening": "fact", "subject": "detail", "closing": "permission"},
         )
     )
 

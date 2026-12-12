@@ -214,7 +214,8 @@ def test_opt_out_during_drafting_and_suspension(tmp_path):
     with pytest.raises(CommandRejected):
         service.cycle(runtime)
     assert not box.sent
-    assert service.store.read().crm.outbox.popitem()[1].status == "stopped"
+    (row,) = service.store.read().crm.outbox.values()
+    assert row.status == "stopped"
 
 
 def test_model_never_controls_clock_or_other_lanes(tmp_path):
@@ -272,3 +273,77 @@ def test_reply_lane_uses_actual_inbound_id(tmp_path):
     )
     assert service.cycle(runtime).status == "completed"
     assert not runtime.calls and box.sent[1].thread.in_reply_to == incoming.message_id
+
+
+def test_followups_on_real_queue_keep_first_receipt_across_restarts(tmp_path):
+    start(tmp_path)
+    service, first = setup(tmp_path)
+    service.cycle(demo.offline())
+    root = first.sent[0]
+    for days in (4, 11):
+        service, box = setup(tmp_path, now=demo.NOW + timedelta(days=days))
+        assert service.cycle(demo.offline()).status == "completed"
+        assert ("last note" in box.sent[0].body) == (days == 11)
+        assert box.sent[0].thread.in_reply_to == root.message_id
+        assert box.sent[0].thread.references == (root.message_id,)
+    snap = service.store.read()
+    assert len({r.thread_id for r in snap.crm.outbox.values()}) == 1
+    assert len({r.attempts[0].id for r in snap.crm.outbox.values()}) == 3
+    assert rebuild(snap.ledger.values()) == snap.crm
+
+
+def test_cli_manual_steps_and_adapter_only_outcome(tmp_path, capsys, monkeypatch):
+    from sdr_core.delivery import cli
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return demo.NOW
+
+    monkeypatch.setattr(cli, "datetime", Clock)
+    args = ["--data-dir", str(tmp_path), "--profile", str(EXAMPLE)]
+
+    def run(command, *extra):
+        assert main([command, *args, *extra]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    assert run("configure")["digest"] == RULES.digest
+    assert run("cycle")["status"] == "suspended"
+    store = Store(tmp_path)
+    demo.seed(store, RULES)
+    assert run("ingest") == {"ingested": 0}
+    assert main(["activate", "--state-dir", str(tmp_path)]) == 0
+    capsys.readouterr()
+    pid = next(iter(store.read().crm.prospects))
+    payload = json.loads(demo.offline().result.stdout)["payload"]
+    result = run(
+        "prepare",
+        "--payload",
+        json.dumps(
+            {
+                **payload,
+                "outreachId": "one",
+                "prospectId": pid,
+                "step": 1,
+                "to": "pat@glass-bay.example",
+            }
+        ),
+    )
+    assert result["status"] == "ready"
+    assert run("reserve", "--outreach-id", "one")["status"] == "sent"
+    assert run("outcome", "--outreach-id", "one")["status"] == "sent"
+    assert main(["reserve", *args, "--outreach-id", "one"]) == 2
+    assert main(["demo", *args]) == 2
+    with pytest.raises(SystemExit):
+        main(["outcome", *args, "--outreach-id", "one", "--payload", "{}"])
+    assert len(store.read().crm.outbox["one"].attempts) == 1
+    for days in (4, 11):
+        monkeypatch.setattr(Clock, "now", lambda tz, offset=days: demo.NOW + timedelta(days=offset))
+        assert run("cycle")["status"] == "completed"
+    assert len({r.thread_id for r in store.read().crm.outbox.values()}) == 1
+    assert len(store.read().crm.outbox) == 3
+
+
+def test_demo_runtime_will_not_forward_any_other_brief(tmp_path):
+    with pytest.raises(ValueError, match="built-in example"):
+        demo.DemoRuntime().run("anything else", tmp_path, timedelta(seconds=1))

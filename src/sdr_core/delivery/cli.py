@@ -3,6 +3,7 @@
 import argparse
 import json
 import sqlite3
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +26,7 @@ COMMANDS = {
     "prepare": "prepare a sequence step or reply from a local JSON payload",
     "reserve": "reserve and dispatch one ready draft to FakeMailbox",
     "outcome": "reconcile an existing attempt from local receipts",
-    "cycle": "run one active lane with fake mail and an offline draft",
+    "cycle": "run one active lane with fake mail and a prepared draft",
 }
 
 
@@ -83,7 +84,9 @@ def _run(args: argparse.Namespace):
         return {"ingested": delivery.sync()}
     if name == "reserve":
         return {"status": delivery.dispatch(args.outreach_id)}
-    runtime = demo.DemoRuntime() if name == "demo" and args.runtime == "codex" else demo.offline()
+    runtime = demo.offline()
+    if name == "demo" and args.runtime == "codex":
+        runtime = demo.DemoRuntime()
     outcome = delivery.cycle(runtime)
     if name == "cycle" or outcome.status in ("failed", "busy", "paused", "suspended"):
         return encode(outcome)
@@ -103,7 +106,15 @@ def run(args):
         result = _run(args)
         print(json.dumps(result))
         return int(result.get("status") == "failed")
-    except (OSError, ValueError, RevisionConflict, StoreCorrupt, MailError, sqlite3.Error) as error:
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        RevisionConflict,
+        StoreCorrupt,
+        MailError,
+        sqlite3.Error,
+    ) as error:
         # Never echo profile, model, provider or submitted payload text.
         print(f"sdr {args.command}: {type(error).__name__} (simulation stopped)", file=sys.stderr)
         return 2

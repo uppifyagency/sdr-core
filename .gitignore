@@ -8,3 +8,4 @@ build/
 dist/
 .ruff_cache/
 .sdr-demo/
+.sdr-demo-gpt/

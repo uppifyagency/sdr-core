@@ -1,6 +1,7 @@
 """One trusted host controls the queue, clock, reservation and transport."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -11,7 +12,7 @@ from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command
 from sdr_core.core.model import CommandId, CommandRejected, OutreachStatus, Reply
 from sdr_core.core.operations_profile import OperationsProfile
-from sdr_core.core.queue import build_queue
+from sdr_core.core.queue import DailyQueue, build_queue
 from sdr_core.core.sequence import OPEN, Reserve, reserve
 from sdr_core.core.store import Snapshot, Store
 from sdr_core.lanes.cycle import Outcome, run_once
@@ -34,7 +35,7 @@ def configure(store: Store, rules: OperationsProfile, now: datetime):
     )
 
 
-def _rows(queue, lane):
+def _rows(queue: DailyQueue, lane: Lane):
     data = queue.as_json()
     if lane == Lane.OUTREACH:
         return data["followUps"] + data["newContacts"]
@@ -65,7 +66,7 @@ class Delivery:
             raise CommandRejected("trusted profile differs from configured operations")
         return current
 
-    def sync(self):
+    def sync(self) -> int:
         self.checked()
         start = self.clock()
         count = read_mail(self.store, self.mail, start)
@@ -76,7 +77,7 @@ class Delivery:
         )
         return count
 
-    def reconcile(self, key: str):
+    def reconcile(self, key: str) -> str:
         # Acceptance remains a fact even after a profile change.
         snap = self.store.read()
         row = snap.crm.outbox.get(key)
@@ -87,13 +88,13 @@ class Delivery:
         command = Receipts(self.store.directory).outcome(row, self.clock())
         return self.store.execute(snap.revision, command).result["status"]
 
-    def dispatch(self, key: str):
+    def dispatch(self, key: str) -> str:
         with (self.store.directory / "dispatch.lock").open("a+b") as lock:
             if not _try_lock(lock):
                 raise CommandRejected("dispatch already running")
             return self._dispatch(key)
 
-    def _dispatch(self, key: str):
+    def _dispatch(self, key: str) -> str:
         if not (self.store.directory / "active").is_file():
             raise CommandRejected("delivery suspended")
         self.sync()
@@ -124,10 +125,10 @@ class Delivery:
             ):
                 raise CommandRejected("dispatch no longer authorized")
             # Recheck the window and freshness on the exact pre-reservation snapshot.
-            expected, _ = reserve(snap.crm, request, now)
-            if expected.outbox[key] != sending:
-                raise CommandRejected("reserved draft changed")
             reserve(snap.crm, request, self.clock())
+            # The second evaluation has a later clock. Compare the immutable draft separately.
+            if replace(sending, status=row.status, attempts=row.attempts) != row:
+                raise CommandRejected("reserved draft changed")
             message = prepared(self.mail.sender, sending, parent)
             receipt = self.mail.send(message)
             journal.save(sending, receipt)
@@ -155,16 +156,19 @@ class Delivery:
                 if lane != Lane.OUTREACH:
                     return RunResult(0, "BLOCKED: operator review required")
                 prospect = snap.crm.prospects[row["prospectId"]]
-                if not prospect.dossier:
+                if not prospect.dossier or not prospect.dossier.research.notes:
                     return RunResult(0, "BLOCKED: missing research")
                 facts = prospect.dossier.research
                 step = row.get("step", 1)
+                labels = dict(queue.details["labels"]) if step == 1 else {}
+                for dimension, arm in row.get("arms", {}).items():
+                    labels[dimension] = {arm["label"]: arm["rule"]}
                 brief = Brief(
                     facts.notes,
                     facts.language,
                     step,
                     step == len(self.rules.profile.sequence.step_days),
-                    queue.details["labels"],
+                    labels,
                 )
                 result = runtime.run(brief.prompt(), workdir, LANES[lane][0], None)
                 if result.returncode or result.blocked:

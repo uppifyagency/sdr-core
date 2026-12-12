@@ -8,12 +8,12 @@ from datetime import date, datetime, time
 from enum import StrEnum
 from functools import cache
 from itertools import pairwise
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sdr_core.profile.calendar import BusinessCalendar, SendWindow
-from sdr_core.profile.holidays import NATIONAL_SETS
-from sdr_core.profile.schema import Profile
+if TYPE_CHECKING:
+    from sdr_core.profile.calendar import BusinessCalendar
+    from sdr_core.profile.schema import Profile
 
 
 class Id(str):
@@ -202,6 +202,7 @@ class Outreach:
     attempts: tuple[Attempt, ...] = ()
     thread_id: ThreadId | None = None
     receipt: Receipt | None = None
+    farewell: str | None = None
 
     def advance(self, to: OutreachStatus) -> "Outreach":
         if to not in TRANSITIONS[self.status]:
@@ -219,14 +220,17 @@ class FollowUpPause:
             raise ValueError("pause reason must not be blank")
 
 
-HH_MM = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:[.][0-9]{1,6})?)?")
 
 
 def _clock(value: str, name: str) -> time:
-    match = HH_MM.fullmatch(value)
-    if not match:
+    if not CLOCK.fullmatch(value):
         raise ValueError(f"{name} must be HH:MM, got {value!r}")
-    return time(int(match[1]), int(match[2]))
+    return time.fromisoformat(value)
+
+
+def _window_time(value: time) -> str:
+    return value.isoformat() if value.second or value.microsecond else value.strftime("%H:%M")
 
 
 def _closure(value: str) -> tuple[int, int] | date:
@@ -261,6 +265,8 @@ class SendingPolicy:
     shared_domains: tuple[str, ...] = ()  # webmail domains exempt from per_domain_daily
 
     def __post_init__(self) -> None:
+        from sdr_core.profile.holidays import NATIONAL_SETS
+
         try:
             ZoneInfo(self.timezone)
         except (ZoneInfoNotFoundError, ValueError, OSError):
@@ -292,8 +298,11 @@ class SendingPolicy:
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
 
+        if max(self.mailbox_freshness_minutes, self.burst_window_minutes) > 1440:
+            raise ValueError("minute limits cannot exceed 1440")
+
     @classmethod
-    def from_profile(cls, profile: Profile) -> "SendingPolicy":
+    def from_profile(cls, profile: "Profile") -> "SendingPolicy":
         calendar = profile.calendar
         return cls(
             timezone=calendar.tz.key,
@@ -303,8 +312,8 @@ class SendingPolicy:
                 sorted(f"{month:02d}-{day:02d}" for month, day in calendar.closures_yearly)
             )
             + tuple(sorted(day.isoformat() for day in calendar.closures_once)),
-            window_start=calendar.window.start.strftime("%H:%M"),
-            window_end=calendar.window.end.strftime("%H:%M"),
+            window_start=_window_time(calendar.window.start),
+            window_end=_window_time(calendar.window.end),
             step_days=profile.sequence.step_days,
             daily_ramp=profile.caps.daily_ramp,
             ramp_restart_idle_workdays=profile.caps.ramp_restart_idle_workdays,
@@ -314,12 +323,14 @@ class SendingPolicy:
             burst_window_minutes=int(profile.burst.window.total_seconds() // 60),
         )
 
-    def calendar(self) -> BusinessCalendar:
+    def calendar(self) -> "BusinessCalendar":
         return _calendar(self)
 
 
 @cache
-def _calendar(policy: SendingPolicy) -> BusinessCalendar:
+def _calendar(policy: SendingPolicy) -> "BusinessCalendar":
+    from sdr_core.profile.calendar import BusinessCalendar, SendWindow
+
     closures = [_closure(closure) for closure in policy.closures]
     return BusinessCalendar(
         tz=ZoneInfo(policy.timezone),

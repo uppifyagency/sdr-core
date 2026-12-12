@@ -113,18 +113,24 @@ def check_limits(crm: CrmState, policy: SendingPolicy, outreach: Outreach, at: d
         raise SendRejected(f"already {same_domain} steps today to domain {domain}", tomorrow)
     release = burst_release(crm, policy, at)
     if release is not None:
-        local = release.astimezone(calendar.tz)
+        retry = release if calendar.in_send_window(release) else _next_window_open(policy, release)
+        local = retry.astimezone(calendar.tz)
         raise SendRejected(
             f"burst limit: {policy.burst_limit} steps reserved within "
-            f"{policy.burst_window_minutes} minutes; next step can be reserved from "
+            f"{policy.burst_window_minutes} minutes; burst expires at {release.isoformat()}; "
+            f"next step can be reserved from "
             f"{local.isoformat()} ({local:%H:%M} {tz})",
-            release,
+            retry,
         )
 
 
 def check_mailbox_fresh(crm: CrmState, policy: SendingPolicy, at: datetime) -> None:
     synced = crm.mailbox_synced_at
-    if synced is None or at - synced > timedelta(minutes=policy.mailbox_freshness_minutes):
+    if (
+        synced is None
+        or synced > at
+        or at - synced > timedelta(minutes=policy.mailbox_freshness_minutes)
+    ):
         last = synced.isoformat() if synced else "never"
         raise SendRejected(
             f"mailbox not synced in the last {policy.mailbox_freshness_minutes} minutes "

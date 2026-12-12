@@ -217,3 +217,27 @@ def test_per_domain_cap_spares_shared_domains():
     flow.sync("2027-02-01 11:00")
     for index in range(3, 6):
         flow.reserve(start(flow, index, "2027-02-01 09:00", "webmail.example"), "2027-02-01 11:00")
+
+
+def test_burst_after_friday_close_reports_expiry_and_next_open_window():
+    flow = Flow()
+    flow.sync("2027-06-11 18:50")
+    for minute in range(4):
+        flow.reserve(start(flow, minute, "2027-06-11 18:50"), f"2027-06-11 18:5{minute + 1}:36")
+    fifth = start(flow, 4, "2027-06-11 18:50")
+    with pytest.raises(SendRejected) as rejected:
+        flow.reserve(fifth, "2027-06-11 18:59:59")
+    assert "2027-06-11T19:01:36+02:00" in str(rejected.value)
+    assert rejected.value.retry_at == local("2027-06-14 09:00")
+    flow.sync("2027-06-14 09:00")
+    flow.reserve(fifth, "2027-06-14 09:00")
+
+
+def test_policy_preserves_subminute_profile_window():
+    profile = load_profile(EXAMPLE)
+    window = profile.calendar.window
+    precise = dataclasses.replace(window, start=window.start.replace(second=30))
+    calendar = dataclasses.replace(profile.calendar, window=precise)
+    policy = SendingPolicy.from_profile(dataclasses.replace(profile, calendar=calendar))
+    assert policy.calendar().window == precise
+    assert not policy.calendar().in_send_window(local("2027-02-01 09:00:29"))

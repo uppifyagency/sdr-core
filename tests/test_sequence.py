@@ -156,6 +156,30 @@ def test_step_two_goes_on_the_step_one_thread_with_a_reply_subject(flow):
     assert result["threadId"] == "T-O-1"
 
 
+def test_step_three_stays_anchored_to_step_one_when_step_two_slips_past_weekend(flow):
+    flow.send("O-2", flow.buyer, BUYER, 2, "2027-02-08 10:00")
+    assert sequence_of(flow.crm, EmailAddress(BUYER)).next_due == date(2027, 2, 12)
+    third = flow.prepare("O-3", flow.buyer, BUYER, 3, "2027-02-12 09:00")
+    assert third["threadId"] == "T-O-1"
+
+
+def test_receipt_must_be_unique_and_an_off_thread_send_remains_recorded(flow):
+    when = "2027-02-05 10:00"
+    flow.prepare("O-2", flow.buyer, BUYER, 2, when)
+    flow.sync(when)
+    flow.reserve("O-2", when)
+    receipt = {"providerId": "G-O-2", "threadId": "T-other", "acceptedAt": local(when).isoformat()}
+    with pytest.raises(CommandRejected, match="provider id G-O-1 is already used"):
+        flow.outcome("O-2", "sent", when, receipt | {"providerId": "G-O-1"})
+    result = flow.outcome("O-2", "sent", when, receipt)
+    assert result == {"outreachId": "O-2", "status": "sent", "offThread": True}
+    assert flow.crm.outbox["O-2"].receipt.thread_id == "T-other"
+    assert flow.outcome("O-2", "sent", when, receipt) == result
+    with pytest.raises(CommandRejected, match="different receipt"):
+        flow.outcome("O-2", "sent", when, receipt | {"threadId": "T-O-1"})
+    assert rebuild(flow.ledger.values()) == flow.crm
+
+
 def test_prepare_is_idempotent_on_the_outreach_id(flow):
     first = flow.prepare("O-2", flow.buyer, BUYER, 2, "2027-02-05 10:00")
     assert flow.prepare("O-2", flow.buyer, BUYER, 2, "2027-02-05 11:00") == first
@@ -258,10 +282,9 @@ def test_outcome_checks_the_receipt_and_repeats_without_change():
     receipt = {"providerId": "G-1", "acceptedAt": local("2027-02-01 10:02").isoformat()}
     assert flow.outcome("O-1", "sent", "2027-02-01 10:07", receipt)["status"] == "sent"
     assert flow.crm.outbox["O-1"].thread_id is None
-    with pytest.raises(CommandRejected, match="step 2 needs a subject"):
-        flow.prepare("O-2", prospect, BUYER, 2, "2027-02-05 10:00")
-    result = flow.prepare("O-2", prospect, BUYER, 2, "2027-02-05 10:00", subject="Follow-up")
-    assert result["subject"] == "Follow-up"
+    for subject in (None, "Follow-up"):
+        with pytest.raises(CommandRejected, match="step 2 needs the step-1 thread"):
+            flow.prepare("O-2", prospect, BUYER, 2, "2027-02-05 10:00", subject=subject)
 
 
 def test_a_suppressed_recipient_cannot_be_reserved(monkeypatch):
@@ -283,3 +306,12 @@ def test_rebuild_from_the_ledger_matches_the_state_after_a_full_sequence(flow):
     flow.send("O-3", flow.buyer, BUYER, 3, "2027-02-12 10:00")
     assert sequence_of(flow.crm, EmailAddress(BUYER)).status == SequenceStatus.COMPLETED
     assert rebuild(flow.ledger.values()) == flow.crm
+
+
+def test_shorter_sequence_cannot_send_a_prepared_step_without_a_farewell(flow):
+    when = "2027-02-05 10:00"
+    flow.prepare("O-2", flow.buyer, BUYER, 2, when)
+    flow.run("configure_sending", encode(dataclasses.replace(POLICY, step_days=(0, 4))), when)
+    flow.sync(when)
+    with pytest.raises(CommandRejected, match="final step changed"):
+        flow.reserve("O-2", when)

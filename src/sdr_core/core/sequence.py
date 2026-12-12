@@ -94,10 +94,9 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
         status = SequenceStatus.ACTIVE
     next_due = None
     if status == SequenceStatus.ACTIVE and done >= 1:
-        last = sent[-1].receipt
-        assert last is not None
-        gap = policy.step_days[done] - policy.step_days[done - 1]
-        next_due = policy.calendar().local_date(last.accepted_at) + timedelta(days=gap)
+        assert first is not None and first.receipt is not None
+        start = policy.calendar().local_date(first.receipt.accepted_at)
+        next_due = start + timedelta(days=policy.step_days[done])
     return SequenceView(
         prospect_id=min(entries, key=lambda o: (_step(o), o.created_at)).prospect_id,
         to=to,
@@ -123,7 +122,14 @@ def sequences(crm: CrmState) -> Mapping[EmailAddress, SequenceView]:
 
 
 def sequence_of(crm: CrmState, to: EmailAddress) -> SequenceView | None:
-    return sequences(crm).get(to)
+    if crm.policy is None:
+        return None
+    entries = [
+        outreach
+        for outreach in crm.outbox.values()
+        if outreach.to == to and isinstance(outreach.purpose, SequenceStep)
+    ]
+    return _view(crm, crm.policy, entries) if entries else None
 
 
 def _policy(crm: CrmState) -> SendingPolicy:
@@ -258,7 +264,9 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         if _normalized(farewell) not in _normalized(payload.body):
             raise CommandRejected("the farewell sentence is not in the body: copy it word for word")
     thread = view.thread_id if view and payload.step > 1 else None
-    if thread is not None and view is not None:
+    if payload.step > 1:
+        if thread is None or view is None:
+            raise CommandRejected(f"step {payload.step} needs the step-1 thread")
         if payload.subject is not None:
             raise CommandRejected(
                 f"step {payload.step} goes on the step-1 thread {thread}: leave subject out"
@@ -266,11 +274,7 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         first = view.sent[0].subject
         subject = first if REPLY_PREFIX.match(first) else "Re: " + first
     elif payload.subject is None or not payload.subject.strip():
-        raise CommandRejected(
-            "step 1 needs a subject"
-            if payload.step == 1
-            else f"step {payload.step} needs a subject: the step-1 thread is unknown"
-        )
+        raise CommandRejected("step 1 needs a subject")
     else:
         subject = payload.subject.strip()
     outreach = Outreach(
@@ -283,6 +287,7 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         content_hash=content_hash(payload.to, subject, payload.body),
         created_at=at,
         thread_id=thread,
+        farewell=payload.farewell if payload.step == last_step else None,
     )
     outbox = {**crm.outbox, outreach.id: outreach}
     return dataclasses.replace(crm, outbox=outbox), _prepared(outreach)
@@ -324,6 +329,10 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
     policy = _policy(crm)
     if isinstance(outreach.purpose, SequenceStep):
         _check_sequence(crm, outreach.prospect_id, outreach.to, outreach.purpose.number, at)
+        if (outreach.purpose.number == len(policy.step_days)) != (outreach.farewell is not None):
+            raise CommandRejected(
+                "final step changed since prepare: prepare with the current policy"
+            )
         send_policy.check_limits(crm, policy, outreach, at)
     send_policy.check_mailbox_fresh(crm, policy, at)
     sending = dataclasses.replace(
@@ -353,14 +362,22 @@ def record_outcome(
             f"attempt {payload.attempt_id} is not the open attempt of {outreach.id}"
         )
     result: JsonObject = {"outreachId": outreach.id, "status": payload.outcome.value}
+    receipt = payload.receipt
+    if receipt and outreach.thread_id is not None and receipt.thread_id != outreach.thread_id:
+        result["offThread"] = True
     if last.outcome == payload.outcome:
+        if receipt != outreach.receipt:
+            raise CommandRejected(f"attempt {last.id} already recorded with a different receipt")
         return crm, result
     if outreach.status not in OPEN:
         raise CommandRejected(f"outreach {outreach.id} is {outreach.status}: no outcome expected")
-    receipt = payload.receipt
     if payload.outcome == AttemptOutcome.SENT:
         if receipt is None:
             raise CommandRejected("a sent outcome needs the provider receipt")
+        if any(
+            o.receipt and o.receipt.provider_id == receipt.provider_id for o in crm.outbox.values()
+        ):
+            raise CommandRejected(f"provider id {receipt.provider_id} is already used")
         if not last.reserved_at <= receipt.accepted_at <= at:
             raise CommandRejected(
                 f"receipt accepted at {receipt.accepted_at.isoformat()} is outside the attempt "

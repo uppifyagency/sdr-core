@@ -1,0 +1,7 @@
+repos:
+  - repo: local
+    hooks:
+      - id: sdr-privacy
+        name: sdr-privacy
+        language: python
+        entry: python src/sdr_core/privacy.py

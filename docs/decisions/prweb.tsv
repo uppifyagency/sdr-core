@@ -1,0 +1,6 @@
+decision	why	evidence	result
+Authenticate a single canonical base64 block before JSON decoding	Keep signing on the trusted form server and inject a dedicated key and exact page, form and language sets through SiteConfig	tests/test_site_intake.py checks tampering, malformed signed inputs and configuration	kept
+Use candidate A for separate authentication and schema validation	Both GPT candidates checked HMAC and duplicate keys. A has explicit fields and a typed UUID. Adopt B's minimum name length and whitespace checks. No cross-vendor judge under the GPT-only brief	tests/test_site_intake.py	kept
+Use the command ledger for request identity	Bind the UUID to the exact block digest, including fields outside add_prospect. Retries must preserve bytes. No second database or expiry clock	tests/test_site_intake.py exercises restart, changed content and stale revisions	kept
+Require the suppression lookup on the current snapshot	Pass core.suppression.is_suppressed when available. Only None means clear. On RevisionConflict repeat intake from the start	tests/test_site_intake.py and offline suppression integration at ccbe46e	kept
+Store only prospect and contact identity	The form is a declaration. decode exposes request text to the caller. No invented prospect website, release, message or outreach	tests/test_site_intake.py rebuilds the CRM from its ledger	kept

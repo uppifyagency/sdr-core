@@ -44,7 +44,7 @@ closures = ["12-24", "12-31"]
 start = 09:00:00
 end = 19:00:00
 
-# Workdays after the first email at which each follow-up step is sent. The first is 0.
+# Calendar days from the first email to each step of the sequence. The first is 0.
 [sequence]
 step_days = [0, 4, 11]
 
@@ -90,9 +90,9 @@ languages = ["it", "en"]
 at = "18:30"
 to = "marta@corvino-labs.example"
 
-# Footer appended to emails sent to each country. US mail needs a postal address (CAN-SPAM).
+# Footer appended to emails sent to each listed country; other countries get none.
+# US mail needs a postal address (CAN-SPAM).
 [legal_footer]
-IT = "Corvino Labs, Via Immaginaria 12, 40121 Bologna (BO). Rispondi STOP per non ricevere altre email."
 US = "Corvino Labs, Via Immaginaria 12, 40121 Bologna (BO), Italy. Reply STOP to opt out."
 
 # Lowest price the agent may quote, in an ISO 4217 currency.

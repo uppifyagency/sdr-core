@@ -1,0 +1,101 @@
+# Example company profile. Every name, address and domain here is invented.
+# Copy this directory, edit the values, then check it with:
+#   sdr verify --profile profiles/<your-company>
+# Every table and key is required; unknown keys are rejected so typos fail loudly.
+# Times accept TOML local times (09:00:00) or "HH:MM" strings.
+
+# The company the agent sells for. postal_address goes into legal footers.
+[company]
+name = "Corvino Labs"
+domain = "corvino-labs.example"
+country = "IT"  # ISO 3166-1 alpha-2
+postal_address = "Via Immaginaria 12, 40121 Bologna (BO), Italy"
+
+# The persona that signs the emails.
+[agent]
+name = "Ginevra"
+title = "Country Manager"
+
+# The person the agent works for: replies, call bookings and reports go to them.
+[owner]
+name = "Marta Ferri"
+email = "marta@corvino-labs.example"
+
+# send: the only mailbox the agent sends from. read_only: mailboxes it may read for replies
+# but never send from. owner: where it forwards what needs a human.
+[mailboxes]
+send = "ginevra@corvino-labs.example"
+read_only = ["info@corvino-labs.example"]
+owner = "marta@corvino-labs.example"
+
+# Workdays and holidays. timezone is an IANA name; every local time in this file uses it.
+[calendar]
+timezone = "Europe/Rome"
+workdays = ["mon", "tue", "wed", "thu", "fri"]
+
+# national: holiday sets shipped with sdr-core (IT, US). closures: the company's own days off,
+# "MM-DD" every year or "YYYY-MM-DD" once.
+[calendar.holidays]
+national = ["IT"]
+closures = ["12-24", "12-31"]
+
+# Emails go out only on workdays, from start (included) to end (excluded), local time.
+[send_window]
+start = 09:00:00
+end = 19:00:00
+
+# Workdays after the first email at which each follow-up step is sent. The first is 0.
+[sequence]
+step_days = [0, 4, 11]
+
+# daily_ramp: daily send cap for week 1, 2, 3...; the last value holds afterwards.
+# The ramp starts over after ramp_restart_idle_workdays workdays without sending.
+# per_domain_daily: steps per recipient domain per day.
+# mailbox_freshness_minutes: do not send unless the mailbox synced this recently.
+[caps]
+daily_ramp = [15, 25, 35, 40]
+ramp_restart_idle_workdays = 5
+per_domain_daily = 2
+mailbox_freshness_minutes = 60
+
+# At most limit steps in any window_minutes.
+[burst]
+limit = 4
+window_minutes = 10
+
+# Prospecting blocks: at prospecting_at (local time) the agent searches these countries.
+[[markets]]
+name = "italy"
+countries = ["IT"]
+prospecting_at = 11:00:00
+
+[[markets]]
+name = "europe"
+countries = ["DE", "FR", "ES", "AT", "CH", "NL"]
+prospecting_at = 13:30:00
+
+[[markets]]
+name = "usa"
+countries = ["US"]
+prospecting_at = 16:00:00
+
+# Booking link for a call with the owner, offered only to prospects writing in these
+# languages (ISO 639-1). Must be https.
+[call]
+url = "https://meet.corvino-labs.example/marta-30min"
+languages = ["it", "en"]
+
+# Daily report to the owner, local time.
+[report]
+at = "18:30"
+to = "marta@corvino-labs.example"
+
+# Footer appended to emails sent to each country. US mail needs a postal address (CAN-SPAM).
+[legal_footer]
+IT = "Corvino Labs, Via Immaginaria 12, 40121 Bologna (BO). Rispondi STOP per non ricevere altre email."
+US = "Corvino Labs, Via Immaginaria 12, 40121 Bologna (BO), Italy. Reply STOP to opt out."
+
+# Lowest price the agent may quote, in an ISO 4217 currency.
+[pricing]
+currency = "EUR"
+floor = 3000

@@ -26,13 +26,15 @@ class AddProspect:
 
 
 def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[CrmState, JsonObject]:
+    if not payload.contacts:
+        raise CommandRejected("a prospect needs at least one contact")
     owners = {contact.email: p.id for p in crm.prospects.values() for contact in p.contacts}
     for contact in payload.contacts:
         if contact.email in owners:
             raise CommandRejected(
                 f"{contact.email} already belongs to prospect {owners[contact.email]}"
             )
-    first = payload.contacts[0].email if payload.contacts else ""
+    first = payload.contacts[0].email
     prospect = Prospect(
         id=ProspectId("P-" + hashlib.sha256(first.encode()).hexdigest()[:12].upper()),
         name=payload.name.strip(),

@@ -1,4 +1,7 @@
 import copy
+import os
+import subprocess
+import sys
 import tomllib
 from datetime import date, time, timedelta
 from decimal import Decimal
@@ -7,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from sdr_core.cli import main
 from sdr_core.profile import Issue, Profile, ProfileError, load_profile, parse_profile
 
 REPO = Path(__file__).resolve().parents[1]
@@ -196,3 +200,51 @@ def test_missing_file_is_one_issue_on_profile_toml(tmp_path):
     with pytest.raises(ProfileError) as error:
         load_profile(tmp_path)
     assert [issue.field for issue in error.value.issues] == ["profile.toml"]
+
+
+def broken_copy(tmp_path: Path, edit) -> Path:
+    target = tmp_path / "broken"
+    target.mkdir()
+    text = (EXAMPLE / "profile.toml").read_text(encoding="utf-8")
+    (target / "profile.toml").write_text(edit(text), encoding="utf-8")
+    return target
+
+
+def without_send_window(text: str) -> str:
+    head, rest = text.split("[send_window]\n", 1)
+    return head + rest.split("\n\n", 1)[1]
+
+
+def without_send_window_start(text: str) -> str:
+    return text.replace("start = 09:00:00\n", "", 1)
+
+
+def test_verify_accepts_the_example_profile(capsys):
+    assert main(["verify", "--root", str(REPO), "--profile", str(EXAMPLE)]) == 0
+    assert capsys.readouterr().out == "sdr verify: ok\n"
+
+
+def test_verify_names_a_missing_table(tmp_path, capsys):
+    bad = broken_copy(tmp_path, without_send_window)
+    assert main(["verify", "--root", str(REPO), "--profile", str(bad)]) == 1
+    assert f"{bad}: send_window: missing required table" in capsys.readouterr().out
+
+
+def test_verify_names_a_missing_key(tmp_path, capsys):
+    bad = broken_copy(tmp_path, without_send_window_start)
+    assert main(["verify", "--root", str(REPO), "--profile", str(bad)]) == 1
+    assert f"{bad}: send_window.start: missing required key" in capsys.readouterr().out
+
+
+def test_verify_command_fails_on_a_broken_profile(tmp_path):
+    bad = broken_copy(tmp_path, without_send_window)
+    result = subprocess.run(
+        [sys.executable, "-m", "sdr_core", "verify", "--profile", str(bad)],
+        cwd=REPO,
+        env={**os.environ, "PYTHONPATH": str(REPO / "src")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "send_window: missing required table" in result.stdout

@@ -5,13 +5,13 @@ description: Use when the queue shows a prospecting block (prospectingDue) or ne
 
 # Finding new companies
 
-Look for companies in an active segment that have a reason, now, to want what
+Look for companies in an open segment (active or pilot) that have a reason, now, to want what
 {{profile.company.name}} sells. The segments are in the profile's `segments/` folder. The
 companies you must not contact are in `context.md`, under the excluded companies.
 
 ## Start from a segment and a signal
 
-`sdr queue` shows each active segment with its quota and the companies ready to contact
+`sdr queue` shows each open segment with its quota and the companies ready to contact
 (`ready`). Start where `ready` is lowest against the quota. A prospecting block names its
 market and a suggested segment: search the countries of that market.
 
@@ -28,7 +28,7 @@ and the URL of each signal.
 
 Keep a company only if all four answers are yes:
 
-1. Does it fit an active segment, read literally (`name`, `description`)? An excluded
+1. Does it fit an open segment, read literally (`name`, `description`)? An excluded
    company does not, even with a fresh signal.
 2. Is the signal current, specific, and backed by a URL?
 3. Does the segment's `service` answer that signal?
@@ -50,11 +50,10 @@ name, guess it with a tool, buy it, or copy it from a social profile.
 
 Add each qualified company with `sdr add-prospect`: name, site, country, language, email,
 segment, the URL where you found the address, and the signal with its date. Add the
-contact's name and role if you have them. The CRM refuses an inactive segment and a
-duplicate. A duplicate is not an error: move to the next company.
+contact's name and role if you have them. Skip unknown or off segments and avoid duplicates. A duplicate is not an error: move to the next company.
 
-When a prospecting block is done, record it with the areas, sources and the companies you
-added, even when you added none. If you could not do the block, leave it due and write the
+When a prospecting block is done, record it with the region, sources and companies you
+added, even when you added none. If you changed the suggested region, explain why. If you could not do the block, leave it due and write the
 reason in the checkpoint.
 
 ## How many

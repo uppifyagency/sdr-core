@@ -10,12 +10,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
-from sdr_core.core import send_policy, suppression
+from sdr_core.core import inbound, send_policy, suppression
 from sdr_core.core.codec import JsonObject
 from sdr_core.core.model import (
     Attempt,
     AttemptId,
     AttemptOutcome,
+    Category,
     CommandRejected,
     CrmState,
     Direction,
@@ -40,6 +41,7 @@ class SequenceStatus(StrEnum):
     ACTIVE = "active"
     COMPLETED = "completed"
     REPLIED = "replied"
+    BOUNCED = "bounced"
     OUT_OF_CRM = "out_of_crm"
 
 
@@ -71,12 +73,6 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
         first_sent = first.receipt.accepted_at
         crm_copies = {o.receipt.provider_id for o in crm.outbox.values() if o.receipt}
         stops = [
-            (m.at, SequenceStatus.REPLIED)
-            for m in crm.messages.values()
-            if m.direction == Direction.INBOUND
-            and m.at > first_sent
-            and (m.sender == to or (thread is not None and m.thread_id == thread))
-        ] + [
             (m.at, SequenceStatus.OUT_OF_CRM)
             for m in crm.messages.values()
             if m.direction == Direction.OUTBOUND
@@ -84,6 +80,32 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
             and to in m.to + m.cc
             and m.id not in crm_copies
         ]
+        soft_seen = False
+        for message in sorted(crm.messages.values(), key=lambda m: (m.at, m.id)):
+            if message.direction != Direction.INBOUND or message.at <= first_sent:
+                continue
+            classification = crm.classifications.get(message.id)
+            same_thread = thread is not None and message.thread_id == thread
+            if classification is None:
+                # Older snapshots can contain transport facts without classifications.
+                if message.sender == to or same_thread:
+                    stops.append((message.at, SequenceStatus.REPLIED))
+                continue
+            if classification.category.is_human:
+                if to not in classification.subjects and not same_thread:
+                    continue
+                status = SequenceStatus.REPLIED
+            else:
+                if to not in classification.subjects:
+                    continue
+                status = SequenceStatus.BOUNCED
+                # The full state includes later DSNs. Only the second failure for this
+                # recipient can stop this sequence, even on a multi-recipient report.
+                if classification.category is Category.SOFT_BOUNCE and not soft_seen:
+                    soft_seen = True
+                    continue
+            if inbound.halts_sequence(crm, classification):
+                stops.append((message.at, status))
         stop = min(stops, default=None)
     done = _step(sent[-1]) if sent else 0
     if stop is not None:
@@ -164,7 +186,11 @@ def _check_sequence(
     ):
         raise CommandRejected(f"{to} is already in a sequence of another prospect")
     view = sequence_of(crm, to)
-    if view is not None and view.status in (SequenceStatus.REPLIED, SequenceStatus.OUT_OF_CRM):
+    if view is not None and view.status in (
+        SequenceStatus.REPLIED,
+        SequenceStatus.BOUNCED,
+        SequenceStatus.OUT_OF_CRM,
+    ):
         raise CommandRejected(
             f"sequence to {to} stopped ({view.status}) at {view.stopped_at}: "
             "write to this recipient only as a reply"
@@ -179,6 +205,14 @@ def _check_sequence(
         if today < view.next_due:
             raise CommandRejected(f"step {step} is not due yet: due on {view.next_due}")
     return view
+
+
+def _check_contact(crm: CrmState, prospect_id: ProspectId, to: EmailAddress) -> None:
+    prospect = crm.prospects.get(prospect_id)
+    if prospect is None:
+        raise CommandRejected(f"unknown prospect {prospect_id}")
+    if to not in {contact.email for contact in prospect.contacts}:
+        raise CommandRejected(f"{to} is not a contact of prospect {prospect.id}")
 
 
 def _check_not_suppressed(crm: CrmState, to: EmailAddress) -> None:
@@ -227,6 +261,7 @@ def _prepared(outreach: Outreach) -> JsonObject:
 def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[CrmState, JsonObject]:
     policy = _policy(crm)
     _check_not_suppressed(crm, payload.to)
+    _check_contact(crm, payload.prospect_id, payload.to)
     existing = crm.outbox.get(payload.outreach_id)
     if existing is not None:
         expected_subject = (
@@ -243,11 +278,6 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         if not same:
             raise CommandRejected(f"outreach {payload.outreach_id} exists with different content")
         return crm, _prepared(existing)
-    prospect = crm.prospects.get(payload.prospect_id)
-    if prospect is None:
-        raise CommandRejected(f"unknown prospect {payload.prospect_id}")
-    if payload.to not in {contact.email for contact in prospect.contacts}:
-        raise CommandRejected(f"{payload.to} is not a contact of prospect {prospect.id}")
     last_step = len(policy.step_days)
     if not 1 <= payload.step <= last_step:
         raise CommandRejected(f"step must be 1 to {last_step}, got {payload.step}")
@@ -310,6 +340,7 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
         "status": OutreachStatus.SENDING.value,
     }
     _check_not_suppressed(crm, outreach.to)
+    _check_contact(crm, outreach.prospect_id, outreach.to)
     if payload.content_hash != outreach.content_hash:
         raise CommandRejected("content changed since prepare: prepare it again")
     if any(

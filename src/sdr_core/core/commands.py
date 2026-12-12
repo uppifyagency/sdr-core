@@ -152,6 +152,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "release_recipient": Handler(ReleaseRecipient, release_recipient),
     "park": Handler(work.Park, work.park),
     "park_batch": Handler(work.ParkBatch, work.park_batch),
+    "record_report": Handler(work.RecordReport, work.record_report),
     "update_deal": Handler(work.UpdateDeal, work.update_deal),
     "declare_experiment": Handler(DeclareExperiment, work.declare_experiment),
     "edit_prospect": Handler(EditProspect, edit_prospect),

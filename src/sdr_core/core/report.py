@@ -1,0 +1,224 @@
+"""Private owner report and a separate, aggregate-only metrics export. Neither sends mail."""
+
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from datetime import UTC, datetime, timedelta
+from statistics import median
+
+from sdr_core.core import deals, experiments, research, send_policy, sequence
+from sdr_core.core.codec import JsonObject
+from sdr_core.core.model import (
+    Category,
+    CrmState,
+    Direction,
+    Outreach,
+    OutreachStatus,
+    ProspectId,
+    Reply,
+    SendingPolicy,
+    SequenceStep,
+)
+from sdr_core.profile import Profile
+
+
+def report_due(crm: CrmState, profile: Profile, now: datetime) -> bool:
+    """One local half-hour slot per workday, withdrawn once recorded."""
+    day = profile.calendar.local_date(now)
+    start = datetime.combine(day, profile.report.at)
+    local = now.astimezone(profile.calendar.tz).replace(tzinfo=None)
+    return (
+        profile.calendar.is_workday(day)
+        and day not in crm.report_days
+        and start <= local < start + timedelta(minutes=30)
+    )
+
+
+def _accepted(crm: CrmState) -> list[Outreach]:
+    return [
+        item
+        for item in crm.outbox.values()
+        if item.status == OutreachStatus.SENT and item.receipt is not None
+    ]
+
+
+def _segment(crm: CrmState, pid: ProspectId) -> str:
+    prospect = crm.prospects.get(pid)
+    return (prospect and prospect.segment) or "unclassified"
+
+
+def _counts(categories: Counter[Category]) -> dict[str, int]:
+    return {
+        "humanReplies": categories[Category.REPLY] + categories[Category.REFUSAL],
+        "refusals": categories[Category.REFUSAL],
+        "optOuts": categories[Category.OPT_OUT],
+        "bounces": categories[Category.HARD_BOUNCE] + categories[Category.SOFT_BOUNCE],
+        "toReview": categories[Category.NEEDS_REVIEW],
+    }
+
+
+def _inbound(crm: CrmState):
+    for message in crm.messages.values():
+        if message.direction == Direction.INBOUND:
+            classification = crm.classifications.get(message.id)
+            yield message, classification.category if classification else Category.NEEDS_REVIEW
+
+
+def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
+    """Group receipts by provider acceptance and inbound by message time in the profile zone."""
+    calendar = profile.calendar
+    day = calendar.local_date(now)
+    policy = crm.policy or SendingPolicy.from_profile(profile)
+    reservations = [
+        item
+        for item, attempt in send_policy.step_reservations(crm)
+        if calendar.local_date(attempt.reserved_at) == day
+    ]
+    all_accepted = _accepted(crm)
+    accepted = [
+        item for item in all_accepted if calendar.local_date(item.receipt.accepted_at) == day
+    ]
+    steps = [item for item in accepted if isinstance(item.purpose, SequenceStep)]
+    sent = Counter(item.purpose.number for item in steps)
+    by_segment = Counter(_segment(crm, pid) for pid in {o.prospect_id for o in steps})
+    synced = crm.mailbox_synced_at
+    known = synced is not None and synced <= now and calendar.local_date(synced) == day
+    inbound = list(_inbound(crm))
+    today = [(m, c) for m, c in inbound if calendar.local_date(m.at) == day]
+    categories = Counter(c for _, c in today)
+    positive = experiments.positive_replies(crm)
+    conversations = {
+        m.prospect_ids[0]
+        for m, category in inbound
+        if category == Category.REPLY and len(m.prospect_ids) == 1
+    }
+    progress = {}
+    for pid in sorted({o.prospect_id for o in all_accepted if isinstance(o.purpose, SequenceStep)}):
+        group = progress.setdefault(
+            _segment(crm, pid), {"contacted": 0, "conversations": 0, "won": 0}
+        )
+        group["contacted"] += 1
+        group["conversations"] += int(pid in conversations)
+        group["won"] += int(pid in crm.deals and crm.deals[pid].stage == deals.DealStage.WON)
+    tiers = None
+    if crm.operations:
+        tiers = Counter(
+            research.score(crm.operations.dossier, crm.operations.registry, p, p.dossier).tier.value
+            for p in crm.prospects.values()
+            if p.dossier
+        )
+    actions = [
+        {
+            "prospectId": pid,
+            "company": crm.prospects[pid].name if pid in crm.prospects else None,
+            "action": deal.next_action.action,
+            "due": deal.next_action.due.isoformat(),
+            "messageId": deal.reply_to,
+        }
+        for pid, deal in sorted(crm.deals.items())
+        if deal.next_action and deal.next_action.assignee == deals.Assignee.OWNER
+    ]
+    return {
+        "date": day.isoformat(),
+        "to": profile.report.to,
+        "reportDue": report_due(crm, profile, now),
+        "cap": send_policy.daily_cap(crm, policy, day),
+        "used": len(reservations),
+        "stepsSent": {
+            str(n): sent[n] for n in sorted(set(range(1, len(policy.step_days) + 1)) | sent.keys())
+        },
+        "stepsUncertain": sum(
+            item.status in {OutreachStatus.SENDING, OutreachStatus.UNKNOWN} for item in reservations
+        ),
+        "commercialProgress": progress,
+        "dossierTiers": dict(tiers) if tiers is not None else None,
+        "dailyActivity": {
+            "contactedBySegment": dict(by_segment),
+            "emailReplies": sum(isinstance(item.purpose, Reply) for item in accepted),
+            "positiveReplies": sum(m.id in positive for m, _ in today) if known else None,
+        },
+        "inboundKnown": known,
+        "mailboxSyncedAt": synced.isoformat() if synced else None,
+        "byMessageDate": _counts(categories) if known else None,
+        "total": _counts(Counter(c for _, c in inbound)),
+        "sequences": dict(Counter(v.status.value for v in sequence.sequences(crm).values())),
+        "stages": dict(Counter(p.stage.value for p in crm.prospects.values())),
+        "marketProspecting": {
+            block.market: len(block.prospect_ids) for block in crm.prospecting if block.day == day
+        },
+        "deals": {
+            "byStage": dict(Counter(d.stage.value for d in crm.deals.values())),
+            "overdue": dict(Counter(r.kind for r in deals.due(crm.deals, day - timedelta(days=1)))),
+        },
+        "ownerPending": actions,
+        **experiments.results(crm),
+    }
+
+
+def anonymous_metrics(crm: CrmState) -> JsonObject:
+    """Only totals, closed enum values and local segment aliases. No IDs or free text.
+
+    Each prospect counts once at its first accepted step 1. Response time is measured to
+    the next accepted outbound to that prospect after each classified customer reply.
+    """
+    accepted = _accepted(crm)
+    times: dict[ProspectId, list[datetime]] = defaultdict(list)
+    first: dict[ProspectId, datetime] = {}
+    sent = Counter()
+    for item in accepted:
+        pid = item.prospect_id
+        at = item.receipt.accepted_at.astimezone(UTC)
+        times[pid].append(at)
+        if isinstance(item.purpose, SequenceStep):
+            sent[str(item.purpose.number)] += 1
+            if item.purpose.number == 1:
+                first[pid] = min(first.get(pid, at), at)
+        else:
+            sent["reply"] += 1
+    for history in times.values():
+        history.sort()
+
+    positive = experiments.positive_replies(crm)
+    converted = set()
+    minutes = []
+    inbound = Counter()
+    for message, category in _inbound(crm):
+        inbound[category.value] += 1
+        if category != Category.REPLY or len(message.prospect_ids) != 1:
+            continue
+        pid = message.prospect_ids[0]
+        at = message.at.astimezone(UTC)
+        if message.id in positive and pid in first and first[pid] < at:
+            converted.add(pid)
+        history = times.get(pid, [])
+        index = bisect_right(history, at)
+        if index < len(history):
+            minutes.append(round((history[index] - at).total_seconds() / 60))
+
+    segments = sorted({_segment(crm, pid) for pid in first})
+    contacted = Counter(_segment(crm, pid) for pid in first)
+    replied = Counter(_segment(crm, pid) for pid in converted)
+    statuses = Counter(item.status for item in crm.outbox.values())
+    return {
+        "schema": "sdr-metrics/1",
+        "firstContacts": len(first),
+        "positiveProspects": len(converted),
+        "positivePer100": round(100 * len(converted) / len(first), 2) if first else None,
+        "bySegment": {
+            f"S{n:03}": {"firstContacts": contacted[key], "positiveProspects": replied[key]}
+            for n, key in enumerate(segments, start=1)
+        },
+        "accepted": len(accepted),
+        "acceptedByStep": dict(sent),
+        "ready": statuses[OutreachStatus.READY],
+        "uncertain": statuses[OutreachStatus.SENDING] + statuses[OutreachStatus.UNKNOWN],
+        "messages": len(crm.messages),
+        "inboundByCategory": dict(inbound),
+        "responseMinutes": {
+            "count": len(minutes),
+            "median": median(minutes) if minutes else None,
+            "min": min(minutes, default=None),
+            "max": max(minutes, default=None),
+        },
+        "suppressions": dict(Counter(s.reason.value for s in crm.suppressions.values())),
+        "deals": dict(Counter(d.stage.value for d in crm.deals.values())),
+    }

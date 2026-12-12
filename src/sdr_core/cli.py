@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from sdr_core import __version__
+from sdr_core import __version__, operations_cli
 from sdr_core.adapters.scheduler import cli as schedule
 from sdr_core.bench import cli as bench
 from sdr_core.core.store import WriterBusy
@@ -25,8 +25,11 @@ def main(argv: list[str] | None = None) -> int:
     serve_parser.add_argument("--port", type=int, default=8765, help="port (default: 8765)")
     bench.add_parser(commands)
     schedule.add_parser(commands)
+    operations_cli.add_parsers(commands)
     lanes.add_parsers(commands)
     args = parser.parse_args(argv)
+    if args.command in operations_cli.COMMANDS:
+        return operations_cli.run(args)
     if args.command == "bench":
         return bench.run(args)
     if args.command in lanes.COMMANDS:

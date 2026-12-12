@@ -1,0 +1,9 @@
+decision	why	evidence	result
+Capture validated operating inputs, version and SHA-256	Replay must work without the profile directory	tests/test_operations_profile.py	Omit file paths, unrelated files and TOML comments. Local times use minute precision
+Reject configuration in Command.parse_untrusted	HTTP and model commands must not weaken sending policy	tests/test_http.py and tests/test_operations_profile.py	Only the trusted local process may configure operations
+Use the business calendar for parking	Reactivation must be predictable across time zones	tests/test_work.py	30 days by default, up to 365, today resumes, atomic batches of 1 to 2000
+Keep observations separate from policy	Admission uses the configured profile and replay uses its captured revision	tests/test_work.py	Validate axes and market slots. Retain prospecting history
+Assign by segment at declaration and dossier admission	Do not let clients select their arm	tests/test_experiments.py	Compare accepted step 1 receipts. Fewer than 30 per arm is a hint. Stop at three negatives and at least 10 percent
+Use booked calls, offers and wins as positive signals	Opening discovery alone does not establish interest	tests/test_experiments.py	Use the current deal stage and its reply id
+Use message date for inbound counts	The mailbox does not record acquisition time	tests/test_report.py	Report unknown counts when there is no sync today. Export only aggregate metrics and segment aliases
+Render signature and country footer before hashing	Reservation must cover the final text	tests/test_content_policy.py	Price permission is explicit. Language detection uses six vocabularies and rejects ties. Price checks recognize numeric amounts with supported currency markers

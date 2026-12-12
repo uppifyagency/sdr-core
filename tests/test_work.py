@@ -118,3 +118,10 @@ def test_bound_admission_and_experiment_allocations(crm):
     assert set(crm.experiments[0].assignments) == {a}
     crm = run(crm, "record_dossier", prospectId=b, **payload)
     assert {v.label for v in crm.experiments[0].assignments.values()} == {"fact", "question"}
+
+
+def test_receipt_replay_and_second_daily_report_refusal(crm):
+    state = run(crm, "record_report", receipt="provider-1")
+    assert state.report_days == (DAY,)
+    with pytest.raises(CommandRejected, match="already recorded"):
+        run(state, "record_report", receipt="provider-2")

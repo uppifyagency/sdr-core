@@ -8,7 +8,7 @@ from sdr_core.core import experiments, prospecting, research
 from sdr_core.core.codec import JsonObject, encode
 from sdr_core.core.deals import DealStage
 from sdr_core.core.experiment_types import DeclareExperiment
-from sdr_core.core.model import CommandRejected, CrmState, Parked, ProspectId
+from sdr_core.core.model import CommandRejected, CrmState, MessageId, Parked, ProspectId
 from sdr_core.core.operations_profile import OperationsProfile
 
 
@@ -128,3 +128,18 @@ def record_prospecting(crm: CrmState, payload: prospecting.RecordProspecting, at
         if errors:
             raise CommandRejected("; ".join(errors))
     return prospecting.record_prospecting(crm, payload, at)
+
+
+@dataclass(frozen=True)
+class RecordReport:
+    receipt: MessageId
+
+
+def record_report(crm: CrmState, payload: RecordReport, at: datetime):
+    day = rules_of(crm).profile.calendar.local_date(at)
+    if day in crm.report_days:
+        raise CommandRejected("report already recorded for this local day")
+    return replace(crm, report_days=(*crm.report_days, day)), {
+        "day": day.isoformat(),
+        "receipt": payload.receipt,
+    }

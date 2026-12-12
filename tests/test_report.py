@@ -1,0 +1,154 @@
+"""Owner-visible data stays out of the metrics export."""
+
+import json
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from sdr_core.core.deals import Deal
+from sdr_core.core.inbound import IngestMessage, ingest_message
+from sdr_core.core.model import (
+    Attempt,
+    AttemptId,
+    AttemptOutcome,
+    Contact,
+    CrmState,
+    Direction,
+    EmailAddress,
+    MessageId,
+    Outreach,
+    OutreachId,
+    OutreachStatus,
+    Prospect,
+    ProspectId,
+    Receipt,
+    Reply,
+    SegmentId,
+    SendingPolicy,
+    SequenceStep,
+    ThreadId,
+)
+from sdr_core.core.report import anonymous_metrics, report, report_due
+from sdr_core.profile import load_profile
+
+PROFILE = load_profile(Path(__file__).parents[1] / "profiles" / "corvino-labs")
+NOW = datetime(2026, 6, 15, 16, 30, tzinfo=UTC)  # Monday 18:30 local
+PID = ProspectId("private-company")
+TO = EmailAddress("private-buyer@inbox.test")
+REPLY = MessageId("private-inbound")
+THREAD = ThreadId("private-thread")
+
+
+def test_report_window_obeys_local_calendar_and_recorded_day():
+    crm = CrmState()
+    assert not report_due(crm, PROFILE, NOW - timedelta(seconds=1))
+    assert report_due(crm, PROFILE, NOW)
+    assert report_due(crm, PROFILE, NOW + timedelta(minutes=29, seconds=59))
+    assert not report_due(crm, PROFILE, NOW + timedelta(minutes=30))
+    assert not report_due(crm, PROFILE, NOW - timedelta(days=1))
+    assert not report_due(crm, PROFILE, NOW.replace(month=12, day=24, hour=17))
+    assert not report_due(replace(crm, report_days=(NOW.date(),)), PROFILE, NOW)
+    later = replace(PROFILE, report=replace(PROFILE.report, at=PROFILE.calendar.window.end))
+    assert not report_due(crm, later, NOW)
+    assert report_due(crm, later, NOW + timedelta(minutes=30))
+
+
+def _accepted(key, purpose, at):
+    return Outreach(
+        OutreachId(key),
+        PID,
+        TO,
+        "Private subject",
+        "Private content",
+        purpose,
+        "private-hash",
+        at - timedelta(days=1),
+        status=OutreachStatus.SENT,
+        attempts=(Attempt(AttemptId(key), at, AttemptOutcome.SENT, at),),
+        thread_id=THREAD,
+        receipt=Receipt(MessageId(key), at, THREAD),
+    )
+
+
+def _conversation():
+    lead = Prospect(
+        PID,
+        "Private Prospect",
+        (Contact(TO),),
+        NOW - timedelta(days=2),
+        segment=SegmentId("private-segment"),
+    )
+    first = _accepted("private-first", SequenceStep(1), NOW - timedelta(hours=2))
+    answer = _accepted("private-answer", Reply(REPLY), NOW - timedelta(minutes=35))
+    crm = CrmState(
+        prospects={PID: lead},
+        outbox={first.id: first, answer.id: answer},
+        policy=SendingPolicy.from_profile(PROFILE),
+        mailbox_synced_at=NOW,
+    )
+    at = NOW - timedelta(hours=1)
+    reply = IngestMessage(
+        REPLY,
+        Direction.INBOUND,
+        TO,
+        (EmailAddress(PROFILE.mailboxes.send),),
+        "Re: Private subject",
+        at,
+        thread_id=THREAD,
+        in_reply_to="private-first",
+        body="Please book a call on Friday.",
+    )
+    crm, _ = ingest_message(crm, reply, at)
+    deal = Deal.inbound(REPLY, at, PROFILE.calendar).book_call(NOW, PROFILE.calendar)
+    return replace(crm, deals={PID: deal})
+
+
+def test_owner_report_counts_accepted_not_prepared_and_repeats_open_actions():
+    crm = _conversation()
+    data = report(crm, PROFILE, NOW)
+    json.dumps(data)
+    assert data["reportDue"] and data["to"] == PROFILE.report.to
+    assert data["used"] == 1
+    assert data["stepsSent"] == {"1": 1, "2": 0, "3": 0}
+    assert data["ownerPending"][0]["company"] == "Private Prospect"
+    assert data["dailyActivity"] == {
+        "contactedBySegment": {"private-segment": 1},
+        "emailReplies": 1,
+        "positiveReplies": 1,
+    }
+    assert data["byMessageDate"]["humanReplies"] == 1
+    assert data["commercialProgress"] == {
+        "private-segment": {"contacted": 1, "conversations": 1, "won": 0}
+    }
+    later = report(crm, PROFILE, NOW + timedelta(days=9))
+    assert later["ownerPending"] == data["ownerPending"]
+    assert later["deals"]["overdue"] == {"owner": 1}
+    assert not later["inboundKnown"]
+    assert later["dailyActivity"]["positiveReplies"] is None
+    assert later["byMessageDate"] is None and later["total"]["humanReplies"] == 1
+
+
+def test_metrics_counts_distinct_prospects_and_excludes_all_private_text():
+    crm = _conversation()
+    other = _accepted("private-second", SequenceStep(2), NOW - timedelta(minutes=10))
+    crm = replace(crm, outbox={other.id: other, **crm.outbox})
+    data = anonymous_metrics(crm)
+    assert data["firstContacts"] == data["positiveProspects"] == 1
+    assert data["positivePer100"] == 100
+    assert data["bySegment"] == {"S001": {"firstContacts": 1, "positiveProspects": 1}}
+    assert data["acceptedByStep"] == {"1": 1, "2": 1, "reply": 1}
+    assert data["responseMinutes"] == {"count": 1, "min": 25, "max": 25, "median": 25}
+    output = json.dumps(data).lower()
+    assert all(value not in output for value in ("private", "inbox.test", "@", "friday"))
+    assert anonymous_metrics(CrmState())["positivePer100"] is None
+
+
+def test_report_and_anonymous_cli_read_only(tmp_path, capsys):
+    from sdr_core.cli import main
+
+    args = ["--data-dir", str(tmp_path)]
+    assert main(["metrics", *args]) == 0
+    assert json.loads(capsys.readouterr().out)["schema"] == "sdr-metrics/1"
+    assert main(["report", *args, "--profile", "profiles/corvino-labs"]) == 0
+    assert json.loads(capsys.readouterr().out)["to"] == PROFILE.report.to
+    assert not list(tmp_path.iterdir())

@@ -1,0 +1,14 @@
+decision	why	evidence	result
+configure_sending stores a typed profile snapshot as a command	Rebuild must use the policy in force at each revision without a profile file	test_configure_sending_stores_the_policy_and_survives_rebuild	accepted
+Import calendar types lazily in the state model	Profile schema can depend on the shared address type without circular imports	test_example_profile_becomes_a_policy	accepted
+Derive one sequence per address from outbox receipts and mailbox facts	One owner per address in add_prospect and no duplicate progress flags	test_rebuild_from_the_ledger_matches_the_state_after_a_full_sequence	accepted
+Count local calendar days from first acceptance	Delaying step two must not shift step three	test_step_three_stays_anchored_to_step_one_when_step_two_slips_past_weekend	corrected on source review
+Require the first thread for follow-ups and retain offThread evidence on acceptance	A new subject could start a different conversation and a sent message cannot be recalled	test_receipt_must_be_unique_and_an_off_thread_send_remains_recorded	accepted
+Check the final farewell in the body and recheck final-step status at reserve	The profile may change after preparation	test_shorter_sequence_cannot_send_a_prepared_step_without_a_farewell	accepted
+Stop on a later sent message to or cc the address unless a CRM receipt identifies that copy	Sent mail can reveal a manual follow-up after preparation	test_mail_sent_outside_the_crm_stops_the_sequence_but_its_own_copy_does_not	accepted
+Use inbound.halts_sequence and the classified recipient for delivery reports	Do not count automatic replies or another mailbox's bounce as a human reply	test_temp_failure_stops_at_second_bounce_for_this_address_only and test_auto_reply_allows_reservation_and_human_reply_on_thread_stops_sequence	integrated with PR 13
+Check real suppression and contact ownership at prepare and reserve	A removal, opt-out or erasure may arrive after preparation. Ledger replay returns evidence without reserving again	test_stop_blocks_prepare_and_reserve_including_aliases and test_reserve_replay_never_reopens_a_suppressed_attempt	integrated with PR 13
+Reserve holds a slot until definitive failure and unknown retains the slot	Command replay and attempt identity avoid duplicate reservations	test_repeated_reserve_holds_one_cap_slot and test_failed_attempt_frees_its_cap_slot	accepted
+Weekly ramp restarts after full idle business days	Only business days strictly between reservations count	test_ramp_reaches_25_in_week_two_and_restarts_at_15_after_five_idle_workdays	accepted
+Report burst expiry separately from retryAt when the window closes	An independent probe found a Friday retry outside working hours	test_burst_after_friday_close_reports_expiry_and_next_open_window	corrected after independent review
+Shared domains are an optional policy exemption with an empty default	Do not embed provider names in the core	test_per_domain_cap_spares_shared_domains	accepted

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 from sdr_core.core.deals import Deal
 from sdr_core.core.experiment_types import Experiment
 from sdr_core.core.identity import EmailAddress, Id, MessageId, ProspectId
+from sdr_core.core.operations_profile import OperationsProfile
 
 
 class OutreachId(Id):
@@ -584,6 +585,7 @@ class CrmState:
     deals: Mapping[ProspectId, Deal] = field(default_factory=dict)
     parked: Mapping[ProspectId, Parked] = field(default_factory=dict)
     report_days: tuple[date, ...] = ()
+    operations: OperationsProfile | None = None
 
     def __post_init__(self) -> None:
         keyed: tuple[tuple[str, Mapping[str, object], str], ...] = (

@@ -83,6 +83,9 @@ def test_reconcile_never_resends_or_guesses_failure(tmp_path):
     unknown = journal.outcome(row, NOW)
     assert unknown.payload["outcome"] == "unknown" and unknown.payload["receipt"] is None
     journal.save(row, receipt)
+    journal.save(row, receipt)
+    with pytest.raises(ValueError, match="conflicting"):
+        journal.save(row, replace(receipt, thread_id="another"))
     recovered = Receipts(tmp_path).outcome(replace(row, status=OutreachStatus.UNKNOWN), NOW)
     assert recovered.command_id != unknown.command_id
     assert recovered.payload["outcome"] == "sent"
@@ -90,3 +93,11 @@ def test_reconcile_never_resends_or_guesses_failure(tmp_path):
     assert recovered.payload["receipt"]["threadId"] == receipt.thread_id
     assert recovered == journal.outcome(row, NOW)
     assert len(box.sent) == 1
+
+
+def test_independent_fake_mailboxes_do_not_collide_across_contacts():
+    one = reserved(1)
+    other = replace(one, id="second", to="different@buyer.test")
+    first = FakeMailbox().send(prepared(SENDER, one, None))
+    second = FakeMailbox().send(prepared(SENDER, other, None))
+    assert first.thread_id != second.thread_id

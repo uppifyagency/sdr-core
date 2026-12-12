@@ -68,6 +68,12 @@ class MailBinding:
             raise ValueError("sender outside profile")
         return self._transport.send(msg)
 
+    def receipt(self, message_id: str) -> SendReceipt | None:
+        # Plain IMAP has no authoritative provider thread or acceptance time.
+        if isinstance(self._transport, FakeMailbox):
+            return self._transport.receipt(message_id)
+        return None
+
     def fetch(self, mailbox: MailboxId, folder: str, cursor: Cursor | None, limit: int) -> Batch:
         if mailbox not in self._sources:
             raise ValueError("mailbox outside profile")

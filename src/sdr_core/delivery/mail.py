@@ -20,11 +20,13 @@ from sdr_core.core.commands import Command
 from sdr_core.core.inbound import IngestMessage
 from sdr_core.core.model import (
     CommandId,
+    CrmState,
     Direction,
     EmailAddress,
     MessageId,
     Outreach,
     OutreachStatus,
+    Reply,
     SequenceStep,
     ThreadId,
 )
@@ -74,16 +76,19 @@ def _key(row: Outreach) -> str:
     return _digest(row.id, attempt.id, attempt.reserved_at.isoformat(), row.content_hash)
 
 
+def wire_id(sender: MailboxId, row: Outreach) -> WireId:
+    return WireId(f"<{_key(row)}@{sender.split('@')[1]}>")
+
+
 def prepared(sender: MailboxId, row: Outreach, first: SendReceipt | None) -> PreparedMessage:
-    if row.status != OutreachStatus.SENDING or not isinstance(row.purpose, SequenceStep):
-        raise ValueError("expected a reserved sequence step")
+    if row.status != OutreachStatus.SENDING or not row.attempts:
+        raise ValueError("expected a reserved delivery")
     thread = None
-    if row.purpose.number > 1:
+    if isinstance(row.purpose, Reply) or row.purpose.number > 1:
         if not first or thread_id(first.thread_id) != row.thread_id:
-            raise ValueError("missing or inconsistent step-one receipt")
+            raise ValueError("missing or inconsistent parent message")
         thread = ThreadRef.after(first)
-    wire = WireId(f"<{_key(row)}@{sender.split('@')[1]}>")
-    return PreparedMessage(sender, row.to, row.subject, row.body, wire, thread)
+    return PreparedMessage(sender, row.to, row.subject, row.body, wire_id(sender, row), thread)
 
 
 class Receipts:
@@ -96,21 +101,88 @@ class Receipts:
                 "CREATE TABLE IF NOT EXISTS receipts (attempt TEXT PRIMARY KEY, "
                 "provider TEXT, thread TEXT, wire TEXT UNIQUE, accepted TEXT)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS inbound (id TEXT PRIMARY KEY, "
+                "wire TEXT UNIQUE, thread TEXT)"
+            )
+
+    def conversation(self, message: Message) -> str | None:
+        """Resolve only unambiguous references to observed messages."""
+        with closing(sqlite3.connect(self.path)) as db:
+            threads = {
+                entry[0]
+                for ref in {message.in_reply_to, *message.references}
+                if ref
+                for entry in db.execute(
+                    "SELECT thread FROM receipts WHERE wire=? "
+                    "UNION SELECT thread FROM inbound WHERE wire=?",
+                    (ref, ref),
+                )
+            }
+        return next(iter(threads)) if len(threads) == 1 else None
+
+    def remember(self, message: Message, thread: str) -> None:
+        if not MESSAGE_ID.fullmatch(message.message_id):
+            raise ValueError("invalid inbound Message-ID")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO inbound VALUES (?, ?, ?)",
+                (copy_id(message.message_id), message.message_id, thread),
+            )
+
+    def parent(self, crm: CrmState, row: Outreach) -> SendReceipt | None:
+        if row.purpose == SequenceStep(1):
+            return None
+        if isinstance(row.purpose, Reply):
+            msg = crm.messages.get(row.purpose.message_id)
+            with closing(sqlite3.connect(self.path)) as db:
+                entry = db.execute(
+                    "SELECT thread, wire FROM inbound WHERE id=?", (row.purpose.message_id,)
+                ).fetchone()
+            if (
+                msg
+                and entry
+                and msg.direction == Direction.INBOUND
+                and msg.prospect_ids == (row.prospect_id,)
+                and msg.sender == row.to
+                and msg.thread_id == row.thread_id == thread_id(entry[0])
+                and msg.id == copy_id(entry[1])
+            ):
+                return SendReceipt(msg.id, entry[0], WireId(entry[1]), msg.at)
+        else:
+            roots = [
+                o
+                for o in crm.outbox.values()
+                if o.prospect_id == row.prospect_id
+                and o.to == row.to
+                and o.status == OutreachStatus.SENT
+                and o.purpose == SequenceStep(1)
+            ]
+            if len(roots) == 1 and roots[0].attempts and roots[0].receipt:
+                first = self.get(roots[0])
+                if (
+                    first
+                    and thread_id(first.thread_id) == row.thread_id
+                    and copy_id(first.message_id) == roots[0].receipt.provider_id
+                ):
+                    return first
+        raise ValueError("missing or inconsistent parent message")
 
     def save(self, row: Outreach, receipt: SendReceipt) -> None:
         if not MESSAGE_ID.fullmatch(receipt.message_id) or not receipt.thread_id:
             raise ValueError("incomplete acceptance receipt")
+        entry = (
+            _key(row),
+            _digest(receipt.provider_id),
+            receipt.thread_id,
+            receipt.message_id,
+            receipt.accepted_at.isoformat(),
+        )
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute(
-                "INSERT INTO receipts VALUES (?, ?, ?, ?, ?)",
-                (
-                    _key(row),
-                    _digest(receipt.provider_id),
-                    receipt.thread_id,
-                    receipt.message_id,
-                    receipt.accepted_at.isoformat(),
-                ),
-            )
+            # Dispatch and a concurrent Sent scan may observe the same acceptance.
+            db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?, ?, ?, ?)", entry)
+            if db.execute("SELECT * FROM receipts WHERE attempt=?", entry[:1]).fetchone() != entry:
+                raise ValueError("conflicting acceptance receipt")
 
     def get(self, row: Outreach) -> SendReceipt | None:
         with closing(sqlite3.connect(self.path)) as db:

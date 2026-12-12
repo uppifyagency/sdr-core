@@ -9,7 +9,9 @@ from typing import Any, Generic, TypeAlias, TypeVar
 
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState
+from sdr_core.core.prospecting import RecordProspecting, record_prospecting
 from sdr_core.core.prospects import AddProspect, add_prospect
+from sdr_core.core.research import RecordDossier, record_dossier
 
 P = TypeVar("P")
 
@@ -98,4 +100,6 @@ def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
 
 HANDLERS: Mapping[str, Handler[Any]] = {
     "add_prospect": Handler(AddProspect, add_prospect),
+    "record_dossier": Handler(RecordDossier, record_dossier),
+    "record_prospecting": Handler(RecordProspecting, record_prospecting),
 }

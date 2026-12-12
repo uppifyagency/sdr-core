@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from sdr_core.core.research import load_dossier_policy
+from sdr_core.core.segments import load_registry
 from sdr_core.privacy import ALLOWLIST_FILE, scan
 from sdr_core.profile import ProfileError, load_profile
 from sdr_core.skills_lint import lint as lint_skills
@@ -31,7 +33,13 @@ def verify(root: Path, profile: Path | None = None) -> int:
         problems += [str(problem) for problem in lint_skills(root / SKILLS_PATH, root=root)]
     if profile is not None:
         try:
-            load_profile(profile)
+            parsed = load_profile(profile)
+            directory = profile if profile.is_dir() else profile.parent
+            try:
+                load_registry(directory, parsed)
+            except ProfileError as error:
+                problems += [f"{profile}: {issue}" for issue in error.issues]
+            load_dossier_policy(directory)
         except ProfileError as error:
             problems += [f"{profile}: {issue}" for issue in error.issues]
     for problem in problems:

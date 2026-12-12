@@ -35,7 +35,10 @@ def main(args: list[str]) -> int:
     with open(lockfile, "a+b") as handle:
         if not _try_lock(handle):
             return 0
-        return subprocess.run(args[2:], check=False).returncode
+        # On POSIX the child inherits the locked descriptor: the lock lasts while the command
+        # runs, even if this wrapper is killed first.
+        inherit = () if os.name == "nt" else (handle.fileno(),)
+        return subprocess.run(args[2:], check=False, pass_fds=inherit).returncode
 
 
 if __name__ == "__main__":

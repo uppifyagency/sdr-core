@@ -1,6 +1,7 @@
 import fcntl
 import subprocess
 import sys
+import time
 
 from sdr_core.adapters.scheduler.base import LOCKED
 
@@ -37,3 +38,20 @@ def test_exit_code_is_propagated(tmp_path):
 
 def test_missing_separator_is_a_usage_error(tmp_path):
     assert _run_locked(tmp_path / "job.lock").returncode == 2
+
+
+def test_killed_wrapper_leaves_the_lock_with_its_command(tmp_path):
+    # Windows' ExecutionTimeLimit or a kill -9 can stop the wrapper and orphan the command:
+    # the next run must still wait for that command, not overlap it.
+    lock, marker = tmp_path / "job.lock", tmp_path / "ran"
+    slow = (sys.executable, "-c", "import time; time.sleep(5)")
+    wrapper = subprocess.Popen([sys.executable, "-I", str(LOCKED), str(lock), "--", *slow])
+    for _ in range(100):
+        probe = subprocess.run(["pgrep", "-P", str(wrapper.pid)], capture_output=True, check=False)
+        if probe.returncode == 0:
+            break
+        time.sleep(0.05)
+    wrapper.kill()
+    wrapper.wait()
+    assert _run_locked(lock, *_touch(marker)).returncode == 0
+    assert not marker.exists()

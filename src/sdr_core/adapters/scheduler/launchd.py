@@ -73,7 +73,7 @@ class LaunchdScheduler(Backend):
         detail = f"{self.plist} {'present' if present else 'missing'}, "
         detail += f"{self.label} {'loaded' if loaded else 'not loaded'}"
         if not present:
-            return SchedulerStatus(False, None, None, detail)
+            return SchedulerStatus(loaded, None, None, detail)
         definition = plistlib.loads(self.plist.read_bytes())
         every = timedelta(seconds=definition["StartInterval"])
         return SchedulerStatus(loaded, every, unwrap(definition["ProgramArguments"]), detail)

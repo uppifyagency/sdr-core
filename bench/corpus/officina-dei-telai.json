@@ -1,0 +1,25 @@
+{
+  "domain": "officina-dei-telai.example",
+  "company": "Officina dei Telai Coworking",
+  "segment": "workspaces",
+  "country": "IT",
+  "language": "it",
+  "contact": {"name": "Bianca Quaglino", "role": "founder"},
+  "pages": [
+    {
+      "url": "https://officina-dei-telai.example/",
+      "title": "Officina dei Telai — coworking in un ex lanificio a Torino",
+      "text": "Officina dei Telai è un coworking nato dentro un ex lanificio di inizio Novecento, nella zona nord di Torino. Oggi ospita una comunità di sessanta persone tra sviluppatori, designer, traduttori e piccole agenzie. Offriamo postazioni flessibili e fisse, uffici privati per team fino a sei persone, due sale riunioni e una cucina comune dove a pranzo ci si siede tutti allo stesso tavolo. Gli spazi sono aperti dalle 8 alle 20, sette giorni su sette per chi ha la postazione fissa. Per una giornata di prova gratuita scrivete a ciao@officina-dei-telai.example."
+    },
+    {
+      "url": "https://officina-dei-telai.example/news/apriamo-il-secondo-piano",
+      "title": "Dal 1° febbraio apriamo il secondo piano",
+      "text": "La lista d'attesa per una postazione fissa è arrivata a quaranta nomi, e abbiamo deciso di crescere. Dal 1° febbraio 2027 apriamo il secondo piano del lanificio: quattrocento metri quadrati in un unico grande open space, con il soffitto a capriate in legno, le finestre originali in ferro e il pavimento in cemento lisciato. Ci saranno cinquanta nuove postazioni, una zona lounge con divani e una lunga fila di scrivanie lungo le vetrate. Per ora non sono previste pareti divisorie: vogliamo mantenere la luce e la sensazione di spazio che rende speciale l'edificio. Le prenotazioni per le nuove postazioni fisse sono aperte da lunedì. Chi è già membro ha la precedenza fino al 15 gennaio. Seguiteci per le foto del cantiere, che pubblicheremo ogni settimana fino all'apertura."
+    },
+    {
+      "url": "https://officina-dei-telai.example/lavora-con-noi",
+      "title": "Lavora con noi: cerchiamo una community manager",
+      "text": "Con l'apertura del secondo piano la comunità raddoppia, e cerchiamo una persona che se ne prenda cura. Come community manager accoglierai i nuovi membri, organizzerai gli eventi del giovedì sera e i pranzi condivisi, gestirai le prenotazioni delle sale riunioni e raccoglierai i suggerimenti di chi lavora qui ogni giorno. Lavorerai a stretto contatto con Bianca Quaglino, che ha fondato l'Officina nel 2020, e con il resto della piccola squadra. Cerchiamo una persona organizzata, curiosa e a suo agio con la gente, con almeno due anni di esperienza in un coworking, un hotel o un ufficio condiviso. Contratto a tempo indeterminato, inizio a gennaio 2027. Inviate il curriculum e due righe su di voi a lavoro@officina-dei-telai.example entro il 20 dicembre."
+    }
+  ]
+}

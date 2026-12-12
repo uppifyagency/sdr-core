@@ -1,0 +1,25 @@
+{
+  "domain": "forno-sereno-pizzerie.example",
+  "company": "Forno Sereno Pizzerie",
+  "segment": "restaurants",
+  "country": "IT",
+  "language": "it",
+  "contact": {"name": "Raffaele Iannacone", "role": "general manager"},
+  "pages": [
+    {
+      "url": "https://forno-sereno-pizzerie.example/",
+      "title": "Forno Sereno — la pizza napoletana in 42 città",
+      "text": "Forno Sereno porta la pizza napoletana a lunga lievitazione in quarantadue pizzerie in tutta Italia, da Milano a Bari. Ogni locale segue lo stesso disciplinare: impasto con lievito madre, quarantotto ore di maturazione, forno a legna e ingredienti selezionati dalla nostra centrale di Caserta. Che siate a Bologna, a Torino o a Pescara, la Margherita ha lo stesso sapore. Ordinate online per l'asporto, oppure venite a trovarci nella pizzeria più vicina. Il nostro programma fedeltà regala una pizza ogni dieci."
+    },
+    {
+      "url": "https://forno-sereno-pizzerie.example/menu",
+      "title": "Il menù",
+      "text": "Le classiche: Margherita, 7 euro; Marinara, 6 euro; Diavola, 9 euro; Capricciosa, 10 euro; Quattro formaggi, 10 euro. Le speciali: Sereno con fior di latte, pomodorini gialli e basilico, 11 euro; Ortolana con verdure grigliate, 10 euro; Salsiccia e friarielli, 11 euro. Fritti: crocchè di patate, 3 euro; frittatina di pasta, 4 euro; montanarina, 4 euro. Dolci: babà, 5 euro; tiramisù, 5 euro. Bibite e birre artigianali alla spina. Il menù è uguale in tutte le pizzerie della catena; alcune città propongono una pizza del mese con un prodotto locale. Impasto senza glutine disponibile su richiesta in tutti i locali."
+    },
+    {
+      "url": "https://forno-sereno-pizzerie.example/fornitori",
+      "title": "Per fornitori e partner",
+      "text": "Forno Sereno gestisce tutti gli acquisti dalla sede di Caserta. Arredi, attrezzature, materiali per l'allestimento dei locali, forniture alimentari e servizi di manutenzione sono scelti e contrattualizzati dall'ufficio acquisti centrale, che seleziona i fornitori con gare annuali. I responsabili delle singole pizzerie non sono autorizzati a firmare ordini o a valutare proposte commerciali. Se volete proporre un prodotto o un servizio, compilate il modulo di accreditamento fornitori e inviatelo a acquisti@forno-sereno-pizzerie.example: l'ufficio vi risponderà entro trenta giorni se la vostra categoria rientra nel prossimo ciclo di selezione. Il nuovo format d'arredo, uguale per tutte le aperture del 2027, è già stato definito con il nostro studio di architettura interno. Non accettiamo visite commerciali nei locali."
+    }
+  ]
+}

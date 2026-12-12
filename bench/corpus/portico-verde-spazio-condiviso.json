@@ -1,0 +1,25 @@
+{
+  "domain": "portico-verde-spazio-condiviso.example",
+  "company": "Portico Verde Spazio Condiviso",
+  "segment": "workspaces",
+  "country": "IT",
+  "language": "it",
+  "contact": {"name": "Nadia Gualandi", "role": "community manager"},
+  "pages": [
+    {
+      "url": "https://portico-verde-spazio-condiviso.example/",
+      "title": "Portico Verde — spazio di lavoro condiviso a Bologna",
+      "text": "Portico Verde è uno spazio di lavoro condiviso al primo piano di un palazzo storico, sotto i portici del quartiere Santo Stefano a Bologna. Abbiamo trentacinque postazioni in un'unica sala con soffitti alti affrescati e pavimento in seminato veneziano, una sala riunioni da otto persone e due cabine telefoniche. Ci lavorano freelance, ricercatori, piccoli studi di architettura e qualche startup. Il caffè è sempre offerto, e il venerdì pomeriggio facciamo merenda insieme in terrazza. Per visitare lo spazio scrivete a ciao@portico-verde-spazio-condiviso.example."
+    },
+    {
+      "url": "https://portico-verde-spazio-condiviso.example/spazi",
+      "title": "Gli spazi",
+      "text": "La sala grande ha trentacinque postazioni disposte su tavoli lunghi da cinque, tutte con lampada, presa elettrica e cassettiera. Il soffitto è alto sei metri, con gli affreschi originali dell'Ottocento restaurati nel 2023, e le pareti sono quelle del palazzo, lisce e chiare. La sala riunioni Torre ospita fino a otto persone, con schermo e lavagna, e si prenota dall'app interna a blocchi di mezz'ora. Le due cabine telefoniche, Uno e Due, sono pensate per chiamate brevi fino a trenta minuti. In fondo al corridoio c'è la cucina con frigorifero, forno a microonde e un tavolo da sei. La terrazza è aperta da aprile a ottobre."
+    },
+    {
+      "url": "https://portico-verde-spazio-condiviso.example/blog/le-cabine-sono-sempre-occupate",
+      "title": "Le cabine sono sempre occupate: parliamone",
+      "text": "Nel sondaggio di novembre 2026 avete risposto in ventotto, e il tema più votato è stato chiaro: le cabine telefoniche non bastano. Dalle 10 alle 12 e dalle 14 alle 17 sono occupate quasi sempre, e molti di voi finiscono a fare le chiamate in cucina o sul pianerottolo. Chi resta alla scrivania durante una videochiamata, ci avete scritto, si sente da un capo all'altro della sala, e sotto quel soffitto così alto la voce rimbalza ovunque. C'è anche chi prenota la sala riunioni Torre solo per una telefonata, lasciando senza sala chi deve fare una riunione vera. Vi ringraziamo per la sincerità. Nelle prossime settimane stiamo raccogliendo idee e preventivi per migliorare la situazione, senza rovinare gli affreschi e la luce della sala. Se avete suggerimenti, scrivete a Nadia, la nostra community manager. Vi aggiorneremo entro gennaio."
+    }
+  ]
+}

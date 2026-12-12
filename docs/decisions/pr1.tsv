@@ -1,0 +1,11 @@
+decision	why	evidence	result
+Package sdr_core, CLI sdr, src layout, setuptools>=77	Coordinator brief names sdr_core/sdr; SPDX license string needs setuptools 77	pyproject.toml; pip install -e .[dev] succeeds on 3.11, 3.12, 3.13	kept
+One worker implements the whole PR	~420 lines of coupled code (lint used by verify, CI, hook); splitting would share files	git log main..HEAD: 4 ordered commits by one delegate	kept
+Lint rules as a RULES table (CALENDLY, EMAIL, DOMAIN) with non-overlapping spans	One place to read every rule; an email must not also raise a DOMAIN finding	src/sdr_core/privacy.py RULES; tests/test_privacy.py	kept
+Only .example, .test, .invalid count as reserved; example.com does not	Brief allows exactly these three TLDs; one rule is simpler than an RFC 2606 second-level list	tests/test_privacy.py reserved-TLD cases	kept
+Bare tokens count as hostnames only for a curated TLD set (com net org it eu de fr es uk ch nl io co biz us)	Otherwise file names (cli.py) and attribute chains (os.path, logger.info) match; URL hosts and www. hosts are checked whatever their TLD	BARE_TLDS comment; tests on cli.py, README.md, os.path.join	kept; known gap: bare domains under other TLDs (e.g. name.app) pass unless written as URL or www.
+Allowlist is a repo file with exact matches, two entries: noreply@anthropic.com, github.com	Commit trailer and project URL; Calendly cannot be allowlisted	.privacy-allowlist; test_calendly_fails_even_when_allowlisted	kept
+Default scope = git ls-files --cached --others --exclude-standard	Untracked but not ignored files are about to be committed, so they count	sdr verify flags an untracked tests/fixtures/leak.txt:1	kept
+CI also lints PR commit messages	Commit messages become public with the repo; trailers are the only allowlisted email	ci.yml last step; test on a temp git repo	kept
+Pre-commit hook runs python src/sdr_core/privacy.py	A local language:python hook does not install the repo, so the sdr-privacy entry point would not exist	Delegate ran pre-commit in a scratch venv: staged leak fails, unstaged passes	kept
+Binary and non-UTF-8 files are skipped silently	Lint is for text; crashing on images would block CI	test on a binary file	kept; images are not inspected

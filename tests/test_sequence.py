@@ -315,3 +315,18 @@ def test_shorter_sequence_cannot_send_a_prepared_step_without_a_farewell(flow):
     flow.sync(when)
     with pytest.raises(CommandRejected, match="final step changed"):
         flow.reserve("O-2", when)
+
+
+def test_new_prepare_checks_suppression_even_with_an_existing_outreach_id(monkeypatch):
+    flow = Flow()
+    prospect = flow.prospect(BUYER)
+    when = "2027-02-01 10:00"
+    result = flow.prepare("O-1", prospect, BUYER, 1, when)
+    original = list(flow.ledger.values())[-1].command
+    monkeypatch.setattr(
+        suppression, "is_suppressed", lambda crm, to: suppression.SuppressionReason.OPT_OUT
+    )
+    replay = apply(flow.crm, flow.ledger, original, flow.revision + 1)
+    assert replay.replayed and replay.result == result
+    with pytest.raises(CommandRejected, match="suppressed"):
+        flow.prepare("O-1", prospect, BUYER, 1, when)

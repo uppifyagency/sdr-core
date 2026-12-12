@@ -226,6 +226,7 @@ def _prepared(outreach: Outreach) -> JsonObject:
 
 def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[CrmState, JsonObject]:
     policy = _policy(crm)
+    _check_not_suppressed(crm, payload.to)
     existing = crm.outbox.get(payload.outreach_id)
     if existing is not None:
         expected_subject = (
@@ -252,7 +253,6 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         raise CommandRejected(f"step must be 1 to {last_step}, got {payload.step}")
     if not payload.body.strip():
         raise CommandRejected("body must not be blank")
-    _check_not_suppressed(crm, payload.to)
     view = _check_sequence(crm, payload.prospect_id, payload.to, payload.step, at)
     if payload.step == last_step:
         farewell = payload.farewell or ""

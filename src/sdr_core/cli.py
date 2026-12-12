@@ -4,6 +4,8 @@ import argparse
 from pathlib import Path
 
 from sdr_core import __version__
+from sdr_core.core.store import WriterBusy
+from sdr_core.http import serve
 from sdr_core.privacy import find_root
 from sdr_core.verify import verify
 
@@ -15,5 +17,14 @@ def main(argv: list[str] | None = None) -> int:
     verify_parser = commands.add_parser("verify", help="check repo structure and privacy")
     verify_parser.add_argument("--root", type=Path, help="repo root (default: git toplevel or cwd)")
     verify_parser.add_argument("--profile", type=Path, help="also validate this company profile")
+    serve_parser = commands.add_parser("serve", help="serve the local HTTP API on 127.0.0.1")
+    serve_parser.add_argument("--data-dir", type=Path, required=True, help="data directory")
+    serve_parser.add_argument("--port", type=int, default=8765, help="port (default: 8765)")
     args = parser.parse_args(argv)
+    if args.command == "serve":
+        try:
+            serve(args.data_dir, args.port)
+        except WriterBusy as error:
+            parser.exit(1, f"sdr serve: {error}\n")
+        return 0
     return verify(args.root or find_root(), args.profile)

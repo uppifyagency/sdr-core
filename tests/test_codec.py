@@ -1,0 +1,162 @@
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
+
+import pytest
+
+from sdr_core.core.codec import DecodeError, decode, encode
+from sdr_core.core.model import (
+    Attempt,
+    AttemptId,
+    AttemptOutcome,
+    Contact,
+    CrmState,
+    Direction,
+    EmailAddress,
+    Message,
+    MessageId,
+    Outreach,
+    OutreachId,
+    OutreachStatus,
+    Prospect,
+    ProspectId,
+    Reply,
+    SegmentId,
+    SequenceStep,
+    Stage,
+    ThreadId,
+)
+
+AT = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+
+CONTACT = Contact(EmailAddress("buyer@acme.example"), name="Ada", role="CTO")
+PROSPECT = Prospect(
+    id=ProspectId("P-1"),
+    name="Acme",
+    contacts=(CONTACT, Contact(EmailAddress("ops@acme.example"))),
+    created_at=AT,
+    stage=Stage.CONTACTED,
+    website="https://acme.example",
+    country="IT",
+    segment=SegmentId("saas"),
+)
+MESSAGE = Message(
+    id=MessageId("M-1"),
+    direction=Direction.INBOUND,
+    sender=EmailAddress("buyer@acme.example"),
+    to=(EmailAddress("agent@seller.test"),),
+    subject="Re: hello",
+    at=AT.astimezone(timezone(timedelta(hours=1))),
+    cc=(EmailAddress("ops@acme.example"),),
+    thread_id=ThreadId("T-1"),
+    prospect_ids=(ProspectId("P-1"),),
+)
+ATTEMPT = Attempt(AttemptId("A-1"), AT, AttemptOutcome.SENT, AT)
+
+
+def outreach(purpose):
+    return Outreach(
+        id=OutreachId("O-1"),
+        prospect_id=ProspectId("P-1"),
+        to=EmailAddress("buyer@acme.example"),
+        subject="Hello",
+        body="Body",
+        purpose=purpose,
+        content_hash="abc",
+        created_at=AT,
+        status=OutreachStatus.SENT,
+        attempts=(ATTEMPT,),
+        thread_id=ThreadId("T-1"),
+    )
+
+
+STATE = CrmState(
+    prospects={PROSPECT.id: PROSPECT},
+    messages={MESSAGE.id: MESSAGE},
+    outbox={OutreachId("O-1"): outreach(Reply(MessageId("M-1")))},
+)
+
+
+def roundtrip(value):
+    return decode(type(value), json.loads(json.dumps(encode(value))))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        CONTACT,
+        PROSPECT,
+        MESSAGE,
+        ATTEMPT,
+        SequenceStep(2),
+        Reply(MessageId("M-1")),
+        outreach(SequenceStep(1)),
+        outreach(Reply(MessageId("M-1"))),
+        STATE,
+        CrmState(),
+    ],
+    ids=lambda value: type(value).__name__,
+)
+def test_every_model_type_roundtrips(value):
+    assert roundtrip(value) == value
+
+
+def test_encoding_uses_camel_case_keys_and_plain_values():
+    encoded = encode(PROSPECT)
+    assert encoded["createdAt"] == "2026-12-12T10:00:00+00:00"
+    assert encoded["stage"] == "contacted"
+    assert type(encoded["id"]) is str
+
+
+def test_tagged_union_carries_its_kind():
+    encoded = encode(outreach(Reply(MessageId("M-1"))))
+    assert encoded["purpose"] == {"kind": "reply", "messageId": "M-1"}
+    encoded["purpose"] = {"kind": "step", "number": 3}
+    assert decode(Outreach, encoded).purpose == SequenceStep(3)
+    encoded["purpose"] = {"kind": "other", "number": 3}
+    with pytest.raises(DecodeError, match=r"\$\.purpose\.kind"):
+        decode(Outreach, encoded)
+
+
+def test_timezone_naive_datetime_is_rejected():
+    data = encode(ATTEMPT) | {"reservedAt": "2026-12-12T10:00:00"}
+    with pytest.raises(DecodeError, match=r"\$\.reservedAt: timestamp must carry a timezone"):
+        decode(Attempt, data)
+
+
+def test_unknown_key_is_rejected_with_its_path():
+    data = encode(STATE)
+    data["prospects"]["P-1"]["contacts"][0]["phone"] = "1"
+    with pytest.raises(DecodeError, match=r"\$\.prospects\.P-1\.contacts\[0\]\.phone: unknown key"):
+        decode(CrmState, data)
+
+
+def test_invalid_value_names_its_path():
+    data = encode(STATE)
+    data["prospects"]["P-1"]["contacts"][0]["email"] = "not-an-email"
+    with pytest.raises(DecodeError, match=r"\$\.prospects\.P-1\.contacts\[0\]\.email"):
+        decode(CrmState, data)
+
+
+def test_bool_is_not_accepted_as_int():
+    with pytest.raises(DecodeError, match="expected an integer"):
+        decode(SequenceStep, {"number": True})
+
+
+def test_missing_key_without_default_is_rejected():
+    with pytest.raises(DecodeError, match=r"\$\.number: missing key"):
+        decode(SequenceStep, {})
+
+
+def test_invariants_run_after_decoding():
+    with pytest.raises(DecodeError, match="at least 1"):
+        decode(SequenceStep, {"number": 0})
+
+
+def test_unsupported_annotation_is_a_type_error():
+    @dataclass(frozen=True)
+    class Odd:
+        values: list[int]
+
+    with pytest.raises(TypeError, match="unsupported annotation"):
+        decode(Odd, {"values": [1]})

@@ -1,11 +1,17 @@
 import http.client
 import json
 import threading
+from pathlib import Path
 
 import pytest
 
+from sdr_core.core.codec import encode
+from sdr_core.core.model import SendingPolicy
 from sdr_core.core.store import Store
 from sdr_core.http import make_server
+from sdr_core.profile import load_profile
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "profiles/corvino-labs"
 
 
 @pytest.fixture
@@ -172,3 +178,39 @@ def test_hostile_body_gets_a_400_not_a_dropped_connection(server, data):
     assert status == 400
     assert payload["error"]
     assert store.read().revision == 0
+
+
+def test_send_rejection_carries_retry_at(server):
+    _, port = server
+    at = "2027-02-01T08:00:00+01:00"
+    policy = encode(SendingPolicy.from_profile(load_profile(EXAMPLE)))
+    steps = [
+        ("configure_sending", policy),
+        ("add_prospect", {"name": "Acme", "contacts": [{"email": "a@acme.example"}]}),
+    ]
+    for revision, (type, payload) in enumerate(steps):
+        cmd = {"commandId": f"c{revision}", "type": type, "at": at, "payload": payload}
+        status, body, _ = post(port, revision, cmd)
+        assert status == 200
+    prepare = {
+        "outreachId": "O-1",
+        "prospectId": body["result"]["prospectId"],
+        "to": "a@acme.example",
+        "step": 1,
+        "subject": "Hello",
+        "body": "Hello there.",
+    }
+    cmd = {"commandId": "c2", "type": "prepare_step", "at": at, "payload": prepare}
+    _, body, _ = post(port, 2, cmd)
+    reserve = {
+        "outreachId": "O-1",
+        "attemptId": "A-1",
+        "contentHash": body["result"]["contentHash"],
+    }
+    cmd = {"commandId": "c3", "type": "reserve", "at": at, "payload": reserve}
+    status, body, _ = post(port, 3, cmd)
+    assert status == 400
+    assert body == {
+        "error": "outside the send window 09:00-19:00 Europe/Rome",
+        "retryAt": "2027-02-01T09:00:00+01:00",
+    }

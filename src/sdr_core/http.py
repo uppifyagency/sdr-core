@@ -83,7 +83,10 @@ def _handler_for(store: Store) -> type[BaseHTTPRequestHandler]:
             except RecursionError:
                 return self._error(400, "body is nested too deeply")
             except ValueError as error:
-                return self._error(400, str(error))
+                retry_at = getattr(error, "retry_at", None)
+                if retry_at is None:
+                    return self._error(400, str(error))
+                return self._respond(400, {"error": str(error), "retryAt": retry_at.isoformat()})
             except (StoreCorrupt, OSError):
                 return self._error(500, "state could not be saved")
             self._respond(

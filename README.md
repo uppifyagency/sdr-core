@@ -1,9 +1,122 @@
-# sdr-core
+# ![sdr-core](assets/logo.svg)
 
-An open-source core for autonomous B2B sales agents (BDR/SDR): research, first contact, follow-ups, replies, opt-out and deal tracking, with the rules enforced in code rather than in the prompt.
+**A Python core for B2B sales agents.** Give an agent a queue of replies, follow-ups
+and research. Let it draft an email while your application keeps control of who can
+receive it and when.
 
-Work in progress. Not ready for use.
+Suppose a restaurant asks to stop hearing from you while a follow-up is waiting.
+Once the CRM records the opt-out, it can refuse the send even if the agent still
+has the old draft.
+
+![Of four proposed emails, only one gets a reservation. The others miss the sending window, target a blocked address or exceed the daily cap.](assets/features/rules-in-code.svg)
+
+## Quickstart
+
+Inspect the queue for [Corvino Labs](profiles/corvino-labs/context.md), a fictional
+acoustic design studio. Start in the root of a fresh clone with Python 3.11 or
+later, venv, pip and a POSIX shell. The package has no runtime dependencies.
+Installation may download build tools.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install . >&2
+sdr queue --profile profiles/corvino-labs --data-dir .venv/first-queue
+```
+
+**Expect an unconfigured queue and zero sends.** Look for `restaurants` and
+`workspaces` in the JSON under `segments`. They show that the profile loaded.
+The command reads the profile without binding it to the CRM, so `configured` is
+`false`. There are no tasks (`hasWork: false`) and no available sends
+(`sendableNow: 0`), even if the daily budget shows capacity remaining.
+
+This example needs no credentials, mailbox or model. The data directory is
+disposable. Keep real CRM data private and outside the checkout.
+
+## Architecture
+
+1. **The owner sets policy.** A [company profile](profiles/corvino-labs) defines
+   facts, voice, target segments and sending rules. A trusted administrator
+   binds a version of those rules to the CRM.
+2. **The agent proposes work.** The [queue](src/sdr_core/core/queue.py) describes
+   one snapshot. The host limits which commands the agent can submit and keeps
+   credentials and direct access to the store out of its reach.
+3. **The core checks each change.** The [store](src/sdr_core/core/store.py)
+   checks revisions. Preparing a draft and reserving a send are separate steps,
+   so the system can check the current rules again before dispatch.
+4. **The host handles delivery.** Dispatch through a [mail adapter](src/sdr_core/adapters/mail)
+   only on a new reservation. Record the provider receipt. If the result is
+   uncertain, check sent mail before retrying.
+
+This is a work in progress. Read the [integration guide](docs/operations.md)
+before connecting a provider. The quickstart stops at the queue.
+
+**Sender responsibility.** You decide whether you may contact each recipient.
+Check the rules that apply in each market, review consent and data handling,
+and make sure people can opt out. Review ambiguous replies yourself. Automated
+checks alone cannot establish compliance.
+
+## A day at Corvino Labs
+
+These examples illustrate policy decisions. The timing and limits shown are
+examples for a particular setup.
+
+### Pick the next task
+
+Handle replies that need the agent before starting outreach. Research can fill
+a quiet period. The owner can pause new runs.
+
+![Each run picks one lane in priority order, replies, outreach or research. A paused run starts none.](assets/features/lanes.svg)
+
+### Decide which rooms are a fit
+
+Corvino scores five signals, including visible rooms and evidence of an acoustic
+problem. Under its [scoring rules](profiles/corvino-labs/dossier.toml), a restaurant
+with no room photos drops to tier C regardless of its total.
+
+![A score of eight out of ten lands in tier A. Only tiers A and B pass the research gate.](assets/features/research-dossier.svg)
+
+### Keep follow-ups in context
+
+A restaurant can read the original proposal and both reminders in one thread.
+The final message tells the reader the sequence ends there.
+
+![Three steps share a thread on days 0, 4 and 11. The third is the last contact.](assets/features/sequence.svg)
+
+### Space out sends
+
+A daily allowance can grow over time. A separate burst limit makes a fifth
+message wait even when the daily allowance has room.
+
+![The daily cap rises from 15 to 40. Four reservations in ten minutes delay the fifth until 10:10.](assets/features/send-caps.svg)
+
+### Act on a refusal
+
+When the CRM records a removal request, it suppresses the address, stops
+pending steps and closes the open deal as lost.
+
+![A later draft for the same address is blocked after the recipient asks to be removed.](assets/features/opt-out.svg)
+
+### Track an interested prospect
+
+A request for a quote belongs with the owner. Track the offer and the next
+reminder. If the conversation goes quiet, the deal can move into nurture.
+
+![After reminders at three and eight working days, the deal enters nurture for 90 days. A new message returns it to discovery.](assets/features/deal-states.svg)
+
+### Compare drafts offline
+
+Use the [blind benchmark](bench/README.md) to compare saved drafts for the same
+prospect. A reviewer sees only the subject and body before choosing. The
+benchmark neither calls a model nor sends mail.
+
+![Two drafts appear in random order as A and B. The key reveals their origins after the vote.](assets/features/blind-bench.svg)
 
 ## Development
 
-Install the package with its dev dependencies with `pip install -e '.[dev]'`. Run the tests with `pytest`, and run `sdr verify` before you push: it checks the repo layout and runs the privacy lint, which rejects real email addresses, hostnames and Calendly links. CI runs the same checks. To lint staged files on each commit, install `pre-commit` and run `pre-commit install`.
+Install development tools with `python -m pip install -e '.[dev]'`. Run
+`pytest -q`, `ruff check .`, `ruff format --check .` and `sdr verify` before
+pushing. The last command checks the repository layout and privacy rules.
+For staged privacy checks, install pre-commit and run `pre-commit install`.
+
+[MIT license](LICENSE) · [Skill attributions](src/sdr_core/skills/ATTRIBUTIONS.md)

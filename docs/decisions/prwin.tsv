@@ -1,0 +1,5 @@
+decision	why	evidence	result
+Use candidate B's paired codec and candidate A's validation and null stdin	Both kept literal argv, legacy status and append logs. B keeps serialization local to the wrapper. A accounts for pythonw without console handles.	test_task_payload_is_literal_and_logs_both_streams, test_status_reads_legacy_tasks	kept, GPT-only review
+Decode schtasks output from bytes	UTF-16 XML can arrive with or without a BOM. Redirected diagnostics use the OEM code page.	test_query_xml_encoding	English missing-task diagnostic remains a limitation
+Run the task only on hosted Windows with explicit opt-in	An existing interactive session is part of the adapter contract. A unique task is removed in finally.	test_windows_live	Windows CI required
+Reuse the store race and test the wrapper against a held OS lock	The store uses blocking byte locks and the wrapper skips a busy lock. Both paths need separate process contention.	test_concurrent_writer_processes_commit_exactly_one_command_per_revision, test_busy_lock_exits_0_without_running	Windows CI required

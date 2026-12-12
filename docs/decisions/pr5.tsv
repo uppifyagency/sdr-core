@@ -1,0 +1,48 @@
+decision	why	evidence	result
+Separate transport from classification	One category table drives human, stop and suppression effects	test_inbound.py and test_model.py	kept
+Keep the shared three-argument command handler	Manual requests use the permanent task ordinal, message requests use a separate message namespace, ledger replay allocates neither twice	test_suppression.py and store reopen test	kept
+Block exact normalized addresses and +tag variants	The source checks the address, not the domain. Conservatively treat subaddress tags as the same mailbox even though some providers treat them separately	test_suppression_covers_tag_variants_but_not_the_rest_of_the_domain	extension
+Keep erasure tasks after owner closure	Erasure permanently bars release even following a later reply. The command log retains the payload. This records a request and its outcome, it does not delete data	test_erasure_survives_closure_and_later_reply	kept
+Release requires explicit owner evidence and the same sender's latest dated reply	Equal timestamps cannot prove priority. A tagged variant cannot authorize release for its base address	test_an_equally_recent_refusal_prevents_release and test_an_opt_out_needs_the_senders_own_latest_human_reply	kept
+Permanent bounce stops immediately, temporary failure stops the sequence on recurrence	Follow source distinction. Mixed reports prioritize permanent failures, only those recipients receive the permanent block	test_mixed_delivery_report_blocks_only_permanent_failures and test_only_repeated_temporary_failure_of_the_same_recipient_halts_sequence	kept
+Use a shared normalized EmailAddress	Preserve profile syntax checks before constructing the domain value	test_profile_uses_normalized_crm_addresses	kept
+Count six-language behavioral cases from the operations suite separately from release scenarios	42 original cases: IT 34 EN 3 DE 2 FR 1 PT 1 ES 1. Added erasure cases FR PT ES and six automatic reply variants	test_inbound.py	verified
+Exercise the parallel send commands in a temporary combination with PR6 b00e9cf	Use actual sequence and send_policy modules, combine model fields and command registries. No provider calls	After opt-out and erasure, both new and repeated prepare_step plus reserve rejected for direct and tagged recipients. Other mailbox accepted	verified locally
+Sequence integration requires PR6 to consult halts_sequence and classification subjects	PR6 b00e9cf interprets every inbound on the thread as a reply until integration. Keep PR5 suppression module in place of its stub	test_auto_reply_keeps_sequence_until_a_colleague_answers passes in PR5, combined sequence_of returns replied for auto reply	coordinator integration
+Independent unseen opt-outs, six per language	First pass missed 27 of 36. Replayed after extending wording rules. The replay is no longer blind	Rows below give the original classification and replay outcome	regression sample only
+Independent probe IT	Non contattatemi mai più, grazie.	initial opt_out	replay opt_out
+Independent probe IT	Vi chiedo di non contattarmi ulteriormente.	initial reply	replay opt_out
+Independent probe IT	Smettete di inviarmi email.	initial reply	replay opt_out
+Independent probe IT	Non voglio più essere contattato.	initial reply	replay opt_out
+Independent probe IT	Vi prego di rimuovermi dalla vostra mailing list.	initial reply	replay opt_out
+Independent probe IT	Non inviatemi più comunicazioni commerciali.	initial opt_out	replay opt_out
+Independent probe EN	Please stop emailing our company.	initial opt_out	replay opt_out
+Independent probe EN	I no longer wish to receive your emails.	initial reply	replay opt_out
+Independent probe EN	Do not send me any more emails.	initial reply	replay opt_out
+Independent probe EN	Please take us off your mailing list.	initial reply	replay opt_out
+Independent probe EN	Please opt me out of all future communications.	initial reply	replay opt_out
+Independent probe EN	Never contact me again.	initial reply	replay opt_out
+Independent probe DE	Bitte kontaktieren Sie mich nicht mehr.	initial reply	replay opt_out
+Independent probe DE	Bitte nehmen Sie mich aus Ihrem Verteiler.	initial reply	replay opt_out
+Independent probe DE	Ich möchte keine Nachrichten mehr erhalten.	initial opt_out	replay opt_out
+Independent probe DE	Schreiben Sie mir bitte nicht mehr.	initial reply	replay opt_out
+Independent probe DE	Bitte melden Sie mich vom Newsletter ab.	initial non_commercial	replay opt_out
+Independent probe DE	Bitte streichen Sie mich aus der Mailingliste.	initial reply	replay opt_out
+Independent probe ES	Por favor, no vuelvan a escribirme.	initial reply	replay opt_out
+Independent probe ES	No quiero recibir más correos suyos.	initial opt_out	replay opt_out
+Independent probe ES	Por favor, denme de baja.	initial reply	replay opt_out
+Independent probe ES	Dejen de enviarme mensajes.	initial reply	replay opt_out
+Independent probe ES	No me contacten más, gracias.	initial opt_out	replay opt_out
+Independent probe ES	Por favor, sáquenme de su lista.	initial reply	replay opt_out
+Independent probe PT	Por favor, parem de me enviar mensagens.	initial reply	replay opt_out
+Independent probe PT	Não me enviem mais e-mails.	initial reply	replay opt_out
+Independent probe PT	Removam-me da lista de distribuição.	initial opt_out	replay opt_out
+Independent probe PT	Não quero mais ser contactado.	initial reply	replay opt_out
+Independent probe PT	Peço que retirem o meu endereço da lista.	initial reply	replay opt_out
+Independent probe PT	Não desejo receber novas ofertas.	initial opt_out	replay opt_out
+Independent probe FR	Merci de ne plus me contacter.	initial reply	replay opt_out
+Independent probe FR	Je souhaite me désabonner de vos courriels.	initial opt_out	replay opt_out
+Independent probe FR	Ne m’écrivez plus, merci.	initial reply	replay opt_out
+Independent probe FR	Veuillez me retirer de votre liste de diffusion.	initial reply	replay opt_out
+Independent probe FR	Je ne veux plus recevoir vos messages.	initial reply	replay opt_out
+Independent probe FR	Cessez de m’envoyer des courriels.	initial reply	replay opt_out

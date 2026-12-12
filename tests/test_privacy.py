@@ -65,10 +65,26 @@ def test_code_and_file_names_are_not_hostnames(tmp_path):
     assert lint(tmp_path, text, "sample.py") == 0
 
 
-def test_binary_and_non_utf8_files_are_skipped(tmp_path):
+def test_binary_files_are_skipped(tmp_path):
     (tmp_path / "blob.bin").write_bytes(b"\0\1" + BAD_EMAIL.encode())
-    (tmp_path / "latin1.txt").write_bytes(b"\xe9 " + BAD_EMAIL.encode())
     assert main([str(tmp_path), "--root", str(tmp_path)]) == 0
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
+def test_excel_style_exports_are_linted(tmp_path, capsys, encoding):
+    (tmp_path / "leads.csv").write_bytes(f"name,email\nNiccolò,{BAD_EMAIL}\n".encode(encoding))
+    assert main([str(tmp_path), "--root", str(tmp_path)]) == 1
+    assert capsys.readouterr().out.startswith("leads.csv:2:")
+
+
+def test_unified_diff_lines_are_linted_like_source(tmp_path, capsys):
+    text = "\n".join(["+@pytest.fixture", "+noreply@anthropic.com", "+" + BAD_EMAIL])
+    (tmp_path / ".privacy-allowlist").write_text("noreply@anthropic.com\n")
+    assert lint(tmp_path, text, "change.diff") == 1
+    assert capsys.readouterr().out.splitlines() == [
+        f"change.diff:3:2: EMAIL {BAD_EMAIL} — real email address; use a name under "
+        ".example, .test or .invalid, or add it to .privacy-allowlist"
+    ]
 
 
 def test_directory_is_walked(tmp_path, capsys):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import os
 import re
 import subprocess
@@ -71,7 +72,7 @@ RULES = (
     ),
     Rule(
         Kind.EMAIL,
-        re.compile(rf"[\w.+-]+@{HOST}", re.I),
+        re.compile(rf"[a-z0-9][\w.+-]*@{HOST}", re.I),
         lambda value, allow: value in allow or _reserved(value),
         "real email address; " + FIX,
     ),
@@ -111,12 +112,15 @@ def lint_file(path: Path, display: str, allow: frozenset[str]) -> list[Finding]:
         data = path.read_bytes()
     except OSError:
         return []
-    if b"\0" in data[:SNIFF_BYTES]:
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = data.decode("utf-16", errors="replace")
+    elif b"\0" in data[:SNIFF_BYTES]:
         return []
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return []
+    else:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            text = data.decode("cp1252", errors="replace")
     return lint_text(text, display, allow)
 
 

@@ -7,6 +7,7 @@ from sdr_core.core.model import (
     TRANSITIONS,
     CommandId,
     Contact,
+    CrmState,
     EmailAddress,
     IllegalTransition,
     Outreach,
@@ -15,6 +16,8 @@ from sdr_core.core.model import (
     Prospect,
     ProspectId,
     SequenceStep,
+    Suppression,
+    SuppressionReason,
 )
 
 AT = datetime(2026, 12, 12, tzinfo=UTC)
@@ -95,3 +98,9 @@ def test_outreach_advances_only_along_transitions(start, end):
     else:
         with pytest.raises(IllegalTransition):
             current.advance(end)
+
+
+def test_a_suppression_filed_under_another_address_is_rejected():
+    block = Suppression(EmailAddress("a@acme.example"), SuppressionReason.REFUSAL, "note", AT)
+    with pytest.raises(ValueError, match="suppressions key"):
+        CrmState(suppressions={EmailAddress("b@acme.example"): block})

@@ -51,7 +51,8 @@ class Applied:
 @dataclass(frozen=True)
 class Handler(Generic[P]):
     payload: type[P]
-    run: Callable[[CrmState, P, datetime], tuple[CrmState, JsonObject]]
+    # Handlers take the time only from `at` and derive new ids only from content or command_id.
+    run: Callable[[CrmState, P, datetime, CommandId], tuple[CrmState, JsonObject]]
 
 
 def fingerprint(command: Command) -> str:
@@ -77,7 +78,8 @@ def _run(crm: CrmState, command: Command) -> tuple[CrmState, JsonObject]:
     handler = HANDLERS.get(command.type)
     if handler is None:
         raise CommandRejected(f"unknown command type {command.type!r}")
-    return handler.run(crm, decode(handler.payload, command.payload, "$.payload"), command.at)
+    payload = decode(handler.payload, command.payload, "$.payload")
+    return handler.run(crm, payload, command.at, command.command_id)
 
 
 def apply(crm: CrmState, ledger: Ledger, command: Command, revision: int) -> Applied:

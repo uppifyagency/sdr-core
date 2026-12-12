@@ -194,18 +194,137 @@ class Outreach:
         return dataclasses.replace(self, status=to)
 
 
+class Category(StrEnum):
+    """What an ingested message is. CATEGORY_RULES below gives each one its effects."""
+
+    OUTBOUND = "outbound"  # sent by us
+    REPLY = "reply"  # human message linked to a conversation
+    REFUSAL = "refusal"  # "not interested"
+    OPT_OUT = "opt_out"  # do not contact me, and every erasure request
+    HARD_BOUNCE = "hard_bounce"
+    SOFT_BOUNCE = "soft_bounce"
+    AUTO_REPLY = "auto_reply"  # out of office and the like: not a person
+    ADMIN = "admin"  # invoice or payment
+    NON_COMMERCIAL = "non_commercial"  # newsletter, one-time code, security alert
+    NEEDS_REVIEW = "needs_review"  # not enough to decide automatically
+
+    @property
+    def is_human(self) -> bool:
+        return CATEGORY_RULES[self].human
+
+    @property
+    def halts_sequence(self) -> bool:
+        return CATEGORY_RULES[self].halts_sequence
+
+    @property
+    def blocks(self) -> "SuppressionReason | None":
+        return CATEGORY_RULES[self].blocks
+
+
+class SuppressionReason(StrEnum):
+    """Ordered weakest to strongest. A block only ever moves up this order."""
+
+    REFUSAL = "refusal"  # the owner may release it with evidence
+    OPT_OUT = "opt_out"  # released only when the same person writes back later
+    HARD_BOUNCE = "hard_bounce"  # never released
+
+    @property
+    def rank(self) -> int:
+        return list(SuppressionReason).index(self)
+
+
+@dataclass(frozen=True)
+class CategoryRule:
+    human: bool
+    halts_sequence: bool
+    blocks: SuppressionReason | None = None
+
+
+# A soft bounce halts the sequence only the second time for the same address (inbound.py).
+# A non-commercial message halts it too: nobody has reviewed it yet, and a halt only withholds mail.
+CATEGORY_RULES: Mapping[Category, CategoryRule] = {
+    # CategoryRule(human, halts_sequence, blocks)
+    Category.OUTBOUND: CategoryRule(False, False),
+    Category.REPLY: CategoryRule(True, True),
+    Category.REFUSAL: CategoryRule(True, True, SuppressionReason.REFUSAL),
+    Category.OPT_OUT: CategoryRule(True, True, SuppressionReason.OPT_OUT),
+    Category.HARD_BOUNCE: CategoryRule(False, True, SuppressionReason.HARD_BOUNCE),
+    Category.SOFT_BOUNCE: CategoryRule(False, False),
+    Category.AUTO_REPLY: CategoryRule(False, False),
+    Category.ADMIN: CategoryRule(True, True),
+    Category.NON_COMMERCIAL: CategoryRule(True, True),
+    Category.NEEDS_REVIEW: CategoryRule(True, True),
+}
+if set(CATEGORY_RULES) != set(Category):
+    raise RuntimeError("every Category needs exactly one row in CATEGORY_RULES")
+
+
+@dataclass(frozen=True)
+class Classification:
+    message_id: MessageId
+    category: Category
+    evidence: str
+    subjects: tuple[EmailAddress, ...]  # sender for human mail, failed recipients for bounces
+    erasure_request: str | None = None  # the matched wording, only on an OPT_OUT
+
+    def __post_init__(self) -> None:
+        if self.erasure_request is not None and self.category is not Category.OPT_OUT:
+            raise ValueError("an erasure request is always an opt-out")
+
+
+@dataclass(frozen=True)
+class Suppression:
+    address: EmailAddress
+    reason: SuppressionReason
+    evidence: str  # message id or the owner's note
+    at: datetime
+    message_id: MessageId | None = None
+
+
+class ErasureTaskId(Id):
+    pass
+
+
+@dataclass(frozen=True)
+class ErasureTask:
+    """A GDPR erasure request: a to-do for the owner. Closed, never deleted."""
+
+    id: ErasureTaskId
+    address: EmailAddress
+    prospect_ids: tuple[ProspectId, ...]
+    request: str
+    opened_at: datetime
+    message_id: MessageId | None = None
+    closed_at: datetime | None = None
+    outcome: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.closed_at is None) != (self.outcome is None):
+            raise ValueError("a closed erasure task needs both closed_at and outcome")
+
+
 @dataclass(frozen=True)
 class CrmState:
     prospects: Mapping[ProspectId, Prospect] = field(default_factory=dict)
     messages: Mapping[MessageId, Message] = field(default_factory=dict)
     outbox: Mapping[OutreachId, Outreach] = field(default_factory=dict)
+    classifications: Mapping[MessageId, Classification] = field(default_factory=dict)
+    suppressions: Mapping[EmailAddress, Suppression] = field(default_factory=dict)
+    erasure_tasks: Mapping[ErasureTaskId, ErasureTask] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for name, entries in (
-            ("prospects", self.prospects),
-            ("messages", self.messages),
-            ("outbox", self.outbox),
-        ):
+        keyed: tuple[tuple[str, Mapping[str, object], str], ...] = (
+            ("prospects", self.prospects, "id"),
+            ("messages", self.messages, "id"),
+            ("outbox", self.outbox, "id"),
+            ("classifications", self.classifications, "message_id"),
+            ("suppressions", self.suppressions, "address"),
+            ("erasure_tasks", self.erasure_tasks, "id"),
+        )
+        for name, entries, attribute in keyed:
             for key, value in entries.items():
-                if key != value.id:
-                    raise ValueError(f"{name} key {key!r} differs from its id {value.id!r}")
+                if key != getattr(value, attribute):
+                    raise ValueError(
+                        f"{name} key {key!r} differs from its {attribute} "
+                        f"{getattr(value, attribute)!r}"
+                    )

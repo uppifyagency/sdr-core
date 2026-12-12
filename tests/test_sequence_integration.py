@@ -187,3 +187,21 @@ def test_removed_contact_cannot_be_reserved_from_old_preparation():
     )
     with pytest.raises(CommandRejected, match="not a contact"):
         flow.reserve("second", DUE)
+
+
+def test_human_reply_from_another_tag_without_thread_stops_repreparation():
+    flow = Flow()
+    address = "buyer+lead@acme.example"
+    pid = flow.prospect(address)
+    flow.send("first", pid, address, 1, START)
+    flow.prepare("second", pid, address, 2, DUE)
+    flow.sync(DUE)
+    ingest(flow, "reply", TAG, inReplyTo="G-first")
+    assert flow.crm.outbox["second"].status == "stopped"
+    for key in ["second", "new"]:
+        with pytest.raises(CommandRejected, match="stopped"):
+            flow.prepare(key, pid, address, 2, DUE)
+    with pytest.raises(CommandRejected, match="stopped"):
+        flow.reserve("second", DUE)
+    assert sequence_of(flow.crm, EmailAddress(address)).status == "replied"
+    assert flow.crm == rebuild(flow.ledger.values())

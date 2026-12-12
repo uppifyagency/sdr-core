@@ -63,6 +63,11 @@ def _step(outreach: Outreach) -> int:
     return outreach.purpose.number
 
 
+def _addresses_mailbox(to: EmailAddress, addresses: tuple[EmailAddress, ...]) -> bool:
+    mailbox = suppression._mailbox(to)
+    return any(suppression._mailbox(address) == mailbox for address in addresses)
+
+
 def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> SequenceView:
     to = entries[0].to
     sent = tuple(sorted((o for o in entries if o.status == OutreachStatus.SENT), key=_step))
@@ -77,7 +82,7 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
             for m in crm.messages.values()
             if m.direction == Direction.OUTBOUND
             and m.at > first_sent
-            and to in m.to + m.cc
+            and _addresses_mailbox(to, m.to + m.cc)
             and m.id not in crm_copies
         ]
         soft_seen = False
@@ -88,11 +93,11 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
             same_thread = thread is not None and message.thread_id == thread
             if classification is None:
                 # Older snapshots can contain transport facts without classifications.
-                if message.sender == to or same_thread:
+                if same_thread or _addresses_mailbox(to, (message.sender,)):
                     stops.append((message.at, SequenceStatus.REPLIED))
                 continue
             if classification.category.is_human:
-                if to not in classification.subjects and not same_thread:
+                if not same_thread and not _addresses_mailbox(to, classification.subjects):
                     continue
                 status = SequenceStatus.REPLIED
             else:
@@ -174,7 +179,8 @@ def _check_sequence(
 ) -> SequenceView | None:
     _check_pause(crm, step)
     if step == 1 and any(
-        m.direction == Direction.OUTBOUND and to in m.to + m.cc for m in crm.messages.values()
+        m.direction == Direction.OUTBOUND and _addresses_mailbox(to, m.to + m.cc)
+        for m in crm.messages.values()
     ):
         raise CommandRejected(f"{to} was already contacted per sent mail: check the history")
     if any(
@@ -277,6 +283,8 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         )
         if not same:
             raise CommandRejected(f"outreach {payload.outreach_id} exists with different content")
+        if existing.status != OutreachStatus.READY:
+            raise CommandRejected(f"outreach {existing.id} is {existing.status}, not ready")
         return crm, _prepared(existing)
     last_step = len(policy.step_days)
     if not 1 <= payload.step <= last_step:

@@ -1,7 +1,7 @@
 """The typed company profile. Values here are already validated by parse.py: trust them."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import time, timedelta
 from decimal import Decimal
 from typing import NewType
@@ -84,6 +84,14 @@ class Report:
 class Pricing:
     currency: CurrencyCode
     floor: Decimal
+    allow_first_step: bool = False
+
+
+@dataclass(frozen=True)
+class Content:
+    forbidden_phrases: tuple[str, ...] = ()
+    similarity_percent: int = 80
+    max_links: int = 1
 
 
 @dataclass(frozen=True)
@@ -101,3 +109,5 @@ class Profile:
     report: Report
     legal_footer: Mapping[CountryCode, str]
     pricing: Pricing
+    content: Content = Content()
+    labels: Mapping[str, Mapping[str, str]] = field(default_factory=dict)

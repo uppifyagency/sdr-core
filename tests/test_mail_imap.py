@@ -338,7 +338,11 @@ def test_guard_refuses_writes_without_sending_them(server, tls_cert):
         conn.noop()
     finally:
         conn.logout()
-    assert server.verbs() == ["CAPABILITY", "LOGIN", "EXAMINE", "NOOP", "LOGOUT"]
+    # Some imaplib versions refresh capabilities after authentication.
+    assert server.verbs() in (
+        ["CAPABILITY", "LOGIN", "EXAMINE", "NOOP", "LOGOUT"],
+        ["CAPABILITY", "LOGIN", "CAPABILITY", "EXAMINE", "NOOP", "LOGOUT"],
+    )
 
 
 def test_bad_arguments_are_rejected(imap):

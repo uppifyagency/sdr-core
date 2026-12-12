@@ -46,6 +46,14 @@ class CommandId(Id):
     PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,149}")
 
 
+class CommandRejected(ValueError):
+    pass
+
+
+class CommandIdReused(CommandRejected):
+    pass
+
+
 class EmailAddress(str):
     PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
 

@@ -11,6 +11,18 @@ from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState, SendingPolicy
 from sdr_core.core.prospects import AddProspect, add_prospect
 from sdr_core.core.send_policy import MailboxSync, configure_sending, record_mailbox_sync
+from sdr_core.core.sequence import (
+    PauseFollowUps,
+    PrepareStep,
+    RecordOutcome,
+    Reserve,
+    ResumeFollowUps,
+    pause_follow_ups,
+    prepare_step,
+    record_outcome,
+    reserve,
+    resume_follow_ups,
+)
 
 P = TypeVar("P")
 
@@ -101,4 +113,9 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "add_prospect": Handler(AddProspect, add_prospect),
     "configure_sending": Handler(SendingPolicy, configure_sending),
     "record_mailbox_sync": Handler(MailboxSync, record_mailbox_sync),
+    "prepare_step": Handler(PrepareStep, prepare_step),
+    "reserve": Handler(Reserve, reserve),
+    "outcome": Handler(RecordOutcome, record_outcome),
+    "pause_follow_ups": Handler(PauseFollowUps, pause_follow_ups),
+    "resume_follow_ups": Handler(ResumeFollowUps, resume_follow_ups),
 }

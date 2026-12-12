@@ -1,13 +1,19 @@
 import dataclasses
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
+from test_sequence import Flow, local
 
 from sdr_core.core.codec import DecodeError, encode
 from sdr_core.core.commands import Command, CommandRejected, apply, rebuild
 from sdr_core.core.model import CrmState, SendingPolicy
-from sdr_core.core.send_policy import SendRejected, check_mailbox_fresh
+from sdr_core.core.send_policy import (
+    SendRejected,
+    check_mailbox_fresh,
+    daily_cap,
+    step_reservations,
+)
 from sdr_core.profile import load_profile
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "profiles/corvino-labs"
@@ -104,3 +110,110 @@ def test_stale_or_missing_mailbox_sync_blocks_sending():
         stale, mailbox_synced_at=datetime.fromisoformat("2026-12-14T09:00:00+00:00")
     )
     check_mailbox_fresh(fresh, POLICY, at)
+
+
+def start(flow, index, when, domain=None):
+    """Prepare step 1 to a new prospect and return its outreach id."""
+    to = f"buyer{index}@{domain or f'acme{index}.example'}"
+    prospect = flow.prospect(to)
+    flow.prepare(f"O-{index}", prospect, to, 1, when)
+    return f"O-{index}"
+
+
+def test_fifth_reserve_in_ten_minutes_names_the_exact_unlock_instant():
+    flow = Flow()
+    flow.sync("2027-02-01 09:55")
+    for minute in range(4):
+        flow.reserve(start(flow, minute, "2027-02-01 09:50"), f"2027-02-01 10:0{minute}")
+    fifth = start(flow, 4, "2027-02-01 09:50")
+    with pytest.raises(SendRejected) as rejected:
+        flow.reserve(fifth, "2027-02-01 10:04")
+    assert rejected.value.retry_at == local("2027-02-01 10:10")
+    assert "from 2027-02-01T10:10:00+01:00 (10:10 Europe/Rome)" in str(rejected.value)
+    assert "4 steps reserved within 10 minutes" in str(rejected.value)
+    flow.sync("2027-02-01 10:10")
+    flow.reserve(fifth, "2027-02-01 10:10")
+
+
+@pytest.mark.parametrize(
+    ("when", "reason", "retry"),
+    [
+        (
+            "2027-02-06 10:00",
+            "2027-02-06 is not a workday (Saturday) in Europe/Rome: steps go out on workdays "
+            "09:00-19:00",
+            "2027-02-08 09:00",
+        ),
+        ("2027-02-08 08:59", "outside the send window 09:00-19:00 Europe/Rome", "2027-02-08 09:00"),
+        ("2027-02-08 19:00", "outside the send window 09:00-19:00 Europe/Rome", "2027-02-09 09:00"),
+    ],
+    ids=["saturday", "monday-08:59", "monday-19:00"],
+)
+def test_reserve_outside_workday_hours_names_the_reason(when, reason, retry):
+    flow = Flow()
+    outreach = start(flow, 1, "2027-02-01 09:00")
+    flow.sync(when)
+    with pytest.raises(SendRejected) as rejected:
+        flow.reserve(outreach, when)
+    assert str(rejected.value) == reason
+    assert rejected.value.retry_at == local(retry)
+
+
+def test_ramp_reaches_25_in_week_two_and_restarts_at_15_after_five_idle_workdays():
+    flow = Flow(dataclasses.replace(POLICY, burst_limit=1000, per_domain_daily=1000))
+    flow.sync("2027-02-01 09:00")
+    flow.reserve(start(flow, 0, "2027-02-01 09:00"), "2027-02-01 09:00")
+    assert daily_cap(flow.crm, POLICY, date(2027, 2, 8)) == 25
+    flow.sync("2027-02-08 09:00")
+    for index in range(1, 26):
+        flow.reserve(start(flow, index, "2027-02-08 09:00"), "2027-02-08 09:30")
+    with pytest.raises(SendRejected, match=r"daily cap reached \(25/25, week 2 of the ramp\)"):
+        flow.reserve(start(flow, 26, "2027-02-08 09:00"), "2027-02-08 09:30")
+    assert daily_cap(flow.crm, POLICY, date(2027, 2, 16)) == 15
+    flow.sync("2027-02-16 09:00")
+    for index in range(27, 42):
+        flow.reserve(start(flow, index, "2027-02-16 09:00"), "2027-02-16 09:30")
+    with pytest.raises(SendRejected, match=r"daily cap reached \(15/15, week 1 of the ramp\)"):
+        flow.reserve(start(flow, 42, "2027-02-16 09:00"), "2027-02-16 09:30")
+
+
+def test_repeated_reserve_holds_one_cap_slot():
+    flow = Flow(dataclasses.replace(POLICY, daily_ramp=(2,)))
+    flow.sync("2027-02-01 10:00")
+    outreach = start(flow, 1, "2027-02-01 09:00")
+    first = flow.reserve(outreach, "2027-02-01 10:00", command_id="r1")
+    revision = flow.revision
+    assert flow.reserve(outreach, "2027-02-01 10:00", command_id="r1") == first
+    assert flow.ledger["r1"].revision == revision
+    before = flow.crm
+    assert flow.reserve(outreach, "2027-02-01 10:01", command_id="r2") == first
+    assert flow.crm == before
+    assert len(step_reservations(flow.crm, date(2027, 2, 1))) == 1
+    flow.reserve(start(flow, 2, "2027-02-01 09:00"), "2027-02-01 10:02")
+    with pytest.raises(SendRejected, match=r"\(2/2"):
+        flow.reserve(start(flow, 3, "2027-02-01 09:00"), "2027-02-01 10:03")
+
+
+def test_failed_attempt_frees_its_cap_slot():
+    flow = Flow(dataclasses.replace(POLICY, daily_ramp=(1,)))
+    flow.sync("2027-02-01 10:00")
+    flow.reserve(start(flow, 1, "2027-02-01 09:00"), "2027-02-01 10:00")
+    second = start(flow, 2, "2027-02-01 09:00")
+    with pytest.raises(SendRejected, match=r"\(1/1"):
+        flow.reserve(second, "2027-02-01 10:01")
+    flow.outcome("O-1", "failed", "2027-02-01 10:02")
+    assert step_reservations(flow.crm, date(2027, 2, 1)) == []
+    flow.reserve(second, "2027-02-01 10:03")
+
+
+def test_per_domain_cap_spares_shared_domains():
+    flow = Flow(dataclasses.replace(POLICY, shared_domains=("webmail.example",)))
+    flow.sync("2027-02-01 10:00")
+    for index in range(2):
+        flow.reserve(start(flow, index, "2027-02-01 09:00", "acme.example"), "2027-02-01 10:00")
+    with pytest.raises(SendRejected, match=r"already 2 steps today to domain acme\.example") as no:
+        flow.reserve(start(flow, 2, "2027-02-01 09:00", "acme.example"), "2027-02-01 10:00")
+    assert no.value.retry_at == local("2027-02-02 09:00")
+    flow.sync("2027-02-01 11:00")
+    for index in range(3, 6):
+        flow.reserve(start(flow, index, "2027-02-01 09:00", "webmail.example"), "2027-02-01 11:00")

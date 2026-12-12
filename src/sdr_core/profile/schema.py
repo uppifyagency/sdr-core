@@ -1,0 +1,102 @@
+"""The typed company profile. Values here are already validated by parse.py: trust them."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import time, timedelta
+from decimal import Decimal
+from typing import NewType
+
+from sdr_core.profile.calendar import BusinessCalendar
+
+CountryCode = NewType("CountryCode", str)  # ISO 3166-1 alpha-2, uppercase
+LanguageCode = NewType("LanguageCode", str)  # ISO 639-1, lowercase
+CurrencyCode = NewType("CurrencyCode", str)  # ISO 4217, uppercase
+EmailAddress = NewType("EmailAddress", str)
+
+
+@dataclass(frozen=True)
+class Person:
+    name: str
+    email: EmailAddress
+
+
+@dataclass(frozen=True)
+class Agent:
+    name: str
+    title: str
+
+
+@dataclass(frozen=True)
+class Company:
+    name: str
+    domain: str
+    country: CountryCode
+    postal_address: str
+
+
+@dataclass(frozen=True)
+class Mailboxes:
+    send: EmailAddress
+    read_only: tuple[EmailAddress, ...]
+    owner: EmailAddress
+
+
+@dataclass(frozen=True)
+class Sequence:
+    step_days: tuple[int, ...]  # first is 0, strictly increasing
+
+
+@dataclass(frozen=True)
+class Caps:
+    daily_ramp: tuple[int, ...]  # one cap per week of sending; the last one holds after
+    ramp_restart_idle_workdays: int
+    per_domain_daily: int
+    mailbox_freshness: timedelta
+
+
+@dataclass(frozen=True)
+class Burst:
+    limit: int
+    window: timedelta
+
+
+@dataclass(frozen=True)
+class Market:
+    name: str
+    countries: tuple[CountryCode, ...]
+    prospecting_at: time
+
+
+@dataclass(frozen=True)
+class CallLink:
+    url: str
+    languages: frozenset[LanguageCode]
+
+
+@dataclass(frozen=True)
+class Report:
+    at: time
+    to: EmailAddress
+
+
+@dataclass(frozen=True)
+class Pricing:
+    currency: CurrencyCode
+    floor: Decimal
+
+
+@dataclass(frozen=True)
+class Profile:
+    company: Company
+    agent: Agent
+    owner: Person
+    mailboxes: Mailboxes
+    calendar: BusinessCalendar
+    sequence: Sequence
+    caps: Caps
+    burst: Burst
+    markets: tuple[Market, ...]
+    call: CallLink
+    report: Report
+    legal_footer: Mapping[CountryCode, str]
+    pricing: Pricing

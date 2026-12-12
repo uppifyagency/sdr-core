@@ -16,6 +16,7 @@ WRITES = {
     "park": "park",
     "park-batch": "park_batch",
     "update-deal": "update_deal",
+    "resolve-non-commercial": "resolve_non_commercial",
     "record-report": "record_report",
 }
 COMMANDS = {
@@ -26,6 +27,7 @@ COMMANDS = {
     "park": "defer a prospect with prospectId, reason and optional until",
     "park-batch": "defer prospects atomically with a parks array",
     "update-deal": "record a prospectId and deal transition",
+    "resolve-non-commercial": "dismiss unrelated mail with messageId and evidence",
     "record-report": "acknowledge a delivered report with a receipt",
 }
 

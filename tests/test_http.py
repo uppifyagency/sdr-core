@@ -277,8 +277,18 @@ def test_workspace_change_at_same_port_rejects_browser_write(server):
     assert store.read().revision == 0
 
 
-@pytest.mark.parametrize("kind", ["configure_operations", "configure_sending"])
-def test_profile_cannot_be_bound_or_weakened_over_http(server, kind):
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "configure_operations",
+        "configure_sending",
+        "resume_history",
+        "ingest_message",
+        "record_mailbox_sync",
+        "outcome",
+    ],
+)
+def test_profile_and_mailbox_facts_cannot_be_forged_over_http(server, kind):
     store, port = server
     status, payload, _ = post(port, cmd=command() | {"type": kind, "payload": {}})
     assert status == 400

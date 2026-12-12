@@ -3,7 +3,7 @@
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
@@ -11,7 +11,18 @@ from sdr_core.core import activity, work
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.inbound import IngestMessage
-from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState, SendingPolicy
+from sdr_core.core.model import (
+    Attempt,
+    CommandId,
+    CommandIdReused,
+    CommandRejected,
+    CrmState,
+    Outreach,
+    OutreachStatus,
+    SendingPolicy,
+    SequenceStep,
+    ThreadId,
+)
 from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.prospecting import RecordProspecting
 from sdr_core.core.prospects import AddProspect, EditProspect, add_prospect, edit_prospect
@@ -25,6 +36,7 @@ from sdr_core.core.sequence import (
     Reserve,
     ResumeFollowUps,
     ResumeHistory,
+    content_hash,
     pause_follow_ups,
     prepare_reply,
     prepare_step,
@@ -61,8 +73,13 @@ class Command:
             "configure_operations",
             "configure_sending",
             "resume_history",
+            "record_mailbox_sync",
+            "ingest_message",
+            "outcome",
         ):
-            raise CommandRejected("configuration requires a trusted local administrator")
+            raise CommandRejected(
+                "command requires a trusted local administrator or mailbox adapter"
+            )
         return cls.parse(data)
 
     @classmethod
@@ -135,10 +152,66 @@ def apply(crm: CrmState, ledger: Ledger, command: Command, revision: int) -> App
     return Applied(updated, {**ledger, command.command_id: entry}, result, replayed=False)
 
 
+def _legacy_send(crm: CrmState, entry: LedgerEntry) -> CrmState:
+    """Fold previously committed sending-only facts. Never registered as a live handler."""
+    command, result = entry.command, entry.result
+    if not crm.policy or entry.content_fingerprint != fingerprint(command):
+        raise CommandRejected("inconsistent historical command")
+    if command.type == "prepare_step":
+        draft = decode(PrepareStep, command.payload)
+        subject = decode(str, result.get("subject"))
+        digest = content_hash(draft.to, subject, draft.body)
+        if (
+            result.get("outreachId") != draft.outreach_id
+            or result.get("status") != "ready"
+            or result.get("contentHash") != digest
+            or draft.prospect_id not in crm.prospects
+        ):
+            raise CommandRejected("inconsistent historical preparation")
+        if draft.outreach_id in crm.outbox:
+            return crm
+        item = Outreach(
+            draft.outreach_id,
+            draft.prospect_id,
+            draft.to,
+            subject,
+            draft.body,
+            SequenceStep(draft.step),
+            digest,
+            command.at,
+            thread_id=ThreadId(result["threadId"]) if "threadId" in result else None,
+            farewell=draft.farewell if draft.step == len(crm.policy.step_days) else None,
+        )
+    else:
+        reserved = decode(Reserve, command.payload)
+        draft_item = crm.outbox.get(reserved.outreach_id)
+        if (
+            not draft_item
+            or draft_item.content_hash != reserved.content_hash
+            or result
+            != {
+                "status": "sending",
+                "attemptId": reserved.attempt_id,
+                "outreachId": reserved.outreach_id,
+            }
+        ):
+            raise CommandRejected("inconsistent historical reservation")
+        if draft_item.attempts and draft_item.attempts[-1].id == reserved.attempt_id:
+            return crm
+        item = replace(
+            draft_item.advance(OutreachStatus.SENDING),
+            attempts=(*draft_item.attempts, Attempt(reserved.attempt_id, command.at)),
+        )
+    return replace(crm, outbox={**crm.outbox, item.id: item})
+
+
 def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
     crm = CrmState()
     for entry in sorted(entries, key=lambda entry: entry.revision):
-        crm, _ = _run(crm, entry.command)
+        if crm.operations is None and entry.command.type in ("prepare_step", "reserve"):
+            crm = _legacy_send(crm, entry)
+        else:
+            crm, _ = _run(crm, entry.command)
     return crm
 
 

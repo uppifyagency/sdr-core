@@ -232,3 +232,72 @@ def test_declared_arm_is_required_and_invalidates_old_preparation():
         flow.reserve("draft", START)
     flow.prepare("assigned", flow.buyer, BUYER, 1, START)
     assert flow.crm.outbox["assigned"].arms == {"open": "fact"}
+
+
+def test_a_fresh_but_changed_dossier_invalidates_prepared_copy():
+    flow = draft()
+    later = "2027-02-01 10:03"
+    flow.research(flow.buyer, later)
+    assert snapshot(flow, later).as_json()["newContacts"][0]["preparedId"] is None
+    with pytest.raises(CommandRejected, match="changed since preparation"):
+        flow.reserve("draft", later)
+
+
+def test_unknown_attempt_cannot_be_authorized_by_a_new_command():
+    flow = draft()
+    flow.reserve("draft", START)
+    flow.outcome("draft", "unknown", START)
+    with pytest.raises(CommandRejected, match="unknown delivery"):
+        flow.reserve("draft", START)
+    assert snapshot(flow).as_json()["uncertain"] == ["draft"]
+    assert not snapshot(flow).new_contacts
+
+
+@pytest.mark.parametrize("kind", ["direct", "nudge", "resume"])
+def test_weekend_reservation_allows_direct_answers_only(kind):
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    if kind == "nudge":
+        flow.sync(DUE)
+        answer(flow, "human")
+        accept(flow, "answer")
+    if kind == "resume":
+        flow.run(
+            "update_deal",
+            dict(
+                prospectId=flow.buyer,
+                transition="nurture",
+                reason="renovation",
+                resumeOn="2027-02-10",
+            ),
+            DUE,
+        )
+    saturday = "2027-02-13 03:00"
+    flow.sync(saturday)
+    flow.run(
+        "prepare_reply",
+        dict(
+            outreachId="later",
+            messageId="human",
+            to=BUYER,
+            prospectId=flow.buyer,
+            body="Did the room layout arrive?",
+        ),
+        saturday,
+    )
+    assert not snapshot(flow, saturday).reminders
+    if kind == "direct":
+        assert flow.reserve("later", saturday)["status"] == "sending"
+    else:
+        with pytest.raises(CommandRejected, match="outside the send window"):
+            flow.reserve("later", saturday)
+        assert not flow.crm.outbox["later"].attempts
+
+
+def test_old_preparation_must_be_reviewed_even_if_dossier_is_fresh():
+    flow = draft()
+    later = "2027-02-09 10:00"
+    flow.sync(later)
+    assert snapshot(flow, later).as_json()["newContacts"][0]["preparedId"] is None
+    with pytest.raises(CommandRejected, match="expired"):
+        flow.reserve("draft", later)

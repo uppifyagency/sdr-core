@@ -302,6 +302,7 @@ class Outreach:
     arms: Mapping[str, str] = field(default_factory=dict)
     outside_experiment: str | None = None
     profile_digest: str | None = None
+    context_digest: str | None = None
 
     def advance(self, to: OutreachStatus) -> "Outreach":
         if to not in TRANSITIONS[self.status]:

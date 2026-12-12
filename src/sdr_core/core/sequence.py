@@ -11,7 +11,8 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from sdr_core.core import activity, content_policy, experiments, inbound, send_policy, suppression
-from sdr_core.core.codec import JsonObject
+from sdr_core.core.codec import JsonObject, encode
+from sdr_core.core.deals import Assignee, DealStage
 from sdr_core.core.model import (
     Attempt,
     AttemptId,
@@ -326,7 +327,14 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
     return _save_ready(crm, outreach, at)
 
 
+def _context(crm: CrmState, pid: ProspectId) -> str:
+    """Bind the copy to the record and the particular action that prompted it."""
+    data = encode((crm.prospects[pid], crm.deals.get(pid)))
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
 def _save_ready(crm: CrmState, outreach: Outreach, at: datetime):
+    outreach = dataclasses.replace(outreach, context_digest=_context(crm, outreach.prospect_id))
     existing = crm.outbox.get(outreach.id)
     if existing is not None:
         if existing.status != OutreachStatus.READY:
@@ -370,6 +378,9 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
         raise CommandRejected(f"attempt id {payload.attempt_id} is already used")
     last = outreach.attempts[-1] if outreach.attempts else None
     if last is not None and last.id == payload.attempt_id and outreach.status in OPEN:
+        if outreach.status == OutreachStatus.UNKNOWN:
+            raise CommandRejected("unknown delivery: reconcile the existing attempt")
+        check_ready(crm, outreach, at)
         return crm, result
     if outreach.status != OutreachStatus.READY:
         raise CommandRejected(f"outreach {outreach.id} is {outreach.status}, not ready")
@@ -389,6 +400,13 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
     check_ready(crm, outreach, at)
     if isinstance(outreach.purpose, SequenceStep):
         send_policy.check_limits(crm, policy, outreach, at)
+    else:
+        deal = crm.deals[outreach.prospect_id]
+        reminder = deal.stage == DealStage.NURTURE or deal.next_action.assignee == Assignee.PROSPECT
+        if reminder and not policy.calendar().in_send_window(at):
+            raise send_policy.SendRejected(
+                "reminder outside the send window", send_policy.next_window_open(policy, at)
+            )
     send_policy.check_mailbox_fresh(crm, policy, at)
     sending = dataclasses.replace(
         outreach.advance(OutreachStatus.SENDING),
@@ -514,6 +532,10 @@ def check_ready(crm: CrmState, item: Outreach, at: datetime, owners=None) -> Non
         msg = activity.check_reply(crm, rules, owners, pid, item.to, item.purpose.message_id, at)
         if msg.thread_id != item.thread_id or item.created_at < crm.deals[pid].at:
             raise CommandRejected("conversation changed since preparation")
+    if (at - item.created_at).days > 7:
+        raise CommandRejected("draft expired: review the conversation and prepare again")
+    if item.context_digest != _context(crm, pid):
+        raise CommandRejected("prospect or next action changed since preparation")
     content_policy.check_content(rules.profile, prospect, item, tuple(crm.outbox.values()))
 
 

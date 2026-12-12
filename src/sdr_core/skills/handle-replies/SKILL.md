@@ -25,8 +25,9 @@ If `preparedId` is present, reuse that draft.
 | Out of office | automatic reply | no answer. Note any substitute it names |
 | Bounce | delivery error | record a hard bounce if it is permanent |
 
-Record each classification with `sdr resolve`: the request in their words, the facts they
-gave, who acts next and what. If you are unsure, pass the message to
+The CRM classifies incoming mail. For unrelated mail under review, use
+`sdr resolve-non-commercial` with `messageId` and `evidence`. Record deal transitions
+with `sdr update-deal`. If you are unsure, pass the message to
 {{profile.owner.name}} without answering.
 
 Waiting, reminders, colleagues and people who change their mind are in

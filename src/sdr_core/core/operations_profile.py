@@ -24,7 +24,7 @@ def _scalar(value: object) -> str:
         return value.strftime("%H:%M")
     if type(value) is date:
         return value.isoformat()
-    raise ValueError("use local times with minute precision")
+    raise ValueError("expected a local time or date")
 
 
 def _digest(version: int, document: str) -> str:

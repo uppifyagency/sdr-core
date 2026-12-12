@@ -7,26 +7,31 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
-from sdr_core.core import work
+from sdr_core.core import activity, work
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.experiment_types import DeclareExperiment
-from sdr_core.core.inbound import IngestMessage, ingest_message
+from sdr_core.core.inbound import IngestMessage
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState, SendingPolicy
+from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.prospecting import RecordProspecting
 from sdr_core.core.prospects import AddProspect, EditProspect, add_prospect, edit_prospect
 from sdr_core.core.research import RecordDossier
 from sdr_core.core.send_policy import MailboxSync, configure_sending, record_mailbox_sync
 from sdr_core.core.sequence import (
     PauseFollowUps,
+    PrepareReply,
     PrepareStep,
     RecordOutcome,
     Reserve,
     ResumeFollowUps,
+    ResumeHistory,
     pause_follow_ups,
+    prepare_reply,
     prepare_step,
     record_outcome,
     reserve,
     resume_follow_ups,
+    resume_history,
 )
 from sdr_core.core.suppression import (
     CloseErasureTask,
@@ -138,6 +143,12 @@ def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
 
 HANDLERS: Mapping[str, Handler[Any]] = {
     "add_prospect": Handler(AddProspect, add_prospect),
+    "configure_operations": Handler(OperationsProfile, activity.configure_operations),
+    "resolve_non_commercial": Handler(
+        activity.ResolveNonCommercial, activity.resolve_non_commercial
+    ),
+    "prepare_reply": Handler(PrepareReply, prepare_reply),
+    "resume_history": Handler(ResumeHistory, resume_history),
     "configure_sending": Handler(SendingPolicy, configure_sending),
     "record_mailbox_sync": Handler(MailboxSync, record_mailbox_sync),
     "prepare_step": Handler(PrepareStep, prepare_step),
@@ -145,7 +156,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "outcome": Handler(RecordOutcome, record_outcome),
     "pause_follow_ups": Handler(PauseFollowUps, pause_follow_ups),
     "resume_follow_ups": Handler(ResumeFollowUps, resume_follow_ups),
-    "ingest_message": Handler(IngestMessage, ingest_message),
+    "ingest_message": Handler(IngestMessage, activity.ingest_message),
     "suppress_recipient": Handler(SuppressRecipient, suppress_recipient),
     "record_erasure_request": Handler(RecordErasureRequest, record_erasure_request),
     "close_erasure_task": Handler(CloseErasureTask, close_erasure_task),

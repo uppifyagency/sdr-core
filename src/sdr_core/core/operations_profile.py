@@ -18,7 +18,9 @@ if TYPE_CHECKING:
 
 
 def _scalar(value: object) -> str:
-    if isinstance(value, time) and not (value.second or value.microsecond):
+    if isinstance(value, time):
+        if value.second or value.microsecond:
+            return value.isoformat()
         return value.strftime("%H:%M")
     if type(value) is date:
         return value.isoformat()

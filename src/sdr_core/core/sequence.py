@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
-from sdr_core.core import inbound, send_policy, suppression
+from sdr_core.core import activity, content_policy, experiments, inbound, send_policy, suppression
 from sdr_core.core.codec import JsonObject
 from sdr_core.core.model import (
     Attempt,
@@ -22,11 +22,13 @@ from sdr_core.core.model import (
     Direction,
     EmailAddress,
     FollowUpPause,
+    MessageId,
     Outreach,
     OutreachId,
     OutreachStatus,
     ProspectId,
     Receipt,
+    Reply,
     SendingPolicy,
     SequenceStep,
     Stage,
@@ -249,6 +251,8 @@ class PrepareStep:
     body: str
     step: int
     subject: str | None = None
+    labels: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    outside_experiment: str | None = None
     farewell: str | None = None  # the sentence of the last step that says it is the last
 
 
@@ -268,24 +272,10 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
     policy = _policy(crm)
     _check_not_suppressed(crm, payload.to)
     _check_contact(crm, payload.prospect_id, payload.to)
-    existing = crm.outbox.get(payload.outreach_id)
-    if existing is not None:
-        expected_subject = (
-            None if existing.thread_id is not None and payload.step > 1 else existing.subject
-        )
-        same = (
-            existing.prospect_id == payload.prospect_id
-            and existing.to == payload.to
-            and isinstance(existing.purpose, SequenceStep)
-            and existing.purpose.number == payload.step
-            and existing.body == payload.body
-            and payload.subject == expected_subject
-        )
-        if not same:
-            raise CommandRejected(f"outreach {payload.outreach_id} exists with different content")
-        if existing.status != OutreachStatus.READY:
-            raise CommandRejected(f"outreach {existing.id} is {existing.status}, not ready")
-        return crm, _prepared(existing)
+    rules = activity.bound(crm)
+    prospect = crm.prospects[payload.prospect_id]
+    if payload.step != 1 and (payload.labels or payload.outside_experiment is not None):
+        raise CommandRejected("only first steps have experiment labels")
     last_step = len(policy.step_days)
     if not 1 <= payload.step <= last_step:
         raise CommandRejected(f"step must be 1 to {last_step}, got {payload.step}")
@@ -315,18 +305,37 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         raise CommandRejected("step 1 needs a subject")
     else:
         subject = payload.subject.strip()
+    body = content_policy.render_body(rules.profile, prospect, payload.body)
     outreach = Outreach(
         id=payload.outreach_id,
         prospect_id=payload.prospect_id,
         to=payload.to,
         subject=subject,
-        body=payload.body,
+        body=body,
+        profile_digest=rules.digest,
+        labels=payload.labels,
+        outside_experiment=payload.outside_experiment,
         purpose=SequenceStep(payload.step),
-        content_hash=content_hash(payload.to, subject, payload.body),
+        content_hash=content_hash(payload.to, subject, body),
         created_at=at,
         thread_id=thread,
         farewell=payload.farewell if payload.step == last_step else None,
     )
+    if payload.step == 1:
+        outreach = experiments.label_first_step(crm, rules.profile, prospect, outreach)
+    return _save_ready(crm, outreach, at)
+
+
+def _save_ready(crm: CrmState, outreach: Outreach, at: datetime):
+    existing = crm.outbox.get(outreach.id)
+    if existing is not None:
+        if existing.status != OutreachStatus.READY:
+            raise CommandRejected(f"outreach {existing.id} is {existing.status}, not ready")
+        if dataclasses.replace(outreach, created_at=existing.created_at) != existing:
+            raise CommandRejected(f"outreach {existing.id} exists with different content")
+    check_ready(crm, outreach, at)
+    if existing:
+        return crm, _prepared(existing)
     outbox = {**crm.outbox, outreach.id: outreach}
     return dataclasses.replace(crm, outbox=outbox), _prepared(outreach)
 
@@ -348,7 +357,8 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
         "status": OutreachStatus.SENDING.value,
     }
     _check_not_suppressed(crm, outreach.to)
-    _check_contact(crm, outreach.prospect_id, outreach.to)
+    if isinstance(outreach.purpose, SequenceStep):
+        _check_contact(crm, outreach.prospect_id, outreach.to)
     if payload.content_hash != outreach.content_hash:
         raise CommandRejected("content changed since prepare: prepare it again")
     if any(
@@ -372,6 +382,8 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
             raise CommandRejected(
                 "final step changed since prepare: prepare with the current policy"
             )
+    check_ready(crm, outreach, at)
+    if isinstance(outreach.purpose, SequenceStep):
         send_policy.check_limits(crm, policy, outreach, at)
     send_policy.check_mailbox_fresh(crm, policy, at)
     sending = dataclasses.replace(
@@ -444,7 +456,8 @@ def record_outcome(
             contacted = dataclasses.replace(prospect, stage=Stage.CONTACTED)
             prospects = {**prospects, prospect.id: contacted}
     outbox = {**crm.outbox, outreach.id: updated}
-    return dataclasses.replace(crm, prospects=prospects, outbox=outbox), result
+    state = dataclasses.replace(crm, prospects=prospects, outbox=outbox)
+    return activity.after_receipt(state, updated), result
 
 
 @dataclass(frozen=True)
@@ -474,3 +487,123 @@ def resume_follow_ups(
     crm: CrmState, payload: ResumeFollowUps, at: datetime
 ) -> tuple[CrmState, JsonObject]:
     return dataclasses.replace(crm, follow_up_pause=None), {"followUpsPaused": False}
+
+
+def check_ready(crm: CrmState, item: Outreach, at: datetime, owners=None) -> None:
+    """Common admission for a new draft, repeated prepare, queue and reservation."""
+    rules = activity.bound(crm)
+    owners = owners or activity.index(crm, rules)
+    if item.profile_digest != rules.digest:
+        raise CommandRejected("profile changed since prepare")
+    if item.content_hash != content_hash(item.to, item.subject, item.body):
+        raise CommandRejected("prepared content changed")
+    pid = item.prospect_id
+    prospect = crm.prospects[pid]
+    if isinstance(item.purpose, SequenceStep):
+        step = item.purpose.number
+        activity.check_step(crm, rules, owners, pid, item.to, step, at)
+        if step == 1:
+            experiments.check_first_step(crm, rules.profile, prospect, item)
+    else:
+        msg = activity.check_reply(crm, rules, owners, pid, item.to, item.purpose.message_id, at)
+        if msg.thread_id != item.thread_id or item.created_at < crm.deals[pid].at:
+            raise CommandRejected("conversation changed since preparation")
+    content_policy.check_content(rules.profile, prospect, item, tuple(crm.outbox.values()))
+
+
+@dataclass(frozen=True)
+class PrepareReply:
+    outreach_id: OutreachId
+    prospect_id: ProspectId
+    message_id: MessageId
+    to: EmailAddress
+    body: str
+
+
+def prepare_reply(crm: CrmState, payload: PrepareReply, at: datetime):
+    rules = activity.bound(crm)
+    msg = activity.check_reply(
+        crm,
+        rules,
+        activity.index(crm, rules),
+        payload.prospect_id,
+        payload.to,
+        payload.message_id,
+        at,
+    )
+    subject = msg.subject if REPLY_PREFIX.match(msg.subject) else "Re: " + msg.subject
+    body = content_policy.render_body(
+        rules.profile, crm.prospects[payload.prospect_id], payload.body
+    )
+    item = Outreach(
+        payload.outreach_id,
+        payload.prospect_id,
+        payload.to,
+        subject,
+        body,
+        Reply(msg.id),
+        content_hash(payload.to, subject, body),
+        at,
+        thread_id=msg.thread_id,
+        profile_digest=rules.digest,
+    )
+    return _save_ready(crm, item, at)
+
+
+@dataclass(frozen=True)
+class ResumeHistory:
+    prospect_id: ProspectId
+    message_id: MessageId
+    outreach_id: OutreachId
+
+
+def resume_history(crm: CrmState, payload: ResumeHistory, at: datetime):
+    """Recognize a verified historical first send without creating a sendable draft."""
+    rules = activity.bound(crm)
+    msg = crm.messages.get(payload.message_id)
+    pid = payload.prospect_id
+    if (
+        not msg
+        or msg.direction != Direction.OUTBOUND
+        or msg.sender != rules.profile.mailboxes.send
+        or not msg.thread_id
+        or len(msg.to) != 1
+        or msg.cc
+        or msg.at > at
+        or msg.prospect_ids != (pid,)
+        or pid in crm.deals
+        or payload.outreach_id in crm.outbox
+        or any(
+            o.prospect_id == pid or (o.receipt and o.receipt.provider_id == msg.id)
+            for o in crm.outbox.values()
+        )
+        or any(
+            other.id != msg.id
+            and other.direction == Direction.OUTBOUND
+            and msg.to[0] in other.to + other.cc
+            for other in crm.messages.values()
+        )
+    ):
+        raise CommandRejected("a unique historical first send is required")
+    to = msg.to[0]
+    _check_contact(crm, pid, to)
+    activity.check_target(crm, rules, activity.index(crm, rules), pid, to, at)
+    item = Outreach(
+        payload.outreach_id,
+        pid,
+        to,
+        msg.subject,
+        "",
+        SequenceStep(1),
+        content_hash(to, msg.subject, ""),
+        msg.at,
+        status=OutreachStatus.SENT,
+        thread_id=msg.thread_id,
+        receipt=Receipt(msg.id, msg.at, msg.thread_id),
+    )
+    if _view(crm, crm.policy, [item]).status != SequenceStatus.ACTIVE:
+        raise CommandRejected("historical conversation has stopped")
+    prospect = dataclasses.replace(crm.prospects[pid], stage=Stage.CONTACTED)
+    return dataclasses.replace(
+        crm, outbox={**crm.outbox, item.id: item}, prospects={**crm.prospects, pid: prospect}
+    ), {"outreachId": item.id}

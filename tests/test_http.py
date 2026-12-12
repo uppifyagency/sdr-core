@@ -2,17 +2,15 @@ import http.client
 import json
 import socket
 import threading
-from pathlib import Path
 
 import pytest
+from samples import research
+from test_sequence import CHOICES, LABELS, RULES
 
 from sdr_core.core.codec import encode
-from sdr_core.core.model import SendingPolicy
+from sdr_core.core.commands import Command
 from sdr_core.core.store import Store
 from sdr_core.http import make_server
-from sdr_core.profile import load_profile
-
-EXAMPLE = Path(__file__).resolve().parent.parent / "profiles/corvino-labs"
 
 
 @pytest.fixture
@@ -184,34 +182,50 @@ def test_hostile_body_gets_a_400_not_a_dropped_connection(server, data):
 
 
 def test_send_rejection_carries_retry_at(server):
-    _, port = server
+    store, port = server
     at = "2027-02-01T08:00:00+01:00"
-    policy = encode(SendingPolicy.from_profile(load_profile(EXAMPLE)))
-    steps = [
-        ("configure_sending", policy),
-        ("add_prospect", {"name": "Acme", "contacts": [{"email": "a@acme.example"}]}),
-    ]
-    for revision, (type, payload) in enumerate(steps):
-        cmd = {"commandId": f"c{revision}", "type": type, "at": at, "payload": payload}
-        status, body, _ = post(port, revision, cmd)
-        assert status == 200
+
+    def event(key, kind, payload):
+        return {"commandId": key, "type": kind, "at": at, "payload": payload}
+
+    store.execute(0, Command.parse(event("config", "configure_operations", encode(RULES))))
+    add = event(
+        "add",
+        "add_prospect",
+        {
+            "name": "Acme",
+            "segment": "restaurants",
+            "country": "IT",
+            "contacts": [{"email": "a@acme.example"}],
+        },
+    )
+    status, body, _ = post(port, 1, add)
+    assert status == 200
+    pid = body["result"]["prospectId"]
+    dossier = event(
+        "research",
+        "record_dossier",
+        dict(prospectId=pid, research=encode(research()), choices=CHOICES),
+    )
+    assert post(port, 2, dossier)[0] == 200
     prepare = {
         "outreachId": "O-1",
-        "prospectId": body["result"]["prospectId"],
+        "prospectId": pid,
         "to": "a@acme.example",
         "step": 1,
-        "subject": "Hello",
+        "subject": "Dining room",
         "body": "Hello there.",
+        "labels": LABELS,
     }
-    cmd = {"commandId": "c2", "type": "prepare_step", "at": at, "payload": prepare}
-    _, body, _ = post(port, 2, cmd)
+    status, body, _ = post(port, 3, event("prepare", "prepare_step", prepare))
+    assert status == 200
     reserve = {
         "outreachId": "O-1",
         "attemptId": "A-1",
         "contentHash": body["result"]["contentHash"],
     }
     cmd = {"commandId": "c3", "type": "reserve", "at": at, "payload": reserve}
-    status, body, _ = post(port, 3, cmd)
+    status, body, _ = post(port, 4, cmd)
     assert status == 400
     assert body == {
         "error": "outside the send window 09:00-19:00 Europe/Rome",

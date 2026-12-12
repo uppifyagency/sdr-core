@@ -52,6 +52,7 @@ class Caps:
     ramp_restart_idle_workdays: int
     per_domain_daily: int
     mailbox_freshness: timedelta
+    shared_domains: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

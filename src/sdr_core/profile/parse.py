@@ -141,7 +141,7 @@ def _minutes(value: object) -> timedelta:
     return timedelta(minutes=_int(value, 1, maximum=24 * 60))
 
 
-_HH_MM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_HH_MM = re.compile(r"([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.]\d{1,6})?)?")
 
 
 def _clock(value: object) -> time:
@@ -351,6 +351,7 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
             "ramp_restart_idle_workdays",
             "per_domain_daily",
             "mailbox_freshness_minutes",
+            "shared_domains",
         ),
     )
     ramp = t.items("daily_ramp", _count, non_empty=True)
@@ -359,6 +360,7 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     caps = _build(
         Caps,
         daily_ramp=ramp,
+        shared_domains=t.items("shared_domains", _domain) if "shared_domains" in t.data else (),
         ramp_restart_idle_workdays=t.get("ramp_restart_idle_workdays", _count),
         per_domain_daily=t.get("per_domain_daily", _count),
         mailbox_freshness=t.get("mailbox_freshness_minutes", _minutes),

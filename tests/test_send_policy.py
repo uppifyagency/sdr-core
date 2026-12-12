@@ -1,4 +1,5 @@
 import dataclasses
+import shutil
 from datetime import date, datetime
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from test_sequence import Flow, local
 from sdr_core.core.codec import DecodeError, encode
 from sdr_core.core.commands import Command, CommandRejected, apply, rebuild
 from sdr_core.core.model import CrmState, SendingPolicy
+from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.send_policy import (
     SendRejected,
     check_mailbox_fresh,
@@ -241,3 +243,41 @@ def test_policy_preserves_subminute_profile_window():
     policy = SendingPolicy.from_profile(dataclasses.replace(profile, calendar=calendar))
     assert policy.calendar().window == precise
     assert not policy.calendar().in_send_window(local("2027-02-01 09:00:29"))
+
+
+def test_bound_policy_keeps_subminute_window_in_ledger(tmp_path):
+    directory = shutil.copytree(EXAMPLE, tmp_path / "profile")
+    path = directory / "profile.toml"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("start = 09:00:00", "start = 09:00:30"),
+        encoding="utf-8",
+    )
+    rules = OperationsProfile.load(directory)
+    crm, ledger = run(
+        command("bind", "configure_operations", encode(rules), "2027-02-01T08:00:00Z")
+    )
+    assert not crm.policy.calendar().in_send_window(local("2027-02-01 09:00:29"))
+    assert crm.policy.calendar().in_send_window(local("2027-02-01 09:00:30"))
+    path.unlink()
+    assert rebuild(ledger.values()) == crm
+
+
+def test_sending_only_command_cannot_loosen_bound_caps():
+    flow = Flow()
+    before = flow.crm
+    with pytest.raises(CommandRejected, match="cannot override"):
+        flow.run(
+            "configure_sending",
+            encode(dataclasses.replace(POLICY, daily_ramp=(500,))),
+            "2027-02-01 09:00",
+        )
+    assert flow.crm == before == rebuild(flow.ledger.values())
+
+
+def test_sending_only_configuration_cannot_prepare_an_eligible_prospect():
+    flow = Flow()
+    start(flow, 1, "2027-02-01 09:00")
+    _, *events = [entry.command for entry in flow.ledger.values()]
+    legacy = command("legacy", "configure_sending", encode(POLICY), "2027-01-04T08:00:00Z")
+    with pytest.raises(CommandRejected, match="operations profile required"):
+        run(legacy, *events)

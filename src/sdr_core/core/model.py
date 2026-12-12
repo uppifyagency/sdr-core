@@ -301,6 +301,7 @@ class Outreach:
     labels: Mapping[str, str] = field(default_factory=dict)
     arms: Mapping[str, str] = field(default_factory=dict)
     outside_experiment: str | None = None
+    profile_digest: str | None = None
 
     def advance(self, to: OutreachStatus) -> "Outreach":
         if to not in TRANSITIONS[self.status]:
@@ -534,6 +535,7 @@ class SendingPolicy:
             window_end=_window_time(calendar.window.end),
             step_days=profile.sequence.step_days,
             daily_ramp=profile.caps.daily_ramp,
+            shared_domains=profile.caps.shared_domains,
             ramp_restart_idle_workdays=profile.caps.ramp_restart_idle_workdays,
             per_domain_daily=profile.caps.per_domain_daily,
             mailbox_freshness_minutes=int(profile.caps.mailbox_freshness.total_seconds() // 60),
@@ -586,6 +588,7 @@ class CrmState:
     parked: Mapping[ProspectId, Parked] = field(default_factory=dict)
     report_days: tuple[date, ...] = ()
     operations: OperationsProfile | None = None
+    reviewed: tuple[MessageId, ...] = ()
 
     def __post_init__(self) -> None:
         keyed: tuple[tuple[str, Mapping[str, object], str], ...] = (

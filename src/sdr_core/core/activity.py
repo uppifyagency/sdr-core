@@ -1,0 +1,199 @@
+"""One interpretation of classified mail, deal ownership and prospect eligibility."""
+
+from dataclasses import dataclass, replace
+from datetime import datetime
+
+from sdr_core.core import experiments, inbound, owner, research, suppression, work
+from sdr_core.core.deals import Assignee, Deal, DealStage
+from sdr_core.core.model import (
+    Category,
+    CommandRejected,
+    CrmState,
+    Direction,
+    EmailAddress,
+    Message,
+    MessageId,
+    Outreach,
+    ProspectId,
+    Reply,
+    SendingPolicy,
+    Stage,
+)
+from sdr_core.core.operations_profile import OperationsProfile
+
+REVIEW = (Category.NEEDS_REVIEW, Category.NON_COMMERCIAL, Category.ADMIN)
+
+
+def bound(crm: CrmState) -> OperationsProfile:
+    rules = work.rules_of(crm)
+    if crm.policy != SendingPolicy.from_profile(rules.profile):
+        raise CommandRejected("inconsistent operations profile and sending policy")
+    return rules
+
+
+def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
+    humans = {key for key, c in crm.classifications.items() if c.category == Category.REPLY}
+    return owner.owner_index(
+        crm,
+        rules.profile.mailboxes,
+        humans,
+        mailbox_providers=frozenset(rules.profile.caps.shared_domains),
+    )
+
+
+def _event(crm: CrmState, msg: Message) -> CrmState:
+    rules = work.rules_of(crm)
+    boxes = rules.profile.mailboxes
+    agents = {boxes.send, *boxes.read_only} - {boxes.owner}
+    recipients = set(msg.to + msg.cc)
+    category = crm.classifications[msg.id].category
+    deals = dict(crm.deals)
+    calendar = rules.profile.calendar
+    for pid in msg.prospect_ids:
+        previous = deals.get(pid)
+        if msg.sender == boxes.owner and recipients - agents - {boxes.owner}:
+            deals[pid] = Deal.owner_contact(msg.at, calendar, previous)
+        elif msg.direction == Direction.INBOUND and msg.sender not in agents | {boxes.owner}:
+            if category == Category.REPLY and recipients & agents:
+                deals[pid] = Deal.inbound(msg.id, msg.at, calendar, previous)
+            elif category == Category.REPLY and boxes.owner in recipients:
+                deals[pid] = Deal.owner_contact(msg.at, calendar, previous)
+            elif (
+                category in (Category.REFUSAL, Category.OPT_OUT)
+                and previous
+                and previous.next_action
+                and msg.at >= previous.at
+            ):
+                deals[pid] = previous.close(
+                    msg.at, DealStage.LOST, reason=category, evidence=msg.id
+                )
+    return replace(crm, deals=deals)
+
+
+def configure_operations(crm: CrmState, rules: OperationsProfile, at: datetime):
+    policy = SendingPolicy.from_profile(rules.profile)
+    changed = crm.operations != rules or crm.policy != policy
+    state = replace(crm, operations=rules, policy=policy)
+    if changed:
+        state = suppression.stop_ready(state, lambda _: True)
+        if not crm.operations or crm.operations.profile.mailboxes != rules.profile.mailboxes:
+            state = replace(state, mailbox_synced_at=None)
+        for msg in sorted(crm.messages.values(), key=lambda m: (m.at, m.id)):
+            if msg.id in crm.classifications:
+                state = _event(state, msg)
+        if state.experiments:
+            for pid in work.eligible(state, rules, at):
+                state = experiments.assign(state, state.prospects[pid])
+    return state, {"version": rules.version, "digest": rules.digest}
+
+
+def ingest_message(crm: CrmState, payload: inbound.IngestMessage, at: datetime):
+    state, result = inbound.ingest_message(crm, payload, at)
+    if state.operations and payload.id not in crm.messages:
+        state = _event(state, state.messages[payload.id])
+    return state, result
+
+
+@dataclass(frozen=True)
+class ResolveNonCommercial:
+    message_id: MessageId
+    evidence: str
+
+
+def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: datetime):
+    key = payload.message_id
+    item = crm.classifications.get(key)
+    if (
+        not item
+        or item.category not in REVIEW
+        or not payload.evidence.strip()
+        or key in crm.reviewed
+    ):
+        raise CommandRejected("only an unresolved review with evidence may be dismissed")
+    return replace(crm, reviewed=(*crm.reviewed, key)), {"reviewed": key}
+
+
+def check_target(
+    crm: CrmState,
+    rules: OperationsProfile,
+    owners: owner.OwnerIndex,
+    pid: ProspectId,
+    to: EmailAddress,
+    at: datetime,
+) -> None:
+    if reason := suppression.is_suppressed(crm, to):
+        raise CommandRejected(f"{to} is suppressed ({reason})")
+    if owner.owner_holds(owners, pid, to):
+        raise CommandRejected("owner holds this conversation")
+    if pid in crm.parked and rules.profile.calendar.local_date(at) < crm.parked[pid].until:
+        raise CommandRejected("prospect is parked")
+
+
+def check_step(
+    crm: CrmState,
+    rules: OperationsProfile,
+    owners: owner.OwnerIndex,
+    pid: ProspectId,
+    to: EmailAddress,
+    step: int,
+    at: datetime,
+) -> None:
+    check_target(crm, rules, owners, pid, to, at)
+    if pid in crm.deals:
+        raise CommandRejected("deal already exists: use a reply")
+    if step == 1:
+        prospect = crm.prospects[pid]
+        if prospect.stage != Stage.TO_CONTACT or inbound.sequence_halt(crm, pid):
+            raise CommandRejected("prospect is not eligible for a first step")
+        if reason := research.first_step_refusal(rules.dossier, rules.registry, prospect, at):
+            raise CommandRejected(reason)
+
+
+def check_reply(
+    crm: CrmState,
+    rules: OperationsProfile,
+    owners: owner.OwnerIndex,
+    pid: ProspectId,
+    to: EmailAddress,
+    key: MessageId,
+    at: datetime,
+) -> Message:
+    check_target(crm, rules, owners, pid, to, at)
+    msg = crm.messages.get(key)
+    deal = crm.deals.get(pid)
+    if (
+        not msg
+        or msg.sender != to
+        or msg.prospect_ids != (pid,)
+        or not msg.thread_id
+        or msg.direction != Direction.INBOUND
+        or crm.classifications[key].category != Category.REPLY
+        or not deal
+        or deal.reply_to != key
+        or not deal.next_action
+        or deal.next_action.assignee == Assignee.OWNER
+        or at < deal.at
+        or deal.next_action.due > rules.profile.calendar.local_date(at)
+    ):
+        raise CommandRejected("reply requires the current agent action and actual sender")
+    return msg
+
+
+def after_receipt(crm: CrmState, item: Outreach) -> CrmState:
+    if not item.receipt or not isinstance(item.purpose, Reply):
+        return crm
+    deal = crm.deals.get(item.prospect_id)
+    if (
+        not deal
+        or not deal.next_action
+        or deal.reply_to != item.purpose.message_id
+        or deal.at > item.attempts[-1].reserved_at
+        or not crm.operations
+        or deal.next_action.assignee == Assignee.OWNER
+    ):
+        return crm
+    calendar = crm.operations.profile.calendar
+    if calendar.local_date(item.receipt.accepted_at) < deal.next_action.due:
+        return crm
+    changed = deal.sent(item.receipt.accepted_at, calendar)
+    return replace(crm, deals={**crm.deals, item.prospect_id: changed})

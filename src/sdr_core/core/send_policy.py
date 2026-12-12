@@ -146,6 +146,8 @@ class MailboxSync:
 def configure_sending(
     crm: CrmState, payload: SendingPolicy, at: datetime
 ) -> tuple[CrmState, JsonObject]:
+    if crm.operations:
+        raise CommandRejected("cannot override a bound operations profile")
     return dataclasses.replace(crm, policy=payload), {"configured": True}
 
 

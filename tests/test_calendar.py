@@ -120,3 +120,18 @@ def test_local_date_crosses_midnight_in_the_profile_timezone():
 def test_naive_instants_are_rejected():
     with pytest.raises(ValueError, match="timezone-aware"):
         ITALY.in_send_window(datetime(2027, 1, 12, 10, 0))
+
+
+def test_san_francesco_is_an_italian_holiday_from_2026_only():
+    assert not ITALY.is_workday(date(2027, 10, 4))  # Monday, Legge 151/2025
+    assert ITALY.is_workday(date(2021, 10, 4))  # Monday, before the law
+
+
+def test_juneteenth_exists_from_2021_only():
+    assert not US.is_workday(date(2021, 6, 18))  # Saturday 19th observed on Friday
+    assert US.is_workday(date(2020, 6, 19))  # Friday, before the law
+
+
+def test_negative_count_is_rejected():
+    with pytest.raises(ValueError):
+        ITALY.add_workdays(date(2027, 3, 30), -1)

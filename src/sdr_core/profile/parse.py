@@ -59,8 +59,9 @@ def load_profile(path: Path) -> Profile:
     try:
         with file.open("rb") as stream:
             data = tomllib.load(stream)
-    except (OSError, ValueError) as error:  # ValueError covers TOML syntax and bad UTF-8
-        raise ProfileError((Issue(PROFILE_FILE, str(error)),)) from error
+    # ValueError covers TOML syntax and bad UTF-8; RecursionError, absurdly nested arrays.
+    except (OSError, ValueError, RecursionError) as error:
+        raise ProfileError((Issue(file.name, str(error)),)) from error
     return parse_profile(data)
 
 
@@ -88,7 +89,8 @@ def _matching(pattern: str, message: str) -> Callable[[object], str]:
     return parse
 
 
-_domain = _matching(r"[a-z0-9-]+(\.[a-z0-9-]+)+", "must be a lowercase domain name")
+_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+_domain = _matching(rf"{_LABEL}(?:\.{_LABEL})+", "must be a lowercase domain name")
 _https_url = _matching(r"https://\S+", "must be an https:// URL")
 _country_text = _matching(r"[A-Z]{2}", "must be an ISO 3166-1 alpha-2 country code, e.g. IT")
 _language_text = _matching(r"[a-z]{2}", "must be an ISO 639-1 language code, e.g. en")
@@ -112,9 +114,11 @@ def _email(value: object) -> EmailAddress:
     return EmailAddress(_email_text(value))
 
 
-def _int(value: object, minimum: int) -> int:
+def _int(value: object, minimum: int, maximum: int | None = None) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
         raise _Invalid(f"must be an integer >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise _Invalid(f"must be an integer between {minimum} and {maximum}")
     return value
 
 
@@ -127,7 +131,7 @@ def _day_offset(value: object) -> int:
 
 
 def _minutes(value: object) -> timedelta:
-    return timedelta(minutes=_count(value))
+    return timedelta(minutes=_int(value, 1, maximum=24 * 60))
 
 
 _HH_MM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -138,14 +142,14 @@ def _clock(value: object) -> time:
         return value
     if isinstance(value, str) and _HH_MM.fullmatch(value):
         return time.fromisoformat(value)
-    raise _Invalid('must be a time, 09:00:00 or "09:00"')
+    raise _Invalid('must be a TOML time such as 09:00:00 or an "HH:MM" string')
 
 
 def _timezone(value: object) -> ZoneInfo:
     if isinstance(value, str):
         try:
             return ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError):
+        except (ZoneInfoNotFoundError, ValueError, OSError):  # OSError: "Europe" is a folder
             pass
     raise _Invalid(f"unknown timezone {value!r}, use an IANA name such as Europe/Rome")
 
@@ -363,20 +367,24 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     report = _build(Report, at=t.get("at", _clock), to=t.get("to", _email))
     t = root.table("pricing", _keys("currency", "floor"))
     pricing = _build(Pricing, currency=t.get("currency", _currency), floor=t.get("floor", _money))
+    calendar = _calendar(root)
+    markets = _markets(root)
+    legal_footer = _legal_footer(root)
+    _check_required_footers(reader, markets, legal_footer)
     profile = _build(
         Profile,
         company=company,
         agent=agent,
         owner=owner,
         mailboxes=mailboxes,
-        calendar=_calendar(root),
+        calendar=calendar,
         sequence=sequence,
         caps=caps,
         burst=burst,
-        markets=_markets(root),
+        markets=markets,
         call=call,
         report=report,
-        legal_footer=_legal_footer(root),
+        legal_footer=legal_footer,
         pricing=pricing,
     )
     if reader.issues or profile is None:
@@ -393,6 +401,8 @@ def _calendar(root: _Table) -> BusinessCalendar | None:
     t = root.table("calendar", _keys("timezone", "workdays", "holidays"))
     tz = t.get("timezone", _timezone)
     workdays = t.items("workdays", _weekday, non_empty=True)
+    if workdays and len(set(workdays)) != len(workdays):
+        workdays = root.reader.fail(t.at("workdays"), "must not repeat a day")
     h = t.table("holidays", _keys("national", "closures"))
     national = h.items("national", _national)
     closures = h.items("closures", _closure)
@@ -409,6 +419,26 @@ def _calendar(root: _Table) -> BusinessCalendar | None:
         closures_once=once,
         window=window,
     )
+
+
+# Countries whose law requires a footer line in cold email, with the reason shown to the user.
+REQUIRED_FOOTERS = {CountryCode("US"): "CAN-SPAM requires a postal address in every email"}
+
+
+def _check_required_footers(
+    reader: _Reader,
+    markets: tuple[Market, ...] | None,
+    footers: Mapping[CountryCode, str] | None,
+) -> None:
+    if markets is None or footers is None:
+        return
+    for i, market in enumerate(markets):
+        for j, country in enumerate(market.countries):
+            if country in REQUIRED_FOOTERS and country not in footers:
+                reason = REQUIRED_FOOTERS[country]
+                reader.fail(
+                    f"markets[{i}].countries[{j}]", f"needs legal_footer.{country}: {reason}"
+                )
 
 
 def _markets(root: _Table) -> tuple[Market, ...] | None:

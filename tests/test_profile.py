@@ -142,6 +142,15 @@ def test_missing_key_names_the_dotted_path():
             "calendar.holidays.closures[0]",
         ),
         (lambda d: d.update(company="Corvino Labs"), "company"),
+        (lambda d: d["company"].update(domain="-.-"), "company.domain"),
+        (lambda d: d["calendar"].update(workdays=["mon", "mon"]), "calendar.workdays"),
+        (lambda d: d["calendar"].update(timezone="Europe"), "calendar.timezone"),
+        (
+            lambda d: d["caps"].update(mailbox_freshness_minutes=10**19),
+            "caps.mailbox_freshness_minutes",
+        ),
+        (lambda d: d["burst"].update(window_minutes=24 * 60 + 1), "burst.window_minutes"),
+        (lambda d: d["legal_footer"].pop("US"), "markets[2].countries[0]"),
     ],
 )
 def test_invalid_value_names_its_field(mutate, field):
@@ -248,3 +257,10 @@ def test_verify_command_fails_on_a_broken_profile(tmp_path):
     )
     assert result.returncode != 0
     assert "send_window: missing required table" in result.stdout
+
+
+def test_hostile_nesting_is_an_issue_not_a_crash(tmp_path):
+    (tmp_path / "profile.toml").write_text("a = " + "[" * 5000 + "]" * 5000 + "\n")
+    with pytest.raises(ProfileError) as error:
+        load_profile(tmp_path)
+    assert [issue.field for issue in error.value.issues] == ["profile.toml"]

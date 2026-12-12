@@ -26,7 +26,7 @@ def _holidays(
     rules = [rule for name in national for rule in NATIONAL_SETS[name]]
     national_days = {rule.on(y) for rule in rules for y in (year, year + 1)}
     return frozenset(
-        {day for day in national_days if day.year == year}
+        {day for day in national_days if day is not None and day.year == year}
         | {date(year, month, day) for month, day in closures_yearly}
         | {day for day in closures_once if day.year == year}
     )
@@ -49,6 +49,8 @@ class BusinessCalendar:
 
     def add_workdays(self, day: date, count: int) -> date:
         """Step forward one day at a time, counting workdays only; `day` itself need not be one."""
+        if count < 0:
+            raise ValueError("count must be >= 0")
         while count > 0:
             day += timedelta(days=1)
             if self.is_workday(day):

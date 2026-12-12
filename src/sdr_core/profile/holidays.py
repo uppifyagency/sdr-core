@@ -10,14 +10,17 @@ MON, TUE, WED, THU, FRI, SAT, SUN = range(7)
 
 @dataclass(frozen=True)
 class Fixed:
-    """The same month and day every year."""
+    """The same month and day every year, from the year the law created it."""
 
     month: int
     day: int
     # US federal rule: a Saturday holiday is observed on Friday, a Sunday one on Monday.
     observed: bool = False
+    since: int = 1
 
-    def on(self, year: int) -> date:
+    def on(self, year: int) -> date | None:
+        if year < self.since:
+            return None
         day = date(year, self.month, self.day)
         if self.observed and day.weekday() == SAT:
             return day - timedelta(days=1)
@@ -80,6 +83,7 @@ NATIONAL_SETS: Mapping[str, tuple[Rule, ...]] = MappingProxyType(
             Fixed(5, 1),
             Fixed(6, 2),
             Fixed(8, 15),
+            Fixed(10, 4, since=2026),  # San Francesco, Legge 151/2025
             Fixed(11, 1),
             Fixed(12, 8),
             Fixed(12, 25),
@@ -91,7 +95,7 @@ NATIONAL_SETS: Mapping[str, tuple[Rule, ...]] = MappingProxyType(
             NthWeekday(1, MON, 3),
             NthWeekday(2, MON, 3),
             NthWeekday(5, MON, -1),
-            Fixed(6, 19, observed=True),
+            Fixed(6, 19, observed=True, since=2021),  # Juneteenth
             Fixed(7, 4, observed=True),
             NthWeekday(9, MON, 1),
             NthWeekday(10, MON, 2),

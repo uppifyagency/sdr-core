@@ -1,0 +1,23 @@
+[
+  {
+    "id": "osteria-lanterna-blu",
+    "title": "Osteria Lanterna Blu, a vaulted dining room",
+    "url": "https://corvino-labs.example/work/osteria-lanterna-blu",
+    "for": "restaurants with vaulted ceilings or hard floors",
+    "result": "Twelve panels printed with the osteria's old menus, installed in one night. Guests at a table for six can talk without raising their voice."
+  },
+  {
+    "id": "spazio-fornace",
+    "title": "Spazio Fornace, an open-plan coworking floor",
+    "url": "https://corvino-labs.example/work/spazio-fornace",
+    "for": "coworking spaces and open-plan offices",
+    "result": "Ceiling panels and desk screens on one floor of 40 desks. Phone calls no longer carry across the room."
+  },
+  {
+    "id": "hotel-le-rondini",
+    "title": "Hotel Le Rondini, the breakfast room",
+    "url": "https://corvino-labs.example/work/hotel-le-rondini",
+    "for": "hotel breakfast rooms and meeting rooms",
+    "result": "Panels printed with photos of the hotel's garden. The breakfast room stays calm when it is full."
+  }
+]

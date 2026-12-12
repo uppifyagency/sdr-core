@@ -1,0 +1,20 @@
+{
+  "id": "restaurants",
+  "name": "Restaurants and wine bars",
+  "description": "Independent restaurants, osterias and wine bars with one or two dining rooms.",
+  "status": "active",
+  "quota": 0.6,
+  "countries": ["IT"],
+  "languages": ["it", "en"],
+  "service": "Room fix",
+  "roles": ["owner", "chef-owner", "general manager"],
+  "problem": "Guests cannot hear each other on a full night, and some say so in reviews.",
+  "signals": [
+    "reviews from the last 90 days that mention noise or echo",
+    "a new opening or a renovated dining room announced with a date",
+    "a new dining room with a vaulted ceiling, stone walls or a hard floor in its photos"
+  ],
+  "sources": ["the restaurant's own site", "local news", "public review pages"],
+  "disqualifiers": ["chains with central purchasing", "restaurants that are closing or for sale"],
+  "proofs": ["osteria-lanterna-blu"]
+}

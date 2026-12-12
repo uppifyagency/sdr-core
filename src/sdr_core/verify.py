@@ -1,15 +1,18 @@
-"""`sdr verify`: check repo structure and run the privacy lint."""
+"""`sdr verify`: check repo structure and run the privacy and skills lints."""
 
 from pathlib import Path
 
 from sdr_core.privacy import ALLOWLIST_FILE, scan
 from sdr_core.profile import ProfileError, load_profile
+from sdr_core.skills_lint import lint as lint_skills
 
+SKILLS_PATH = "src/sdr_core/skills/"
 REQUIRED_PATHS = (
     "pyproject.toml",
     "LICENSE",
     "README.md",
     "src/sdr_core/__init__.py",
+    SKILLS_PATH,
     "tests/",
     ".github/workflows/ci.yml",
     ALLOWLIST_FILE,
@@ -24,6 +27,8 @@ def _exists(root: Path, required: str) -> bool:
 def verify(root: Path, profile: Path | None = None) -> int:
     problems = [f"{p}: required path is missing" for p in REQUIRED_PATHS if not _exists(root, p)]
     problems += [str(finding) for finding in scan(root)]
+    if _exists(root, SKILLS_PATH):
+        problems += [str(problem) for problem in lint_skills(root / SKILLS_PATH, root=root)]
     if profile is not None:
         try:
             load_profile(profile)

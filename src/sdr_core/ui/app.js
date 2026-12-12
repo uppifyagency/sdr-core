@@ -78,9 +78,19 @@ function remember() {
   tx.onabort = () => { $("#error").textContent = "Draft storage unavailable."; };
 }
 
+// Single-line controls strip newlines. Keep untouched imported fields verbatim.
+const originals = new WeakMap();
+function populate(group, record) {
+  for (const input of group.querySelectorAll("input")) {
+    const raw = record[input.name] ?? null;
+    input.value = raw ?? "";
+    originals.set(input, {raw, displayed: input.value});
+  }
+}
+
 function addContact(person = {}) {
   const row = $("#contact").content.firstElementChild.cloneNode(true);
-  for (const input of row.querySelectorAll("input")) input.value = person[input.name] ?? "";
+  populate(row, person);
   row.querySelector("button").onclick = () => {
     row.remove();
     capture();
@@ -90,7 +100,10 @@ function addContact(person = {}) {
 
 function capture(persist = true) {
   const fields = group => Object.fromEntries([...group.querySelectorAll("input")].map(
-    input => [input.name, input.value || null]
+    input => {
+      const {raw, displayed} = originals.get(input);
+      return [input.name, input.value === displayed ? raw : input.value || null];
+    }
   ));
   const contacts = [...$("#contacts").children];
   for (const row of contacts) row.querySelector("button").disabled = contacts.length === 1;
@@ -105,7 +118,7 @@ function openEditor(record) {
   draft = {...record, id: record.id || p.id};
   $("#title").textContent = draft.id ? "Edit prospect" : "New prospect";
   $("#save").textContent = draft.id ? "Save changes" : "Save prospect";
-  for (const input of $("#company").querySelectorAll("input")) input.value = p[input.name] ?? "";
+  populate($("#company"), p);
   $("#contacts").replaceChildren();
   p.contacts.forEach(addContact);
   $("#contacts button").disabled = p.contacts.length === 1;

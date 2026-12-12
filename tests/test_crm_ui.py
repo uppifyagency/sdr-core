@@ -1,5 +1,6 @@
 """Run with Playwright installed and `python -m playwright install chromium`."""
 
+import json
 import re
 import threading
 
@@ -78,11 +79,12 @@ def test_import_filter_export(workspace):
     page.once("dialog", lambda dialog: dialog.accept())
     with page.expect_file_chooser() as picker:
         page.get_by_role("button", name="Import JSON").click()
+    contact = {"email": "hi@quartz.example", "role": "Ops\nManager"}
     picker.value.set_files(
         {
             "name": "sample.json",
             "mimeType": "application/json",
-            "buffer": b'[{"name":"Quartz","contacts":[{"email":"hi@quartz.example"}]}]',
+            "buffer": json.dumps([{"name": "Quartz", "contacts": [contact]}]).encode(),
         }
     )
     company = page.get_by_role("button", name="Quartz")
@@ -96,3 +98,9 @@ def test_import_filter_export(workspace):
         page.get_by_role("button", name="Export JSON").click()
     assert "hi@quartz.example" in downloaded.value.path().read_text()
     assert store.read().revision == 1
+    company.click()
+    page.get_by_label("Country").fill("IT")
+    save(page)
+    (prospect,) = store.read().crm.prospects.values()
+    assert prospect.country == "IT"
+    assert prospect.contacts[0].role == contact["role"]

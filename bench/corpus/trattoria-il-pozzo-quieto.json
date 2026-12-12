@@ -1,0 +1,25 @@
+{
+  "domain": "trattoria-il-pozzo-quieto.example",
+  "company": "Trattoria Il Pozzo Quieto",
+  "segment": "restaurants",
+  "country": "IT",
+  "language": "it",
+  "contact": {"name": "Ettore Valsania", "role": "chef-owner"},
+  "pages": [
+    {
+      "url": "https://trattoria-il-pozzo-quieto.example/",
+      "title": "Trattoria Il Pozzo Quieto — Torino",
+      "text": "Il Pozzo Quieto è una trattoria piemontese nel quartiere di San Donato, a Torino. Cuciniamo agnolotti del plin, vitello tonnato, brasato al vino rosso e bunet, con verdure e formaggi delle valli intorno alla città. La sala è una sola, grande, con sessanta coperti, soffitto alto, pavimento in graniglia e grandi finestre sul cortile. Il venerdì e il sabato sera siamo quasi sempre pieni, quindi vi consigliamo di prenotare. A pranzo, dal lunedì al venerdì, proponiamo un menù del giorno con primo, secondo e caffè. Per prenotazioni e cene private scrivete a prenota@trattoria-il-pozzo-quieto.example."
+    },
+    {
+      "url": "https://trattoria-il-pozzo-quieto.example/menu",
+      "title": "Il menù d'inverno",
+      "text": "Antipasti: vitello tonnato alla vecchia maniera, 12 euro; insalata russa della casa, 9 euro; peperoni con bagna cauda, 11 euro. Primi: agnolotti del plin al sugo d'arrosto, 14 euro; tajarin al burro e salvia, 12 euro; risotto al Castelmagno, 15 euro. Secondi: brasato al vino rosso con purè, 19 euro; bollito misto con salse, solo il giovedì, 22 euro; coniglio al civet, 17 euro. Dolci: bunet, 7 euro; panna cotta al caramello, 6 euro; torta di nocciole con zabaione, 8 euro. Il pane e i grissini sono fatti da un forno del quartiere. La carta dei vini raccoglie una sessantina di etichette piemontesi, con una buona scelta al calice. Segnalate allergie e intolleranze al personale di sala."
+    },
+    {
+      "url": "https://trattoria-il-pozzo-quieto.example/recensioni",
+      "title": "Dicono di noi",
+      "text": "Raccogliamo qui alcune recensioni che i nostri ospiti ci hanno lasciato negli ultimi mesi. Le pubblichiamo tutte, anche quelle che ci fanno riflettere. Novembre 2026, Giulia: «Agnolotti tra i migliori mai mangiati, servizio gentile. Unico difetto: il sabato sera il rumore in sala è fortissimo, con tutto quel rimbombo non riuscivo a sentire mia sorella seduta di fronte.» Ottobre 2026, Marco: «Brasato perfetto e prezzi onesti. La sala è bellissima ma c'è un'eco incredibile quando è piena.» Ottobre 2026, Federica: «Siamo venuti in otto per un compleanno, cibo ottimo, ma alla fine della serata avevamo tutti la voce rauca a forza di urlare.» Settembre 2026, Paolo: «Trattoria vera, di quelle che non si trovano più. Il bunet da solo vale la visita.» Grazie a tutti: sul rumore in sala ci stiamo pensando, promesso. Ettore e la squadra del Pozzo."
+    }
+  ]
+}

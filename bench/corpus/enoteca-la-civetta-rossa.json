@@ -1,0 +1,25 @@
+{
+  "domain": "enoteca-la-civetta-rossa.example",
+  "company": "Enoteca La Civetta Rossa",
+  "segment": "restaurants",
+  "country": "IT",
+  "language": "it",
+  "contact": {"name": "Davide Morselli", "role": "general manager"},
+  "pages": [
+    {
+      "url": "https://enoteca-la-civetta-rossa.example/",
+      "title": "Enoteca La Civetta Rossa — vino, taglieri e piccoli piatti a Modena",
+      "text": "La Civetta Rossa è un'enoteca con cucina a due passi dal mercato coperto di Modena. Al banco trovate più di trecento etichette, venti vini al calice che cambiano ogni settimana e una selezione di salumi e formaggi di piccoli produttori emiliani. Dalla cucina escono piatti piccoli da condividere: gnocco fritto, tigelle, crescentine ripiene, polpette al sugo e qualche piatto del giorno. Siamo aperti dal mercoledì alla domenica, dalle 18 a mezzanotte. Per gruppi e degustazioni guidate scrivete a ciao@enoteca-la-civetta-rossa.example."
+    },
+    {
+      "url": "https://enoteca-la-civetta-rossa.example/news/la-saletta-di-pietra",
+      "title": "Abbiamo aperto la saletta di pietra",
+      "text": "Dal 9 ottobre 2026 la Civetta ha una stanza in più. Il magazzino sul retro, che per anni ha ospitato cartoni e casse, è diventato una saletta da ventidue posti. Abbiamo tolto il controsoffitto e lasciato le pareti in pietra a vista, il pavimento è in resina grigia e i tavoli sono in marmo recuperato da una vecchia latteria. Al centro c'è un tavolo sociale da dieci, dove anche chi arriva da solo può sedersi e fare due chiacchiere con i vicini. La saletta si può riservare per degustazioni, presentazioni di cantine e feste private. Nelle prime settimane l'abbiamo vista riempirsi ogni sera, e ne siamo felici. Alcuni ospiti ci hanno detto che, quando è piena, si fa fatica a seguire il racconto del produttore durante le degustazioni: stiamo valutando come migliorare. Nel frattempo, grazie a chi è venuto a inaugurarla con noi."
+    },
+    {
+      "url": "https://enoteca-la-civetta-rossa.example/chi-siamo",
+      "title": "La squadra",
+      "text": "La Civetta Rossa è nata nel 2019 da un'idea di tre amici che lavoravano nel vino: Davide Morselli, che oggi gestisce il locale e cura la carta, Silvia, sommelier e responsabile delle degustazioni, e Nicola, che sta in cucina e sceglie i produttori di salumi. Il nome viene da una vecchia insegna in ferro battuto trovata in cantina durante il primo trasloco, che ora è appesa sopra il banco. Ci piace pensare all'enoteca come a un salotto di quartiere: un posto dove si viene per un calice dopo il lavoro e si resta per la cena, dove il vino si racconta senza paroloni. Ogni mese ospitiamo una piccola cantina che porta i suoi vini e racconta il suo lavoro."
+    }
+  ]
+}

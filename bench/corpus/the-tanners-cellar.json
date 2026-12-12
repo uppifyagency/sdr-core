@@ -1,0 +1,25 @@
+{
+  "domain": "the-tanners-cellar.example",
+  "company": "The Tanner's Cellar",
+  "segment": "restaurants",
+  "country": "GB",
+  "language": "en",
+  "contact": {"name": "Imogen Rathbone", "role": "chef-owner"},
+  "pages": [
+    {
+      "url": "https://the-tanners-cellar.example/",
+      "title": "The Tanner's Cellar — seasonal cooking in Leeds",
+      "text": "The Tanner's Cellar is a neighbourhood restaurant in an old leather warehouse near the river in Leeds. We cook a short seasonal menu that changes every few weeks, built around vegetables from two farms in the Dales, whole animals from a butcher we have known for ten years and bread we bake every morning. Upstairs is our main dining room with forty covers and an open kitchen. Downstairs, from February, there will be something new. We are open Wednesday to Sunday for dinner and on Saturday and Sunday for lunch. For bookings and private dining, email hello@the-tanners-cellar.example."
+    },
+    {
+      "url": "https://the-tanners-cellar.example/news/the-cellar-is-coming",
+      "title": "The cellar opens on 5 February",
+      "text": "For three years the cellar under the restaurant was where we kept wine, flour and a broken pasta machine. This winter we finally emptied it. Under the plasterboard we found the original brick barrel vaults of the warehouse, and a flagstone floor that had not seen daylight for decades. We decided to keep all of it. From Friday 5 February 2027 the cellar will be our second dining room: twenty-eight covers, a long communal table for twelve, and a small bar where you can eat from the snacks menu without booking. It is also where we will host our supper clubs and winemaker dinners. Bookings open on 10 January. We cannot wait to fill it with people, plates and noise of the good kind. A huge thank you to the builders who carried a tonne of rubble up a very narrow staircase."
+    },
+    {
+      "url": "https://the-tanners-cellar.example/about",
+      "title": "About us",
+      "text": "I'm Imogen Rathbone. I cooked in London and Copenhagen for twelve years before coming home to Yorkshire and opening The Tanner's Cellar in 2021 with my partner Owen, who runs the front of house. We wanted a place that felt like a dinner party at a friend's house: generous plates, good wine, no stiff tablecloths. The building helped. It was a tannery warehouse for most of the nineteenth century, and we kept the exposed brick, the iron columns and the scarred wooden floors. Our team is small: four in the kitchen, five on the floor, and a dishwasher called Barry who has opinions about everything. We close for two weeks every August so everyone gets a proper holiday."
+    }
+  ]
+}

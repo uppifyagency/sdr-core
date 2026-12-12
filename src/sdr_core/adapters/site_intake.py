@@ -13,7 +13,7 @@ from uuid import UUID
 
 from sdr_core.core.commands import Command
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState, EmailAddress
-from sdr_core.core.store import Executed, Store
+from sdr_core.core.store import Executed, RevisionConflict, Store
 
 
 @dataclass(frozen=True)
@@ -169,4 +169,9 @@ def intake(
             "contacts": [{"email": submission.email, "name": submission.name}],
         },
     )
-    return store.execute(snapshot.revision, command)
+    result = store.execute(snapshot.revision, command)
+    # Store replays precede revision checks. The form must still check suppression
+    # against the revision at which the replay was served.
+    if result.replayed and result.revision != snapshot.revision:
+        raise RevisionConflict(snapshot.revision, result.revision)
+    return result

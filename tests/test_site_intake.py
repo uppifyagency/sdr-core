@@ -183,3 +183,24 @@ def test_real_suppression_blocks_signed_submission_and_replay(tmp_path, existing
     after = store.read()
     assert after.crm == rebuild(after.ledger.values())
     assert after.crm.erasure_tasks == before.crm.erasure_tasks
+
+
+def test_opt_out_during_site_replay_invalidates_the_suppression_check(tmp_path):
+    store = Store(tmp_path)
+    intake(store, CONFIG, *signed(), is_suppressed=is_suppressed)
+    crm = Crm()
+    crm.ingest("stop", "Unsubscribe", sender=FORM["email"])
+    (entry,) = crm.ledger.values()
+
+    def concurrent_opt_out(state, address):
+        reason = is_suppressed(state, address)
+        Store(tmp_path).execute(1, entry.command)
+        return reason
+
+    with pytest.raises(RevisionConflict):
+        intake(store, CONFIG, *signed(), is_suppressed=concurrent_opt_out)
+    with pytest.raises(CommandRejected, match="suppressed"):
+        intake(store, CONFIG, *signed(), is_suppressed=is_suppressed)
+    snapshot = store.read()
+    assert snapshot.revision == 2
+    assert snapshot.crm == rebuild(snapshot.ledger.values())

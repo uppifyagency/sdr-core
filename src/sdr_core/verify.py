@@ -1,10 +1,10 @@
-"""`sdr verify`: check repo structure and run the privacy and skills lints."""
+"""`sdr verify`: check the repository, a company profile, or both."""
 
 from pathlib import Path
 
 from sdr_core.core.research import load_dossier_policy
 from sdr_core.core.segments import load_registry
-from sdr_core.privacy import ALLOWLIST_FILE, scan
+from sdr_core.privacy import ALLOWLIST_FILE, find_root, scan
 from sdr_core.profile import ProfileError, load_profile
 from sdr_core.skills_lint import lint as lint_skills
 
@@ -26,11 +26,18 @@ def _exists(root: Path, required: str) -> bool:
     return path.is_dir() if required.endswith("/") else path.is_file()
 
 
-def verify(root: Path, profile: Path | None = None) -> int:
+def _repo_problems(root: Path) -> list[str]:
     problems = [f"{p}: required path is missing" for p in REQUIRED_PATHS if not _exists(root, p)]
     problems += [str(finding) for finding in scan(root)]
     if _exists(root, SKILLS_PATH):
         problems += [str(problem) for problem in lint_skills(root / SKILLS_PATH, root=root)]
+    return problems
+
+
+def verify(root: Path | None, profile: Path | None = None) -> int:
+    if root is None and profile is None:
+        root = find_root()
+    problems = _repo_problems(root) if root is not None else []
     if profile is not None:
         try:
             parsed = load_profile(profile)
@@ -44,5 +51,8 @@ def verify(root: Path, profile: Path | None = None) -> int:
             problems += [f"{profile}: {issue}" for issue in error.issues]
     for problem in problems:
         print(problem)
-    print(f"sdr verify: {len(problems)} problem(s) in {root}" if problems else "sdr verify: ok")
+    if problems:
+        print(f"sdr verify: {len(problems)} problem(s) in {root or profile}")
+    else:
+        print("sdr verify: ok")
     return 1 if problems else 0

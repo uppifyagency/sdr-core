@@ -1,9 +1,11 @@
 from dataclasses import replace
 
 import pytest
+from drive import Crm
 
 from sdr_core.core.commands import Command, CommandRejected, apply, rebuild
-from sdr_core.core.model import CrmState, Stage
+from sdr_core.core.model import CrmState, EmailAddress, Stage
+from sdr_core.core.suppression import is_suppressed
 
 
 def command(number, email, prospect_id=None):
@@ -47,3 +49,23 @@ def test_edit_does_not_reset_stage_or_take_another_contact():
     crm = CrmState(prospects={key: contacted})
     updated = apply(crm, first.ledger, command(3, "one@a.example", key), 3)
     assert updated.crm.prospects[key].stage == Stage.CONTACTED
+
+
+def test_edit_cannot_reintroduce_a_suppressed_contact_or_tag():
+    crm = Crm()
+    email = "owner@studio.example"
+    key = crm.prospect(email)
+    crm.ingest("stop", "Unsubscribe", sender=email)
+    payload = {"name": "Corrected", "prospectId": key, "contacts": [{"email": email.upper()}]}
+    crm.run("edit_prospect", payload, command_id="rename")
+    crm.run("edit_prospect", payload, command_id="rename")
+    assert crm.state.prospects[key].name == "Corrected"
+    assert len(crm.ledger) == 3
+    assert is_suppressed(crm.state, EmailAddress(email)) == "opt_out"
+    revised = [{"email": "desk@studio.example"}]
+    crm.run("edit_prospect", payload | {"contacts": revised})
+    for blocked in (email, "OWNER+desk@studio.example"):
+        with pytest.raises(CommandRejected, match="suppressed"):
+            crm.run("edit_prospect", payload | {"contacts": [*revised, {"email": blocked}]})
+    assert len(crm.ledger) == 4
+    assert crm.rebuilds()

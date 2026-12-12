@@ -6,11 +6,13 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
+from drive import Crm
 
 from sdr_core.adapters.site_intake import SiteConfig, decode, intake
 from sdr_core.core.commands import rebuild
 from sdr_core.core.model import CommandIdReused, CommandRejected
 from sdr_core.core.store import RevisionConflict, Store
+from sdr_core.core.suppression import is_suppressed
 
 PAGE = "https://studio.example/contact"
 CONFIG = SiteConfig(b"x" * 32, frozenset({PAGE}), frozenset({"quote"}), frozenset({"en"}))
@@ -160,3 +162,45 @@ def test_external_config():
         replace(CONFIG, pages=frozenset({"http://studio.example"}))
     with pytest.raises(ValueError):
         replace(CONFIG, forms="quote")
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_real_suppression_blocks_signed_submission_and_replay(tmp_path, existing):
+    store = Store(tmp_path)
+    if existing:
+        intake(store, CONFIG, *signed(), is_suppressed=is_suppressed)
+    crm = Crm()
+    crm.ingest("erase", "Delete my data.", sender=FORM["email"])
+    (entry,) = crm.ledger.values()
+    store.execute(store.read().revision, entry.command)
+    before = store.read()
+    for fields in ({}, {"id": str(uuid4()), "email": "sky+web@studio.example"}):
+        with pytest.raises(CommandRejected, match="suppressed"):
+            intake(store, CONFIG, *signed(**fields), is_suppressed=is_suppressed)
+        assert store.read() == before
+    other = signed(id=str(uuid4()), email="team@studio.example")
+    assert not intake(store, CONFIG, *other, is_suppressed=is_suppressed).replayed
+    after = store.read()
+    assert after.crm == rebuild(after.ledger.values())
+    assert after.crm.erasure_tasks == before.crm.erasure_tasks
+
+
+def test_opt_out_during_site_replay_invalidates_the_suppression_check(tmp_path):
+    store = Store(tmp_path)
+    intake(store, CONFIG, *signed(), is_suppressed=is_suppressed)
+    crm = Crm()
+    crm.ingest("stop", "Unsubscribe", sender=FORM["email"])
+    (entry,) = crm.ledger.values()
+
+    def concurrent_opt_out(state, address):
+        reason = is_suppressed(state, address)
+        Store(tmp_path).execute(1, entry.command)
+        return reason
+
+    with pytest.raises(RevisionConflict):
+        intake(store, CONFIG, *signed(), is_suppressed=concurrent_opt_out)
+    with pytest.raises(CommandRejected, match="suppressed"):
+        intake(store, CONFIG, *signed(), is_suppressed=is_suppressed)
+    snapshot = store.read()
+    assert snapshot.revision == 2
+    assert snapshot.crm == rebuild(snapshot.ledger.values())

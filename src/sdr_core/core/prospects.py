@@ -13,6 +13,7 @@ from sdr_core.core.model import (
     ProspectId,
     SegmentId,
 )
+from sdr_core.core.suppression import is_suppressed
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,14 @@ class EditProspect(AddProspect):
 
 def _save(crm: CrmState, prospect: Prospect) -> tuple[CrmState, JsonObject]:
     emails = {contact.email for contact in prospect.contacts}
+    # Allow corrections to an existing record without re-admitting a blocked address.
+    current = crm.prospects.get(prospect.id)
+    retained = {contact.email for contact in current.contacts} if current else set()
+    for contact in prospect.contacts:
+        if contact.email not in retained:
+            reason = is_suppressed(crm, contact.email)
+            if reason is not None:
+                raise CommandRejected(f"{contact.email} is suppressed ({reason})")
     for other in crm.prospects.values():
         if other.id == prospect.id:
             continue

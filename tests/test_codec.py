@@ -11,11 +11,15 @@ from sdr_core.core.model import (
     Attempt,
     AttemptId,
     AttemptOutcome,
+    Category,
+    Classification,
     Contact,
     CrmState,
     Direction,
     Dossier,
     EmailAddress,
+    ErasureTask,
+    ErasureTaskId,
     Message,
     MessageId,
     Outreach,
@@ -27,6 +31,8 @@ from sdr_core.core.model import (
     SegmentId,
     SequenceStep,
     Stage,
+    Suppression,
+    SuppressionReason,
     ThreadId,
 )
 
@@ -74,10 +80,33 @@ def outreach(purpose):
     )
 
 
+CLASSIFICATION = Classification(
+    MESSAGE.id,
+    Category.OPT_OUT,
+    "erasure request in the current text",
+    (MESSAGE.sender,),
+    erasure_request="delete my data",
+)
+SUPPRESSION = Suppression(
+    MESSAGE.sender, SuppressionReason.OPT_OUT, "M-1", AT, message_id=MESSAGE.id
+)
+ERASURE_TASK = ErasureTask(
+    ErasureTaskId("E-1"),
+    MESSAGE.sender,
+    (PROSPECT.id,),
+    "delete my data",
+    AT,
+    message_id=MESSAGE.id,
+    closed_at=AT,
+    outcome="Erased from every system.",
+)
 STATE = CrmState(
     prospects={PROSPECT.id: PROSPECT},
     messages={MESSAGE.id: MESSAGE},
     outbox={OutreachId("O-1"): outreach(Reply(MessageId("M-1")))},
+    classifications={MESSAGE.id: CLASSIFICATION},
+    suppressions={SUPPRESSION.address: SUPPRESSION},
+    erasure_tasks={ERASURE_TASK.id: ERASURE_TASK},
 )
 
 
@@ -92,6 +121,9 @@ def roundtrip(value):
         PROSPECT,
         MESSAGE,
         ATTEMPT,
+        CLASSIFICATION,
+        SUPPRESSION,
+        ERASURE_TASK,
         SequenceStep(2),
         Reply(MessageId("M-1")),
         outreach(SequenceStep(1)),

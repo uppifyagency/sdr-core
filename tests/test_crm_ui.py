@@ -5,6 +5,7 @@ import re
 import threading
 
 import pytest
+from drive import Crm
 
 from sdr_core.core.store import Store
 from sdr_core.http import make_server
@@ -104,3 +105,24 @@ def test_import_filter_export(workspace):
     (prospect,) = store.read().crm.prospects.values()
     assert prospect.country == "IT"
     assert prospect.contacts[0].role == contact["role"]
+
+
+def test_editor_rejects_suppressed_add_and_edit_without_losing_draft(workspace):
+    context, url, store = workspace
+    crm = Crm()
+    crm.prospect("team@studio.example", name="Field Lab")
+    crm.ingest("stop", "Unsubscribe", sender="lee@studio.example")
+    for revision, entry in enumerate(crm.ledger.values()):
+        store.execute(revision, entry.command)
+    before = store.read()
+    for create in (True, False):
+        page = context.new_page()
+        page.goto(url)
+        page.get_by_role("button", name="New prospect" if create else "Field Lab").click()
+        page.get_by_label("Company name").fill("Field Lab West")
+        page.get_by_label("Email").fill("LEE+new@studio.example")
+        save(page, 400)
+        pw.expect(page.get_by_role("alert")).to_contain_text("suppressed")
+        pw.expect(page.get_by_label("Company name")).to_have_value("Field Lab West")
+        assert store.read() == before
+        page.close()

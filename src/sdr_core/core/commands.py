@@ -60,6 +60,7 @@ class Command:
         if isinstance(data, dict) and data.get("type") in (
             "configure_operations",
             "configure_sending",
+            "resume_history",
         ):
             raise CommandRejected("configuration requires a trusted local administrator")
         return cls.parse(data)

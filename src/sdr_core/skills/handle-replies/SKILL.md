@@ -6,6 +6,9 @@ description: Use for every message in replies and every deal reminder in the que
 # Handling replies
 
 Read the `voice` skill, the whole thread, and the latest message in `replies`.
+Use the actual sender (`email`) and message `id`. Only `agent` rows are yours.
+Review ambiguous mail before acting. Never answer an `owner` or `closed` row.
+If `preparedId` is present, reuse that draft.
 
 ## Classify and act
 
@@ -17,7 +20,7 @@ Read the `voice` skill, the whole thread, and the latest message in `replies`.
 | Not now | "later", "after the summer" | respect the period. Record the date to come back. Ask for it only if they gave none |
 | Points to a colleague | "talk to Laura" | thank them. Do not write to the colleague: pass the name and address to {{profile.owner.name}}. If the colleague writes to you, answer |
 | Has a supplier | says so without a no | thank them, and move the deal to nurture for six months |
-| Not interested | "no thanks" | thank them in one line. Record a refusal. No more emails |
+| Not interested | "no thanks" | record a refusal. No more emails |
 | Opt-out | "stop writing to me", in any form or language | record the opt-out first. Send no email |
 | Out of office | automatic reply | no answer. Note any substitute it names |
 | Bounce | delivery error | record a hard bounce if it is permanent |

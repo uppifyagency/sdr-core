@@ -377,7 +377,11 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
         raise CommandRejected(f"another send to {outreach.to} is already in flight")
     policy = _policy(crm)
     if isinstance(outreach.purpose, SequenceStep):
-        _check_sequence(crm, outreach.prospect_id, outreach.to, outreach.purpose.number, at)
+        view = _check_sequence(crm, outreach.prospect_id, outreach.to, outreach.purpose.number, at)
+        if outreach.purpose.number > 1 and (
+            not view or not view.thread_id or view.thread_id != outreach.thread_id
+        ):
+            raise CommandRejected("step thread changed since prepare")
         if (outreach.purpose.number == len(policy.step_days)) != (outreach.farewell is not None):
             raise CommandRejected(
                 "final step changed since prepare: prepare with the current policy"
@@ -493,6 +497,8 @@ def check_ready(crm: CrmState, item: Outreach, at: datetime, owners=None) -> Non
     """Common admission for a new draft, repeated prepare, queue and reservation."""
     rules = activity.bound(crm)
     owners = owners or activity.index(crm, rules)
+    if item.created_at > at:
+        raise CommandRejected("prepared in the future")
     if item.profile_digest != rules.digest:
         raise CommandRejected("profile changed since prepare")
     if item.content_hash != content_hash(item.to, item.subject, item.body):

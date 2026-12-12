@@ -1,0 +1,234 @@
+"""Profile-backed queue JSON, lane selection, admission and stale draft checks."""
+
+import json
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+from test_sequence import BUYER, EXAMPLE, POLICY, RULES, Flow, local, rules_for
+from test_sequence_integration import DUE, START, ingest, started
+from test_statechart import QUESTION, THREAD, TUESDAY, WEDNESDAY, accept, answer
+
+from sdr_core.cli import main
+from sdr_core.core.codec import encode
+from sdr_core.core.commands import CommandRejected, rebuild
+from sdr_core.core.model import CrmState
+from sdr_core.core.queue import build_queue
+from sdr_core.core.store import Store
+from sdr_core.lanes.queue import Lane, ReplyState, choose_lane, fingerprint, load_queue
+
+
+def snapshot(flow, when=START):
+    return build_queue(flow.crm, RULES, local(when))
+
+
+def draft():
+    flow = Flow()
+    flow.buyer = flow.prospect(BUYER)
+    flow.prepare("draft", flow.buyer, BUYER, 1, START)
+    flow.sync(START)
+    return flow
+
+
+def test_read_only_cli_for_unconfigured_example_and_real_store(tmp_path, capsys):
+    args = ["queue", "--data-dir", str(tmp_path), "--profile", str(EXAMPLE)]
+    assert main(args) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["sendableNow"] == 0 and not data["configured"]
+    assert not list(tmp_path.iterdir())
+    flow = draft()
+    store = Store(tmp_path)
+    for i, entry in enumerate(flow.ledger.values()):
+        store.execute(i, entry.command)
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["configured"]
+    assert flow.crm == store.read().crm == rebuild(store.read().ledger.values())
+
+
+def test_first_contact_projection_and_scheduler_use_same_work(tmp_path):
+    flow = draft()
+    q = snapshot(flow)
+    data = q.as_json()
+    assert data["hasWork"] and data["sendableNow"] == 4
+    assert q.new_contacts == (flow.buyer,)
+    (row,) = data["newContacts"]
+    assert row["preparedId"] == "draft" and row["notes"]["forWhom"]
+    assert not {"hook", "angle", "whatTheyDo"} & row.keys()
+    assert row["arms"] == {} and data["labels"] == RULES.profile.labels
+    file = tmp_path / "queue.json"
+    file.write_text(json.dumps(data))
+    summary = load_queue(file)
+    assert choose_lane(q) == choose_lane(summary) == Lane.OUTREACH
+    assert all(fingerprint(q, lane) == fingerprint(summary, lane) for lane in Lane)
+    assert not snapshot(flow, "2027-02-01 11:01").sendable_now
+    assert not snapshot(flow, "2027-02-06 10:00").as_json()["hasWork"]
+
+
+def test_prospecting_block_survives_queue_and_deal_commands():
+    flow = draft()
+    when = "2027-02-01 11:00"
+    (block,) = snapshot(flow, when).as_json()["prospectingDue"]
+    assert block["segment"] and block["market"] == "italy"
+    payload = dict(
+        day="2027-02-01",
+        market="italy",
+        region=block["nextRegion"],
+        prospectIds=[flow.buyer],
+        evidence="Press",
+    )
+    flow.run("record_prospecting", payload, when)
+    assert not snapshot(flow, when).prospecting_due
+    ingest(flow, "incoming", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    flow.run("update_deal", dict(prospectId=flow.buyer, transition="book_call"), WEDNESDAY)
+    assert flow.crm.prospecting and flow.crm == rebuild(flow.ledger.values())
+
+
+def test_owner_hold_automatic_reply_human_release_then_closed_precedence():
+    flow = draft()
+    other = flow.prospect("staff@other.test")
+    flow.research(other, START)
+    ingest(
+        flow,
+        "manual",
+        RULES.profile.mailboxes.owner,
+        direction="outbound",
+        to=[BUYER],
+        when=TUESDAY,
+        threadId=THREAD,
+    )
+    ingest(
+        flow, "auto", headers={"Auto-Submitted": "auto-replied"}, threadId=THREAD, when=WEDNESDAY
+    )
+    flow.sync(WEDNESDAY)
+    assert snapshot(flow, WEDNESDAY).new_contacts == (other,)
+    with pytest.raises(CommandRejected):
+        flow.reserve("draft", WEDNESDAY)
+    with pytest.raises(CommandRejected):
+        flow.prepare("retry", flow.buyer, BUYER, 1, WEDNESDAY)
+    ingest(flow, "human", body=QUESTION, threadId=THREAD)
+    flow.sync(DUE)
+    q = snapshot(flow, DUE)
+    assert q.replies[0].state == ReplyState.AGENT
+    assert choose_lane(q) == Lane.REPLIES
+    answer(flow, "human")
+    assert snapshot(flow, DUE).as_json()["replies"][0]["preparedId"] == "answer"
+    for transition, state in [("handoff", ReplyState.OWNER), ("won", ReplyState.CLOSED)]:
+        flow.run(
+            "update_deal", dict(prospectId=flow.buyer, transition=transition, action="Call"), DUE
+        )
+        q = snapshot(flow, DUE)
+        assert q.replies[0].state == state and not q.reminders
+        assert choose_lane(q) == Lane.OUTREACH
+        with pytest.raises(CommandRejected):
+            flow.reserve("answer", DUE)
+    assert flow.crm == rebuild(flow.ledger.values())
+
+
+def test_agent_reminders_and_newer_reply_supersede_nudge():
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    flow.sync(DUE)
+    answer(flow, "human")
+    accept(flow, "answer")
+    due = "2027-02-10 10:00"
+    assert not snapshot(flow, DUE).reminders
+    q = snapshot(flow, due)
+    assert q.reminders == (flow.buyer,) and not q.replies
+    assert q.as_json()["deals"]["reminders"][0]["nudge"] == 1
+    flow.run(
+        "prepare_reply",
+        dict(
+            outreachId="nudge",
+            messageId="human",
+            to=BUYER,
+            prospectId=flow.buyer,
+            body="Did the room layout arrive?",
+        ),
+        due,
+    )
+    assert snapshot(flow, due).as_json()["deals"]["reminders"][0]["preparedId"] == "nudge"
+    ingest(flow, "new", body=QUESTION, threadId=THREAD, when=due)
+    flow.sync(due)
+    assert not snapshot(flow, due).reminders
+    with pytest.raises(CommandRejected):
+        flow.reserve("nudge", due)
+
+
+def test_parked_dossier_and_expiry_cannot_be_bypassed():
+    flow = draft()
+    flow.run("park", dict(prospectId=flow.buyer, reason="On leave"), START)
+    assert not snapshot(flow).new_contacts
+    with pytest.raises(CommandRejected, match="parked"):
+        flow.reserve("draft", START)
+    with pytest.raises(CommandRejected, match="parked"):
+        flow.prepare("draft", flow.buyer, BUYER, 1, START)
+    expired = local(START) + RULES.dossier.max_age + timedelta(days=7)
+    when = expired.isoformat()
+    flow.sync(when)
+    assert flow.buyer in snapshot(flow, when).to_research
+    with pytest.raises(CommandRejected, match="research"):
+        flow.reserve("draft", when)
+    with pytest.raises(CommandRejected, match="research"):
+        flow.prepare("retry", flow.buyer, BUYER, 1, when)
+
+
+@pytest.mark.parametrize("status", ["ready", "sending", "unknown", "sent"])
+def test_profile_change_stops_only_unreserved_work_and_rebuilds(status):
+    flow = draft()
+    if status != "ready":
+        flow.reserve("draft", START)
+    if status == "unknown":
+        flow.outcome("draft", "unknown", START)
+    if status == "sent":
+        flow.outcome(
+            "draft",
+            "sent",
+            START,
+            dict(providerId="receipt", threadId=THREAD, acceptedAt=local(START).isoformat()),
+        )
+    previous = flow.crm.outbox["draft"]
+    changed = rules_for(replace(POLICY, per_domain_daily=1))
+    flow.run("configure_operations", encode(changed), START)
+    with pytest.raises(CommandRejected, match="differs"):
+        snapshot(flow)
+    if status == "ready":
+        assert flow.crm.outbox["draft"].status == "stopped"
+        with pytest.raises(CommandRejected, match="stopped"):
+            flow.reserve("draft", START)
+    else:
+        assert previous == flow.crm.outbox["draft"]
+    assert flow.crm == rebuild(flow.ledger.values())
+
+
+def test_inconsistent_profile_and_tampered_copy_fail_closed():
+    flow = draft()
+    original = flow.crm
+    item = original.outbox["draft"]
+    for crm in (
+        replace(original, operations=None),
+        replace(original, policy=replace(POLICY, per_domain_daily=100)),
+        replace(original, outbox={"draft": replace(item, body="replacement")}),
+    ):
+        flow.crm = crm
+        with pytest.raises(CommandRejected):
+            flow.reserve("draft", START)
+    assert not build_queue(CrmState(), RULES, local(START)).sendable_now
+
+
+def test_declared_arm_is_required_and_invalidates_old_preparation():
+    flow = draft()
+    flow.run(
+        "declare_experiment",
+        dict(
+            id="open",
+            dimension="opening",
+            variants=[dict(label=k, rule=v) for k, v in RULES.profile.labels["opening"].items()],
+        ),
+        START,
+    )
+    (row,) = snapshot(flow).as_json()["newContacts"]
+    assert row["arms"]["opening"]["experiment"] == "open" and not row["preparedId"]
+    with pytest.raises(CommandRejected, match="experiment"):
+        flow.reserve("draft", START)
+    flow.prepare("assigned", flow.buyer, BUYER, 1, START)
+    assert flow.crm.outbox["assigned"].arms == {"open": "fact"}

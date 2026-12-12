@@ -1,0 +1,358 @@
+"""Daily work derived from one immutable CRM snapshot and one local instant."""
+
+from collections import Counter, defaultdict, deque
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from sdr_core.core import (
+    activity,
+    deals,
+    experiments,
+    inbound,
+    owner,
+    prospecting,
+    report,
+    research,
+    segments,
+    send_policy,
+    sequence,
+    suppression,
+)
+from sdr_core.core.codec import JsonObject, encode
+from sdr_core.core.model import (
+    Category,
+    CommandRejected,
+    CrmState,
+    Direction,
+    OutreachStatus,
+    Reply,
+    SendingPolicy,
+    SequenceStep,
+    Stage,
+)
+from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.lanes.queue import ReplyState, Snapshot, choose_lane, summarize
+
+
+@dataclass(frozen=True, kw_only=True)
+class DailyQueue(Snapshot):
+    details: JsonObject = field(repr=False)
+
+    def as_json(self) -> JsonObject:
+        return {**self.details, "hasWork": choose_lane(self) is not None}
+
+
+def _conversations(crm, rules, owners, now, busy, prepared):
+    day = rules.profile.calendar.local_date(now)
+    replies = []
+    pending = set()
+    for msg in sorted(crm.messages.values(), key=lambda m: (m.at, m.id)):
+        classification = crm.classifications.get(msg.id)
+        if not classification or msg.direction != Direction.INBOUND or msg.id in crm.reviewed:
+            continue
+        category = classification.category
+        if category not in (*activity.REVIEW, Category.REPLY):
+            continue
+        pid = msg.prospect_ids[0] if len(msg.prospect_ids) == 1 else None
+        deal = crm.deals.get(pid)
+        if category == Category.REPLY and deal and deal.reply_to != msg.id:
+            continue
+        if deal and not deal.next_action:
+            state = ReplyState.CLOSED
+        elif (
+            not pid
+            or owner.owner_holds(owners, pid, msg.sender)
+            or (deal and deal.next_action.assignee == deals.Assignee.OWNER)
+        ):
+            state = ReplyState.OWNER
+        elif category in activity.REVIEW:
+            state = ReplyState.AGENT
+        elif not deal or not msg.thread_id:
+            state = ReplyState.OWNER
+        elif (
+            (
+                deal.stage == deals.DealStage.NURTURE
+                or deal.next_action.assignee == deals.Assignee.PROSPECT
+            )
+            or msg.sender in busy
+            or (pid in crm.parked and day < crm.parked[pid].until)
+        ):
+            continue
+        else:
+            state = ReplyState.AGENT
+        pending.add(pid)
+        replies.append(
+            dict(
+                id=msg.id,
+                state=state,
+                prospectId=pid,
+                email=msg.sender,
+                threadId=msg.thread_id,
+                category=category,
+                preparedId=prepared.get((pid, msg.sender, Reply(msg.id)))
+                if state == ReplyState.AGENT
+                else None,
+                deal=encode(deal),
+                suppression=suppression.is_suppressed(crm, msg.sender),
+            )
+        )
+    reminders = []
+    for item in deals.due(crm.deals, day):
+        if (
+            item.prospect_id in pending
+            or item.kind == "owner"
+            or not rules.profile.calendar.in_send_window(now)
+        ):
+            continue
+        msg = crm.messages.get(item.reply_to)
+        if not msg or msg.sender in busy:
+            continue
+        try:
+            activity.check_reply(crm, rules, owners, item.prospect_id, msg.sender, msg.id, now)
+        except CommandRejected:
+            continue
+        reminders.append(
+            {
+                **encode(item),
+                "email": msg.sender,
+                "threadId": msg.thread_id,
+                "preparedId": prepared.get((item.prospect_id, msg.sender, Reply(msg.id))),
+            }
+        )
+    return replies, reminders
+
+
+def _rotate(groups, registry, served, cap, limit, admit):
+    rows = []
+    served = served.copy()
+    while len(rows) < limit:
+        segment = segments.pick(registry, served, [k for k, v in groups.items() if v], cap)
+        if not segment:
+            break
+        row = groups[segment].popleft()
+        if admit(row):
+            rows.append(row)
+            served[segment] += 1
+    return rows
+
+
+def _history(crm, rules, owners, now):
+    """Unimported first sends for internal review only. Never allocate a send slot."""
+    day = rules.profile.calendar.local_date(now)
+    recorded = {o.prospect_id for o in crm.outbox.values()}
+    rows = []
+    for msg in crm.messages.values():
+        if (
+            msg.direction != Direction.OUTBOUND
+            or msg.sender != rules.profile.mailboxes.send
+            or not msg.thread_id
+            or len(msg.prospect_ids) != 1
+            or len(msg.to) != 1
+            or msg.cc
+        ):
+            continue
+        pid = msg.prospect_ids[0]
+        if pid in recorded or pid in crm.deals or len(rules.profile.sequence.step_days) < 2:
+            continue
+        due = rules.profile.calendar.local_date(msg.at) + timedelta(
+            days=rules.profile.sequence.step_days[1]
+        )
+        if due > day:
+            continue
+        try:
+            activity.check_target(crm, rules, owners, pid, msg.to[0], now)
+        except CommandRejected:
+            continue
+        rows.append(dict(prospectId=pid, messageId=msg.id, due=due))
+    return sorted(rows, key=lambda row: (row["due"], row["messageId"]))
+
+
+def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> DailyQueue:
+    rules = profile
+    profile = rules.profile
+    calendar = profile.calendar
+    day = calendar.local_date(now)
+    window = calendar.in_send_window(now)
+    if crm.operations and activity.bound(crm) != rules:
+        raise CommandRejected("queue profile differs from CRM")
+    owners = activity.index(crm, rules)
+    policy = crm.policy or SendingPolicy.from_profile(profile)
+    cap = send_policy.daily_cap(crm, policy, day)
+    reservations = send_policy.step_reservations(crm)
+    today = [o for o, a in reservations if calendar.local_date(a.reserved_at) == day]
+    remaining = max(0, cap - len(today))
+    burst = timedelta(minutes=policy.burst_window_minutes)
+    recent = sum(abs(a.reserved_at - now) < burst for _, a in reservations)
+    try:
+        send_policy.check_mailbox_fresh(crm, policy, now)
+        fresh = True
+    except send_policy.SendRejected:
+        fresh = False
+    slots = (
+        max(0, min(remaining, policy.burst_limit - recent))
+        if window and fresh and crm.operations
+        else 0
+    )
+    busy = {o.to for o in crm.outbox.values() if o.status in sequence.OPEN}
+    prepared = {}
+    for draft in crm.outbox.values():
+        if draft.status != OutreachStatus.READY:
+            continue
+        try:
+            sequence.check_ready(crm, draft, now, owners)
+        except CommandRejected:
+            continue
+        prepared[draft.prospect_id, draft.to, draft.purpose] = draft.id
+    replies, reminders = _conversations(crm, rules, owners, now, busy, prepared)
+    follows = []
+    for to, view in sequence.sequences(crm).items():
+        pid = view.prospect_id
+        if (
+            crm.follow_up_pause
+            or not view.next_due
+            or view.next_due > day
+            or not view.thread_id
+            or to in busy
+            or to not in {c.email for c in crm.prospects[pid].contacts}
+        ):
+            continue
+        try:
+            activity.check_step(crm, rules, owners, pid, to, view.next_step, now)
+        except CommandRejected:
+            continue
+        follows.append(
+            dict(
+                prospectId=pid,
+                email=to,
+                step=view.next_step,
+                due=view.next_due,
+                threadId=view.thread_id,
+                preparedId=prepared.get((pid, to, SequenceStep(view.next_step))),
+            )
+        )
+    follows.sort(key=lambda r: (r["due"], r["prospectId"], r["email"]))
+    ready, research_rows = defaultdict(deque), defaultdict(deque)
+    running = experiments.active(crm)
+    stale = set(research.to_research(rules.dossier, crm, now))
+    for p in sorted(crm.prospects.values(), key=lambda p: (p.created_at, p.id)):
+        pid, to = p.id, p.contacts[0].email
+        if (
+            p.stage != Stage.TO_CONTACT
+            or pid in crm.deals
+            or to in busy
+            or rules.registry.closed_reason(p.segment)
+            or inbound.sequence_halt(crm, pid)
+        ):
+            continue
+        try:
+            activity.check_target(crm, rules, owners, pid, to, now)
+            sequence._check_sequence(crm, pid, to, 1, now)
+        except CommandRejected:
+            continue
+        row = dict(prospectId=pid, email=to, name=p.name, segment=p.segment)
+        if pid in stale:
+            research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
+        elif not research.first_step_refusal(rules.dossier, rules.registry, p, now):
+            score = research.score(rules.dossier, rules.registry, p, p.dossier)
+            facts = p.dossier.research
+            ready[p.segment].append(
+                dict(
+                    **row,
+                    score=score.score,
+                    tier=score.tier,
+                    notes=facts.notes,
+                    persona=facts.persona,
+                    language=facts.language,
+                    arms=experiments.arms_of(running, p),
+                    preparedId=prepared.get((pid, to, SequenceStep(1))),
+                )
+            )
+    for key, rows in ready.items():
+        ready[key] = deque(sorted(rows, key=lambda row: -row["score"]))
+    counts = Counter({k: len(rows) for k, rows in ready.items()})
+    served = Counter(
+        o.labels.get("segment", crm.prospects[o.prospect_id].segment)
+        for o in today
+        if o.purpose == SequenceStep(1)
+    )
+    taken = Counter(o.to.rsplit("@", 1)[1] for o in today)
+
+    def admit(row):
+        domain = row["email"].rsplit("@", 1)[1]
+        if domain not in policy.shared_domains and taken[domain] >= policy.per_domain_daily:
+            return False
+        taken[domain] += 1
+        return True
+
+    floor = cap // (len(policy.step_days) + 1)
+    first_slots = max(slots - len(follows), min(slots, floor - sum(served.values())))
+    new = _rotate(ready, rules.registry, served, cap, first_slots, admit)
+    due = []
+    for row in follows:
+        if len(due) + len(new) >= slots:
+            break
+        if admit(row):
+            due.append(row)
+    new.extend(
+        _rotate(
+            ready,
+            rules.registry,
+            served + Counter(r["segment"] for r in new),
+            cap,
+            slots - len(due) - len(new),
+            admit,
+        )
+    )
+    studied = sum(
+        bool(p.dossier and calendar.local_date(p.dossier.at) == day) for p in crm.prospects.values()
+    )
+    added = sum(calendar.local_date(p.created_at) == day for p in crm.prospects.values())
+    research_limit = (
+        min(20, 60 - studied) if window and sum(counts.values()) < remaining + cap else 0
+    )
+    todo = _rotate(research_rows, rules.registry, counts, cap, research_limit, lambda _: True)
+    markets = {m.name: m for m in profile.markets}
+    blocks = [
+        dict(
+            market=b.market,
+            scheduledAt=b.scheduled_at,
+            nextRegion=prospecting.next_region(markets[b.market], crm.prospecting),
+            segment=prospecting.suggest_segment(profile, rules.registry, b.market, counts, cap),
+        )
+        for b in prospecting.due_blocks(profile, crm.prospecting, now)
+    ]
+    data = encode(
+        dict(
+            schema="sdr-queue/1",
+            date=day,
+            configured=bool(crm.operations),
+            cap=cap,
+            remaining=remaining,
+            inWindow=window,
+            mailboxFresh=fresh,
+            sendableNow=slots,
+            nextSendAt=send_policy.burst_release(crm, policy, now),
+            reportDue=report.report_due(crm, profile, now),
+            replies=replies,
+            deals=dict(reminders=reminders),
+            followUps=due,
+            historicalFollowUps=_history(crm, rules, owners, now),
+            newContacts=new,
+            followUpsPaused=bool(crm.follow_up_pause),
+            toResearch=todo,
+            prospectingDue=blocks,
+            needProspects=window and added < 40 and sum(counts.values()) < 3 * cap,
+            segments=[
+                dict(
+                    id=k,
+                    quota=float(rules.registry.segments[k].quota),
+                    ready=counts[k],
+                    firstContactsToday=served[k],
+                )
+                for k in rules.registry.open_ids()
+            ],
+            labels=experiments.vocabulary(crm, profile) if new else {},
+            uncertain=[o.id for o in crm.outbox.values() if o.status in sequence.OPEN],
+        )
+    )
+    return DailyQueue(details=data, **vars(summarize(data)))

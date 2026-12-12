@@ -1,9 +1,19 @@
 """One interpretation of classified mail, deal ownership and prospect eligibility."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from sdr_core.core import experiments, inbound, owner, research, suppression, work
+from sdr_core.core import (
+    experiments,
+    inbound,
+    owner,
+    research,
+    segments,
+    send_policy,
+    suppression,
+    work,
+)
 from sdr_core.core.deals import Assignee, Deal, DealStage
 from sdr_core.core.model import (
     Category,
@@ -17,6 +27,7 @@ from sdr_core.core.model import (
     ProspectId,
     Reply,
     SendingPolicy,
+    SequenceStep,
     Stage,
 )
 from sdr_core.core.operations_profile import OperationsProfile
@@ -147,6 +158,17 @@ def check_step(
             raise CommandRejected("prospect is not eligible for a first step")
         if reason := research.first_step_refusal(rules.dossier, rules.registry, prospect, at):
             raise CommandRejected(reason)
+        segment = rules.registry.segments[prospect.segment]
+        if segment.status == segments.SegmentStatus.PILOT:
+            day = rules.profile.calendar.local_date(at)
+            cap = send_policy.daily_cap(crm, crm.policy, day)
+            served = Counter(
+                o.labels.get("segment", crm.prospects[o.prospect_id].segment)
+                for o, _ in send_policy.step_reservations(crm, day)
+                if o.purpose == SequenceStep(1)
+            )
+            if not segments.pick(rules.registry, served, [segment.id], cap):
+                raise CommandRejected("pilot segment cap reached")
 
 
 def check_reply(
@@ -176,6 +198,18 @@ def check_reply(
         or deal.next_action.due > rules.profile.calendar.local_date(at)
     ):
         raise CommandRejected("reply requires the current agent action and actual sender")
+    for other in crm.messages.values():
+        if (
+            other.direction == Direction.INBOUND
+            and other.id != key
+            and other.at >= msg.at
+            and (other.sender == to or other.thread_id == msg.thread_id)
+            and (
+                other.id not in crm.classifications
+                or inbound.halts_sequence(crm, crm.classifications[other.id])
+            )
+        ):
+            raise CommandRejected("review newer inbound before replying")
     return msg
 
 

@@ -19,6 +19,7 @@ WRITES = {
     "record-report": "record_report",
 }
 COMMANDS = {
+    "queue": "list work for one CRM snapshot",
     "report": "show today's private report without sending it",
     "metrics": "export anonymous aggregate metrics",
     "experiment": "declare an experiment with id, dimension and variants",
@@ -54,7 +55,11 @@ def run(args: argparse.Namespace) -> int:
             rules = OperationsProfile.load(args.profile or args.data_dir / "profile")
             if crm.operations is not None and crm.operations != rules:
                 raise ValueError("profile differs from the configured CRM")
-            if args.command == "report":
+            if args.command == "queue":
+                from sdr_core.core.queue import build_queue
+
+                result = build_queue(crm, rules, now).as_json()
+            elif args.command == "report":
                 from sdr_core.core.report import report
 
                 result = report(crm, rules.profile, now)

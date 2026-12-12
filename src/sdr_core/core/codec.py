@@ -5,7 +5,7 @@ import math
 import types
 import typing
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, TypeAlias, TypeVar, Union
 
@@ -35,7 +35,7 @@ def encode(value: object) -> JsonValue:
         return value.value
     if isinstance(value, str):
         return str(value)
-    if isinstance(value, datetime):
+    if isinstance(value, date):
         return value.isoformat()
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         kind = getattr(value, "KIND", None)
@@ -89,6 +89,15 @@ def _decode(hint: Any, data: object, path: str) -> Any:
         return float(data)
     if issubclass(hint, str):
         return _scalar(hint, data, path)
+    if hint is date:
+        text = _expect(str, data, path, "an ISO 8601 date")
+        try:
+            day = date.fromisoformat(text)
+            if day.isoformat() != text:
+                raise ValueError
+            return day
+        except ValueError:
+            raise DecodeError(path, f"invalid date {text!r}, expected YYYY-MM-DD") from None
     if hint is datetime:
         text = _expect(str, data, path, "an ISO 8601 timestamp")
         try:

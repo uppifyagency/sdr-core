@@ -1,0 +1,12 @@
+decision	why	evidence	result
+Commands store observations and local block dates	Rebuild must work without the profile used at the time	tests/test_research_integration.py	Keep profile admission in admit_dossier and admit_prospecting
+Compute score on each first-step check	Policy or segment coverage may change after research	tests/test_research.py	Queue and send callers must call first_step_refusal with the current profile
+Allow absent notes when decoding a snapshot	An incomplete prospect must return to research without stopping the whole CRM	tests/test_research_integration.py	New record_dossier commands require notes
+Material and currentSolution describe existing work	Different businesses need different media	tests/test_model.py	Use details and link in the note schema and skills
+Treat a missing external source or country outside the segment as an exclusion	A high score alone cannot make those prospects eligible	tests/test_research.py	Any exclusion forces C
+Archive canonical JSON with an index sorted by prospect id	Keep earlier versions and reuse identical evidence	tests/test_research.py	No downloaded attachments or site intake
+Normalize over available open segments and rank by exact deficit	Ties favor higher quota then ascending id, so 3 equal-share slots split 2 and 1	tests/test_segments.py	Pilot ceiling is the quota times the daily cap rounded up
+Validate proof exclusions against segment filenames	Unknown segment references must fail verification	tests/test_research_integration.py	Verify the registry and dossier policy alongside profile.toml
+Require unique regions in each market	Every market needs a stable order even before the first block	tests/test_prospecting.py	Use oldest search, then fewest prospects, then profile order
+Preserve other state when adding prospects	Reconstructing CrmState positionally dropped search history	tests/test_research_integration.py	Use dataclasses.replace
+Keep contact identity in the prospect command	Domain deduplication and shared hosting need a separate policy	src/sdr_core/core/prospects.py	No new domain identity rules

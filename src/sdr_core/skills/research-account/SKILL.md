@@ -28,11 +28,16 @@ notes alone, so what is not in them will not be in the email.
 
 - `read`: how you came to them and what you read, at most 25 words.
 - `forWhom`: who chooses them and when, at most 15 words.
-- `scene`: two or three things a person would see or hear, at most six words each.
-- `occasion`: the event or date that makes now the right time, if there is one.
-- `connection`: a real link between us and them, only with a source.
+- `details`: two or three things a person would see or hear, at most six words each.
+- `occasion`: the event or date that makes now the right time, if there is one (15 words).
+- `quote`: an optional excerpt from a source, at most 25 words.
+- `link`: a real connection between us and them, only with a source, at most 30 words.
 
 ## Save
+
+Record what they publish in `material` and what they already use in `currentSolution`.
+Choose one level per axis in the profile's `dossier.toml` from the facts you found.
+Any exclusion puts the company in tier C. Only fresh A and B dossiers allow step 1.
 
 Save the research and the notes with `sdr research`. The CRM checks lengths and required
 fields and names the field it refuses. Fix that field within the same 15 minutes.

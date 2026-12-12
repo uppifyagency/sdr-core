@@ -2,16 +2,19 @@ import itertools
 from datetime import UTC, datetime
 
 import pytest
+from samples import notes, research
 
 from sdr_core.core.model import (
     TRANSITIONS,
     CommandId,
     Contact,
+    Dossier,
     EmailAddress,
     IllegalTransition,
     Outreach,
     OutreachId,
     OutreachStatus,
+    Persona,
     Prospect,
     ProspectId,
     SequenceStep,
@@ -95,3 +98,56 @@ def test_outreach_advances_only_along_transitions(start, end):
     else:
         with pytest.raises(IllegalTransition):
             current.advance(end)
+
+
+def test_notes_name_the_field_its_words_and_the_cap():
+    with pytest.raises(ValueError, match=r"read: 26 words, at most 25\. Write it as you would say"):
+        notes(read="word " * 26)
+    with pytest.raises(ValueError, match=r"details\[1\]: 7 words, at most 6"):
+        notes(details=("ok", "one two three four five six seven"))
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"details": ("only one",)}, "details must list 2 to 3 items"),
+        ({"details": ("a", "b", "c", "d")}, "details must list 2 to 3 items"),
+        ({"for_whom": "  "}, "for_whom must not be blank"),
+        ({"quote": ""}, "quote must not be blank"),
+    ],
+)
+def test_notes_reject_wrong_shapes(changes, message):
+    with pytest.raises(ValueError, match=message):
+        notes(**changes)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"what_they_do": "too short"}, "what_they_do must be 40 to 1500"),
+        ({"hook": "x" * 1501}, "hook must be 30 to 1500"),
+        ({"material": "  photos  "}, "material must be 20 to 500"),
+        ({"current_solution": "none"}, "current_solution must be 20 to 500"),
+        ({"angle": " "}, "angle must be 1 to 1500"),
+        ({"language": "EN"}, "language must be two lowercase letters"),
+        ({"sources": ()}, "sources must list 1 to 20"),
+        ({"sources": ("https://a.example",) * 21}, "sources must list 1 to 20"),
+        ({"sources": ("ftp://a.example",)}, "public http"),
+        ({"sources": ("https://localhost/x",)}, "public http"),
+        ({"sources": ("https://a.example/has space",)}, "public http"),
+    ],
+)
+def test_research_checks_its_invariants(changes, message):
+    with pytest.raises(ValueError, match=message):
+        research(**changes)
+
+
+def test_persona_role_must_not_be_blank():
+    with pytest.raises(ValueError, match=r"persona\.role"):
+        Persona(role=" ")
+
+
+def test_a_prospect_has_no_dossier_until_research_is_recorded():
+    assert prospect().dossier is None
+    dossier = Dossier(research(), {"need": "uncovered"}, AT)
+    assert prospect(dossier=dossier).dossier == dossier

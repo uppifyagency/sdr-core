@@ -64,18 +64,23 @@ limit = 4
 window_minutes = 10
 
 # Prospecting blocks: at prospecting_at (local time) the agent searches these countries.
+# Search one region per block, starting in list order and returning to the least
+# recently searched. Each market defines its own regions, which can be whole countries.
 [[markets]]
 name = "italy"
+regions = ["Emilia-Romagna", "Lombardia", "Toscana", "Veneto", "Lazio"]
 countries = ["IT"]
 prospecting_at = 11:00:00
 
 [[markets]]
 name = "europe"
+regions = ["Germany", "France", "Spain", "Austria", "Switzerland", "Netherlands"]
 countries = ["DE", "FR", "ES", "AT", "CH", "NL"]
 prospecting_at = 13:30:00
 
 [[markets]]
 name = "usa"
+regions = ["Northeast", "Midwest", "South", "West"]
 countries = ["US"]
 prospecting_at = 16:00:00
 

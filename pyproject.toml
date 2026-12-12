@@ -15,6 +15,9 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
 
+[project.scripts]
+sdr-privacy = "sdr_core.privacy:main"
+
 [project.urls]
 Repository = "https://github.com/uppifyagency/sdr-core"
 

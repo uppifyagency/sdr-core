@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sdr-core"
+dynamic = ["version"]
+description = "Open-source core for autonomous B2B sales agents, with the rules enforced in code."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+sdr = "sdr_core.cli:main"
+sdr-privacy = "sdr_core.privacy:main"
+
+[project.urls]
+Repository = "https://github.com/uppifyagency/sdr-core"
+
+[tool.setuptools.dynamic]
+version = { attr = "sdr_core.__version__" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,4 @@
+# Entries the privacy lint accepts: one email address or hostname per line, exact match.
+# Calendly links can never be allowlisted.
+noreply@anthropic.com  # Co-Authored-By trailer in commit messages
+github.com  # project URL in pyproject.toml

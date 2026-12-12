@@ -7,6 +7,7 @@ reset_uid_validity() renumbers a folder the way a server does when its UIDVALIDI
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -46,7 +47,6 @@ class FakeMailbox:
         self._folders: dict[tuple[MailboxId, str], _Folder] = {}
         self._receipts: dict[str, SendReceipt] = {}
         self._sent: list[PreparedMessage] = []
-        self._threads = 0
 
     @property
     def sent(self) -> tuple[PreparedMessage, ...]:
@@ -60,8 +60,8 @@ class FakeMailbox:
         if msg.thread:
             thread_id = msg.thread.thread_id
         else:
-            self._threads += 1
-            thread_id = f"fake-thread-{self._threads}"
+            # A fresh process has no counter history. Derive the thread from its unique root.
+            thread_id = "fake-thread-" + hashlib.sha256(msg.message_id.encode()).hexdigest()
         now = self._clock()
         self._sent.append(msg)
         receipt = SendReceipt(f"fake-{len(self._sent)}", thread_id, msg.message_id, now)
@@ -79,6 +79,10 @@ class FakeMailbox:
             body=msg.body,
         )
         return receipt
+
+    def receipt(self, message_id: str) -> SendReceipt | None:
+        """Only send() records acceptance. A manually populated Sent folder is not proof."""
+        return self._receipts.get(message_id)
 
     def deliver(
         self,
@@ -112,6 +116,10 @@ class FakeMailbox:
             auto_headers=dict(auto_headers or {}),
         )
         return self._folders.setdefault((mailbox, folder), _Folder()).append(message)
+
+    def ensure_folder(self, mailbox: MailboxId, folder: str) -> None:
+        """Create an empty folder for a rehearsal without inventing a message."""
+        self._folders.setdefault((mailbox, folder), _Folder())
 
     def reset_uid_validity(self, mailbox: MailboxId, folder: str) -> None:
         """A new UIDVALIDITY with the messages renumbered: old cursors no longer apply."""

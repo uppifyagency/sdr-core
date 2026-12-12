@@ -177,6 +177,8 @@ def test_real_suppression_blocks_signed_submission_and_replay(tmp_path, existing
     for fields in ({}, {"id": str(uuid4()), "email": "sky+web@studio.example"}):
         with pytest.raises(CommandRejected, match="suppressed"):
             intake(store, CONFIG, *signed(**fields), is_suppressed=is_suppressed)
+        with pytest.raises(CommandRejected, match="suppressed"):
+            intake(store, CONFIG, *signed(**fields), is_suppressed=clear)
         assert store.read() == before
     other = signed(id=str(uuid4()), email="team@studio.example")
     assert not intake(store, CONFIG, *other, is_suppressed=is_suppressed).replayed

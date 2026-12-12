@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from sdr_core.core import suppression
 from sdr_core.core.commands import Command
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState, EmailAddress
 from sdr_core.core.store import Executed, RevisionConflict, Store
@@ -152,7 +153,10 @@ def intake(
     """Only None from the suppression lookup permits intake. Retry conflicts from here."""
     submission = decode(config, block, signature)
     snapshot = store.read()
-    if is_suppressed(snapshot.crm, submission.email) is not None:
+    if (
+        suppression.is_suppressed(snapshot.crm, submission.email) is not None
+        or is_suppressed(snapshot.crm, submission.email) is not None
+    ):
         raise CommandRejected("site contact is suppressed")
 
     # Bind even the fields that add_prospect cannot store to this request ID.

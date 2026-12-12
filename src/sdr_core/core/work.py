@@ -1,0 +1,130 @@
+"""Command handlers for parking, deal transitions and profile-dependent admission."""
+
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+from enum import StrEnum
+
+from sdr_core.core import experiments, prospecting, research
+from sdr_core.core.codec import JsonObject, encode
+from sdr_core.core.deals import DealStage
+from sdr_core.core.experiment_types import DeclareExperiment
+from sdr_core.core.model import CommandRejected, CrmState, Parked, ProspectId
+from sdr_core.core.operations_profile import OperationsProfile
+
+
+def rules_of(crm: CrmState) -> OperationsProfile:
+    if crm.operations is None:
+        raise CommandRejected("operations profile required")
+    return crm.operations
+
+
+@dataclass(frozen=True)
+class Park:
+    prospect_id: ProspectId
+    reason: str
+    until: date | None = None
+
+
+@dataclass(frozen=True)
+class ParkBatch:
+    parks: tuple[Park, ...]
+
+
+def park_batch(crm: CrmState, payload: ParkBatch, at: datetime) -> tuple[CrmState, JsonObject]:
+    day = rules_of(crm).profile.calendar.local_date(at)
+    if not 1 <= len(payload.parks) <= 2000:
+        raise CommandRejected("park between 1 and 2000 prospects")
+    additions = {}
+    for entry in payload.parks:
+        pid = entry.prospect_id
+        if pid not in crm.prospects or pid in additions:
+            raise CommandRejected(f"unknown or duplicate prospect {pid}")
+        if not 1 <= len(entry.reason.strip()) <= 500:
+            raise CommandRejected("parking requires a reason of 1 to 500 characters")
+        until = entry.until or day + timedelta(days=30)
+        if not day <= until <= day + timedelta(days=365):
+            raise CommandRejected("park until today or within the next 365 days")
+        additions[pid] = Parked(entry.reason.strip(), until, at)
+    return replace(crm, parked={**crm.parked, **additions}), {"parked": len(additions)}
+
+
+def park(crm: CrmState, payload: Park, at: datetime) -> tuple[CrmState, JsonObject]:
+    updated, _ = park_batch(crm, ParkBatch((payload,)), at)
+    until = updated.parked[payload.prospect_id].until
+    return updated, {"prospectId": payload.prospect_id, "parkedUntil": until.isoformat()}
+
+
+class Transition(StrEnum):
+    HANDOFF = "handoff"
+    BOOK_CALL = "book_call"
+    OFFER_SENT = "offer_sent"
+    NURTURE = "nurture"
+    WON = "won"
+    LOST = "lost"
+
+
+@dataclass(frozen=True)
+class UpdateDeal:
+    prospect_id: ProspectId
+    transition: Transition
+    action: str = ""
+    reason: str = ""
+    evidence: str = ""
+    resume_on: date | None = None
+
+
+def update_deal(crm: CrmState, payload: UpdateDeal, at: datetime) -> tuple[CrmState, JsonObject]:
+    calendar = rules_of(crm).profile.calendar
+    pid = payload.prospect_id
+    if pid not in crm.deals:
+        raise CommandRejected("deal not found")
+    deal = crm.deals[pid]
+    match payload.transition:
+        case Transition.HANDOFF:
+            new = deal.handoff(at, calendar, payload.action)
+        case Transition.BOOK_CALL:
+            new = deal.book_call(at, calendar)
+        case Transition.OFFER_SENT:
+            new = deal.offer_sent(at, calendar)
+        case Transition.NURTURE:
+            new = deal.nurture(at, calendar, payload.reason, payload.resume_on)
+        case Transition.WON | Transition.LOST:
+            new = deal.close(
+                at, DealStage(payload.transition), reason=payload.reason, evidence=payload.evidence
+            )
+    return replace(crm, deals={**crm.deals, pid: new}), {"prospectId": pid, "deal": encode(new)}
+
+
+def eligible(crm: CrmState, rules: OperationsProfile, at: datetime) -> tuple[ProspectId, ...]:
+    return tuple(
+        sorted(
+            p.id
+            for p in crm.prospects.values()
+            if not research.first_step_refusal(rules.dossier, rules.registry, p, at)
+        )
+    )
+
+
+def declare_experiment(crm: CrmState, spec: DeclareExperiment, at: datetime):
+    rules = rules_of(crm)
+    spec = experiments.admit_experiment(crm, rules.profile, spec, eligible(crm, rules, at))
+    return experiments.declare(crm, spec, at)
+
+
+def record_dossier(crm: CrmState, payload: research.RecordDossier, at: datetime):
+    rules = crm.operations
+    if rules and (errors := research.admit_dossier(rules.dossier, payload)):
+        raise CommandRejected("; ".join(errors))
+    updated, result = research.record_dossier(crm, payload, at)
+    prospect = updated.prospects[payload.prospect_id]
+    if rules and not research.first_step_refusal(rules.dossier, rules.registry, prospect, at):
+        updated = experiments.assign(updated, prospect)
+    return updated, result
+
+
+def record_prospecting(crm: CrmState, payload: prospecting.RecordProspecting, at: datetime):
+    if crm.operations:
+        errors = prospecting.admit_prospecting(crm.operations.profile, crm.prospecting, payload, at)
+        if errors:
+            raise CommandRejected("; ".join(errors))
+    return prospecting.record_prospecting(crm, payload, at)

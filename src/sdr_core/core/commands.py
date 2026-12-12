@@ -7,12 +7,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
+from sdr_core.core import work
 from sdr_core.core.codec import JsonObject, decode, encode
+from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.inbound import IngestMessage, ingest_message
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState, SendingPolicy
-from sdr_core.core.prospecting import RecordProspecting, record_prospecting
+from sdr_core.core.prospecting import RecordProspecting
 from sdr_core.core.prospects import AddProspect, EditProspect, add_prospect, edit_prospect
-from sdr_core.core.research import RecordDossier, record_dossier
+from sdr_core.core.research import RecordDossier
 from sdr_core.core.send_policy import MailboxSync, configure_sending, record_mailbox_sync
 from sdr_core.core.sequence import (
     PauseFollowUps,
@@ -138,7 +140,11 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "record_erasure_request": Handler(RecordErasureRequest, record_erasure_request),
     "close_erasure_task": Handler(CloseErasureTask, close_erasure_task),
     "release_recipient": Handler(ReleaseRecipient, release_recipient),
+    "park": Handler(work.Park, work.park),
+    "park_batch": Handler(work.ParkBatch, work.park_batch),
+    "update_deal": Handler(work.UpdateDeal, work.update_deal),
+    "declare_experiment": Handler(DeclareExperiment, work.declare_experiment),
     "edit_prospect": Handler(EditProspect, edit_prospect),
-    "record_dossier": Handler(RecordDossier, record_dossier),
-    "record_prospecting": Handler(RecordProspecting, record_prospecting),
+    "record_dossier": Handler(RecordDossier, work.record_dossier),
+    "record_prospecting": Handler(RecordProspecting, work.record_prospecting),
 }

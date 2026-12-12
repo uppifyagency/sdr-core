@@ -42,8 +42,8 @@ A first contact is a short story told to one person. It follows the same line ev
 If the notes record a real connection (we worked for them, the owner knows them), start
 from that. Write a connection only if it is in the notes.
 
-Do not mention a price in a first contact or a follow-up unless `context.md` says a first
-contact may carry it.
+Never quote prices in follow-ups. For step 1, check `pricing.allow_first_step`
+(`{{profile.pricing.allow_first_step}}`) and use only prices from `context.md`.
 
 ## How it sounds
 

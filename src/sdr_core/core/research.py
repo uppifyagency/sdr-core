@@ -89,6 +89,10 @@ def load_dossier_policy(profile_dir: Path) -> DossierPolicy:
             data = tomllib.load(file)
     except (OSError, ValueError, RecursionError) as error:
         raise ProfileError((Issue("dossier.toml", str(error)),)) from error
+    return parse_dossier_policy(data)
+
+
+def parse_dossier_policy(data: dict) -> DossierPolicy:
     _keys(data, "", {"max_age_days", "a_from", "b_from", "axes"})
     days, a, b = (data.get(key) for key in ("max_age_days", "a_from", "b_from"))
     if type(days) is not int or not 1 <= days <= 365:

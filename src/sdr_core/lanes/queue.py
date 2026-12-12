@@ -67,7 +67,7 @@ class QueueSummary(Protocol):
 
 @dataclass(frozen=True)
 class Snapshot:
-    """Temporary JSON adapter, with camelCase keys and empty defaults."""
+    """Scheduler projection of a daily queue, also accepted as compact JSON."""
 
     replies: tuple[PendingReply, ...] = ()
     reminders: tuple[ProspectId, ...] = ()
@@ -93,11 +93,34 @@ def _unique_keys(items: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def summarize(data: dict) -> Snapshot:
+    """Derive lane decisions from the same rows the agent sees."""
+    slots = data["prospectingDue"]
+    if not isinstance(slots, list):
+        raise ValueError("expected prospecting blocks")
+    return decode(
+        Snapshot,
+        {
+            "replies": [{"id": r["id"], "state": r["state"]} for r in data["replies"]],
+            "reminders": [r["prospectId"] for r in data["deals"]["reminders"]],
+            "reportDue": data["reportDue"],
+            "sendableNow": data["sendableNow"],
+            "followUps": [r["prospectId"] for r in data["followUps"]],
+            "newContacts": [r["prospectId"] for r in data["newContacts"]],
+            "toResearch": [r["prospectId"] for r in data["toResearch"]],
+            "prospectingDue": bool(slots),
+            "needProspects": data["needProspects"],
+        },
+    )
+
+
 def load_queue(path: Path) -> QueueSummary:
     try:
         data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+        if isinstance(data, dict) and data.get("schema") == "sdr-queue/1":
+            return summarize(data)
         return decode(Snapshot, data)
-    except ValueError:
+    except (ValueError, KeyError, TypeError):
         # Codec errors may contain input values. Keep them out of the scheduler log.
         raise ValueError("invalid queue snapshot") from None
 

@@ -3,28 +3,47 @@
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
+from sdr_core.core import activity, work
 from sdr_core.core.codec import JsonObject, decode, encode
-from sdr_core.core.inbound import IngestMessage, ingest_message
-from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState, SendingPolicy
-from sdr_core.core.prospecting import RecordProspecting, record_prospecting
+from sdr_core.core.experiment_types import DeclareExperiment
+from sdr_core.core.inbound import IngestMessage
+from sdr_core.core.model import (
+    Attempt,
+    CommandId,
+    CommandIdReused,
+    CommandRejected,
+    CrmState,
+    Outreach,
+    OutreachStatus,
+    SendingPolicy,
+    SequenceStep,
+    ThreadId,
+)
+from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.core.prospecting import RecordProspecting
 from sdr_core.core.prospects import AddProspect, EditProspect, add_prospect, edit_prospect
-from sdr_core.core.research import RecordDossier, record_dossier
+from sdr_core.core.research import RecordDossier
 from sdr_core.core.send_policy import MailboxSync, configure_sending, record_mailbox_sync
 from sdr_core.core.sequence import (
     PauseFollowUps,
+    PrepareReply,
     PrepareStep,
     RecordOutcome,
     Reserve,
     ResumeFollowUps,
+    ResumeHistory,
+    content_hash,
     pause_follow_ups,
+    prepare_reply,
     prepare_step,
     record_outcome,
     reserve,
     resume_follow_ups,
+    resume_history,
 )
 from sdr_core.core.suppression import (
     CloseErasureTask,
@@ -46,6 +65,22 @@ class Command:
     type: str
     at: datetime
     payload: JsonObject
+
+    @classmethod
+    def parse_untrusted(cls, data: object) -> "Command":
+        """Use for HTTP and model inputs. Only the local administrator binds a profile."""
+        if isinstance(data, dict) and data.get("type") in (
+            "configure_operations",
+            "configure_sending",
+            "resume_history",
+            "record_mailbox_sync",
+            "ingest_message",
+            "outcome",
+        ):
+            raise CommandRejected(
+                "command requires a trusted local administrator or mailbox adapter"
+            )
+        return cls.parse(data)
 
     @classmethod
     def parse(cls, data: object) -> "Command":
@@ -117,15 +152,77 @@ def apply(crm: CrmState, ledger: Ledger, command: Command, revision: int) -> App
     return Applied(updated, {**ledger, command.command_id: entry}, result, replayed=False)
 
 
+def _legacy_send(crm: CrmState, entry: LedgerEntry) -> CrmState:
+    """Fold previously committed sending-only facts. Never registered as a live handler."""
+    command, result = entry.command, entry.result
+    if not crm.policy or entry.content_fingerprint != fingerprint(command):
+        raise CommandRejected("inconsistent historical command")
+    if command.type == "prepare_step":
+        draft = decode(PrepareStep, command.payload)
+        subject = decode(str, result.get("subject"))
+        digest = content_hash(draft.to, subject, draft.body)
+        if (
+            result.get("outreachId") != draft.outreach_id
+            or result.get("status") != "ready"
+            or result.get("contentHash") != digest
+            or draft.prospect_id not in crm.prospects
+        ):
+            raise CommandRejected("inconsistent historical preparation")
+        if draft.outreach_id in crm.outbox:
+            return crm
+        item = Outreach(
+            draft.outreach_id,
+            draft.prospect_id,
+            draft.to,
+            subject,
+            draft.body,
+            SequenceStep(draft.step),
+            digest,
+            command.at,
+            thread_id=ThreadId(result["threadId"]) if "threadId" in result else None,
+            farewell=draft.farewell if draft.step == len(crm.policy.step_days) else None,
+        )
+    else:
+        reserved = decode(Reserve, command.payload)
+        draft_item = crm.outbox.get(reserved.outreach_id)
+        if (
+            not draft_item
+            or draft_item.content_hash != reserved.content_hash
+            or result
+            != {
+                "status": "sending",
+                "attemptId": reserved.attempt_id,
+                "outreachId": reserved.outreach_id,
+            }
+        ):
+            raise CommandRejected("inconsistent historical reservation")
+        if draft_item.attempts and draft_item.attempts[-1].id == reserved.attempt_id:
+            return crm
+        item = replace(
+            draft_item.advance(OutreachStatus.SENDING),
+            attempts=(*draft_item.attempts, Attempt(reserved.attempt_id, command.at)),
+        )
+    return replace(crm, outbox={**crm.outbox, item.id: item})
+
+
 def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
     crm = CrmState()
     for entry in sorted(entries, key=lambda entry: entry.revision):
-        crm, _ = _run(crm, entry.command)
+        if crm.operations is None and entry.command.type in ("prepare_step", "reserve"):
+            crm = _legacy_send(crm, entry)
+        else:
+            crm, _ = _run(crm, entry.command)
     return crm
 
 
 HANDLERS: Mapping[str, Handler[Any]] = {
     "add_prospect": Handler(AddProspect, add_prospect),
+    "configure_operations": Handler(OperationsProfile, activity.configure_operations),
+    "resolve_non_commercial": Handler(
+        activity.ResolveNonCommercial, activity.resolve_non_commercial
+    ),
+    "prepare_reply": Handler(PrepareReply, prepare_reply),
+    "resume_history": Handler(ResumeHistory, resume_history),
     "configure_sending": Handler(SendingPolicy, configure_sending),
     "record_mailbox_sync": Handler(MailboxSync, record_mailbox_sync),
     "prepare_step": Handler(PrepareStep, prepare_step),
@@ -133,12 +230,17 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "outcome": Handler(RecordOutcome, record_outcome),
     "pause_follow_ups": Handler(PauseFollowUps, pause_follow_ups),
     "resume_follow_ups": Handler(ResumeFollowUps, resume_follow_ups),
-    "ingest_message": Handler(IngestMessage, ingest_message),
+    "ingest_message": Handler(IngestMessage, activity.ingest_message),
     "suppress_recipient": Handler(SuppressRecipient, suppress_recipient),
     "record_erasure_request": Handler(RecordErasureRequest, record_erasure_request),
     "close_erasure_task": Handler(CloseErasureTask, close_erasure_task),
     "release_recipient": Handler(ReleaseRecipient, release_recipient),
+    "park": Handler(work.Park, work.park),
+    "park_batch": Handler(work.ParkBatch, work.park_batch),
+    "record_report": Handler(work.RecordReport, work.record_report),
+    "update_deal": Handler(work.UpdateDeal, work.update_deal),
+    "declare_experiment": Handler(DeclareExperiment, work.declare_experiment),
     "edit_prospect": Handler(EditProspect, edit_prospect),
-    "record_dossier": Handler(RecordDossier, record_dossier),
-    "record_prospecting": Handler(RecordProspecting, record_prospecting),
+    "record_dossier": Handler(RecordDossier, work.record_dossier),
+    "record_prospecting": Handler(RecordProspecting, work.record_prospecting),
 }

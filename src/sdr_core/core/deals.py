@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 
-from sdr_core.core.model import MessageId, ProspectId
+from sdr_core.core.identity import MessageId, ProspectId
 from sdr_core.profile.calendar import BusinessCalendar
 
 

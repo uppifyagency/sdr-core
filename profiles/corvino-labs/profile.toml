@@ -1,7 +1,7 @@
 # Example company profile. Every name, address and domain here is invented.
 # Copy this directory, edit the values, then check it with:
 #   sdr verify --profile profiles/<your-company>
-# Every table and key is required; unknown keys are rejected so typos fail loudly.
+# Optional sections are marked below. Unknown keys are rejected so typos fail loudly.
 # Times accept TOML local times (09:00:00) or "HH:MM" strings.
 
 # The company the agent sells for. postal_address goes into legal footers.
@@ -104,3 +104,30 @@ US = "Corvino Labs, Via Immaginaria 12, 40121 Bologna (BO), Italy. Reply STOP to
 [pricing]
 currency = "EUR"
 floor = 3000
+allow_first_step = false # optional, false by default
+
+# Optional. Match phrases ignoring capitalization, punctuation and spacing.
+[content]
+forbidden_phrases = [
+    "virtual assistant", "assistente virtuale", "assistant virtuel",
+    "asistente virtual", "assistente virtual", "virtuelle Assistentin",
+    "free trial", "free sample", "free installation", "prova gratuita",
+    "10 seconds", "ten seconds", "10 secondi", "dieci secondi",
+    "10 free seconds", "ten free seconds", "10 secondes", "dix secondes",
+    "10 segundos", "diez segundos", "dez segundos", "10 Sekunden", "zehn Sekunden",
+]
+similarity_percent = 80
+max_links = 1
+
+# Optional. Each first contact records one label per dimension.
+[labels.opening]
+fact = "Open with a specific observation from the research."
+question = "Open with a question about the room."
+
+[labels.subject]
+detail = "Name a detail of the space."
+question = "Ask one short question."
+
+[labels.closing]
+permission = "Ask permission to send a suggestion."
+question = "Ask about the prospect's experience."

@@ -1,17 +1,17 @@
 # Deals and reminders
 
-The CRM opens a deal at the first reply from the prospect. Each entry of `replies` carries
-the deal: its stage, what you know (use, deadline, decision maker) and the next action with
-who does it and by when.
+The CRM opens a deal at the first commercial reply from the prospect. Read its
+`stage` and `nextAction` in the reply's `deal`. A message awaiting classification
+can have no deal.
 
 ## Who moves next
 
 - After your reply, the next move is the prospect's. You record nothing.
-- If the prospect promises something ("I will send the photos next week"), record that the
-  next action is theirs. If they stay silent, the CRM puts a reminder in the queue.
-- If the next step is yours or the owner's, record it with its due date.
-- Record a booked call and a sent offer as stages. Update what you know when the prospect
-  tells you the use, the deadline, or who decides.
+- If the prospect stays silent, the CRM schedules reminders.
+- Use `sdr update-deal` with `prospectId` and `transition`. For `handoff`, include
+  the owner's `action`. For `nurture`, include `reason` and `resumeOn` (optional for
+  `supplier`). Use `book_call` for a booked call and `offer_sent` for a sent offer.
+- Close with `won` or `lost`. Include `reason` and `evidence` for a loss.
 
 ## Reminders
 

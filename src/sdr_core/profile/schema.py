@@ -1,12 +1,12 @@
 """The typed company profile. Values here are already validated by parse.py: trust them."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import time, timedelta
 from decimal import Decimal
 from typing import NewType
 
-from sdr_core.core.model import EmailAddress
+from sdr_core.core.identity import EmailAddress
 from sdr_core.profile.calendar import BusinessCalendar
 
 CountryCode = NewType("CountryCode", str)  # ISO 3166-1 alpha-2, uppercase
@@ -52,6 +52,7 @@ class Caps:
     ramp_restart_idle_workdays: int
     per_domain_daily: int
     mailbox_freshness: timedelta
+    shared_domains: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,14 @@ class Report:
 class Pricing:
     currency: CurrencyCode
     floor: Decimal
+    allow_first_step: bool = False
+
+
+@dataclass(frozen=True)
+class Content:
+    forbidden_phrases: tuple[str, ...] = ()
+    similarity_percent: int = 80
+    max_links: int = 1
 
 
 @dataclass(frozen=True)
@@ -101,3 +110,5 @@ class Profile:
     report: Report
     legal_footer: Mapping[CountryCode, str]
     pricing: Pricing
+    content: Content = Content()
+    labels: Mapping[str, Mapping[str, str]] = field(default_factory=dict)

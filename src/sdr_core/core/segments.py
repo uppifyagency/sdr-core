@@ -266,9 +266,10 @@ def _object(
     return found
 
 
-def _read_json(path: Path, where: str, issues: list[Issue]) -> object:
+def _read_json(path: Path | str, where: str, issues: list[Issue]) -> object:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal)
+        text = path.read_text(encoding="utf-8") if isinstance(path, Path) else path
+        data = json.loads(text, parse_float=Decimal)
         if data is None:
             raise ValueError("unexpected null")
         return data
@@ -278,9 +279,9 @@ def _read_json(path: Path, where: str, issues: list[Issue]) -> object:
         return None
 
 
-def _parse_segment(path: Path, issues: list[Issue]) -> Segment | None:
+def _parse_segment(path: Path, source: Path | str, issues: list[Issue]) -> Segment | None:
     where = f"{SEGMENTS_DIR}/{path.name}"
-    raw = _read_json(path, where, issues)
+    raw = _read_json(source, where, issues)
     if raw is None:
         return None
     obj = _object(where, raw, SEGMENT_REQUIRED, SEGMENT_OPTIONAL, issues)
@@ -317,7 +318,7 @@ def _parse_segment(path: Path, issues: list[Issue]) -> Segment | None:
     return None if len(issues) > before else segment
 
 
-def _parse_proofs(path: Path, segment_ids: set[str], issues: list[Issue]) -> dict[str, Proof]:
+def _parse_proofs(path: Path | str, segment_ids: set[str], issues: list[Issue]) -> dict[str, Proof]:
     raw = _read_json(path, PROOFS_FILE, issues)
     if raw is None:
         return {}
@@ -349,13 +350,20 @@ def _parse_proofs(path: Path, segment_ids: set[str], issues: list[Issue]) -> dic
 
 def load_registry(profile_dir: Path, profile: Profile) -> Registry:
     """Read and check the registry of a profile directory. Raises ProfileError with every issue."""
-    issues: list[Issue] = []
     paths = sorted((profile_dir / SEGMENTS_DIR).glob("*.json"))
+    return parse_registry(profile, {p: p for p in paths}, profile_dir / PROOFS_FILE)
+
+
+def parse_registry(
+    profile: Profile, paths: Mapping[Path, Path | str], proof_source: Path | str
+) -> Registry:
+    """Validate either files on disk or the same documents captured in a command."""
+    issues: list[Issue] = []
     if not paths:
         issues.append(Issue(f"{SEGMENTS_DIR}/", "no segment file found"))
-    parsed = [_parse_segment(path, issues) for path in paths]
+    parsed = [_parse_segment(path, source, issues) for path, source in paths.items()]
     segments = {s.id: s for s in parsed if s is not None}
-    proofs = _parse_proofs(profile_dir / PROOFS_FILE, {path.stem for path in paths}, issues)
+    proofs = _parse_proofs(proof_source, {path.stem for path in paths}, issues)
     markets = {country for market in profile.markets for country in market.countries}
     for segment in segments.values():
         where = f"{SEGMENTS_DIR}/{segment.id}.json"

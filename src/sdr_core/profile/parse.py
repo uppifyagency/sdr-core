@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import TypeVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sdr_core.core.model import EmailAddress
+from sdr_core.core.identity import EmailAddress
 from sdr_core.profile.calendar import BusinessCalendar, SendWindow
 from sdr_core.profile.holidays import NATIONAL_SETS
 from sdr_core.profile.schema import (
@@ -21,6 +21,7 @@ from sdr_core.profile.schema import (
     CallLink,
     Caps,
     Company,
+    Content,
     CountryCode,
     CurrencyCode,
     LanguageCode,
@@ -126,6 +127,12 @@ def _count(value: object) -> int:
     return _int(value, 1)
 
 
+def _boolean(value: object) -> bool:
+    if not isinstance(value, bool):
+        raise _Invalid("must be true or false")
+    return value
+
+
 def _day_offset(value: object) -> int:
     return _int(value, 0)
 
@@ -134,7 +141,7 @@ def _minutes(value: object) -> timedelta:
     return timedelta(minutes=_int(value, 1, maximum=24 * 60))
 
 
-_HH_MM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_HH_MM = re.compile(r"([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.]\d{1,6})?)?")
 
 
 def _clock(value: object) -> time:
@@ -304,6 +311,8 @@ SECTIONS = _keys(
     "report",
     "legal_footer",
     "pricing",
+    "content",
+    "labels",
 )
 
 
@@ -342,6 +351,7 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
             "ramp_restart_idle_workdays",
             "per_domain_daily",
             "mailbox_freshness_minutes",
+            "shared_domains",
         ),
     )
     ramp = t.items("daily_ramp", _count, non_empty=True)
@@ -350,6 +360,7 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     caps = _build(
         Caps,
         daily_ramp=ramp,
+        shared_domains=t.items("shared_domains", _domain) if "shared_domains" in t.data else (),
         ramp_restart_idle_workdays=t.get("ramp_restart_idle_workdays", _count),
         per_domain_daily=t.get("per_domain_daily", _count),
         mailbox_freshness=t.get("mailbox_freshness_minutes", _minutes),
@@ -365,8 +376,24 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     )
     t = root.table("report", _keys("at", "to"))
     report = _build(Report, at=t.get("at", _clock), to=t.get("to", _email))
-    t = root.table("pricing", _keys("currency", "floor"))
-    pricing = _build(Pricing, currency=t.get("currency", _currency), floor=t.get("floor", _money))
+    t = root.table("pricing", _keys("currency", "floor", "allow_first_step"))
+    pricing = _build(
+        Pricing,
+        currency=t.get("currency", _currency),
+        floor=t.get("floor", _money),
+        allow_first_step=t.get("allow_first_step", _boolean)
+        if "allow_first_step" in t.data
+        else False,
+    )
+    content = Content()
+    if "content" in root.data:
+        t = root.table("content", _keys("forbidden_phrases", "similarity_percent", "max_links"))
+        content = _build(
+            Content,
+            forbidden_phrases=t.items("forbidden_phrases", _text),
+            similarity_percent=t.get("similarity_percent", lambda v: _int(v, 1, 100)),
+            max_links=t.get("max_links", lambda v: _int(v, 0)),
+        )
     calendar = _calendar(root)
     markets = _markets(root)
     legal_footer = _legal_footer(root)
@@ -386,10 +413,32 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
         report=report,
         legal_footer=legal_footer,
         pricing=pricing,
+        content=content,
+        labels=_labels(root),
     )
     if reader.issues or profile is None:
         raise ProfileError(tuple(reader.issues))
     return profile
+
+
+def _labels(root: _Table) -> Mapping[str, Mapping[str, str]]:
+    labels = {}
+    table = root.reader.table(root.data.get("labels", {}), "labels", None)
+    key = _matching(r"[a-z][a-z0-9_-]*", "expected a lowercase identifier")
+    for dimension in table.data:
+        options = table.table(dimension, None)
+        root.reader.leaf(key, dimension, options.path)
+        if dimension == "segment":
+            root.reader.fail(options.path, "segment is assigned by the CRM")
+        if options.present and not options.data:
+            root.reader.fail(options.path, "must have at least one label")
+        meanings = {}
+        for label in options.data:
+            root.reader.leaf(key, label, options.at(label))
+            if meaning := options.get(label, _text):
+                meanings[label] = meaning
+        labels[dimension] = MappingProxyType(meanings)
+    return MappingProxyType(labels)
 
 
 def _calendar(root: _Table) -> BusinessCalendar | None:

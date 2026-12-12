@@ -1,0 +1,85 @@
+"""Local readouts and a fixed set of work commands. No provider or configuration writes."""
+
+import argparse
+import json
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sdr_core.core.codec import encode
+from sdr_core.core.commands import Command
+from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.core.store import RevisionConflict, Store, StoreCorrupt
+
+WRITES = {
+    "experiment": "declare_experiment",
+    "park": "park",
+    "park-batch": "park_batch",
+    "update-deal": "update_deal",
+    "resolve-non-commercial": "resolve_non_commercial",
+    "record-report": "record_report",
+}
+COMMANDS = {
+    "queue": "list work for one CRM snapshot",
+    "report": "show today's private report without sending it",
+    "metrics": "export anonymous aggregate metrics",
+    "experiment": "declare an experiment with id, dimension and variants",
+    "park": "defer a prospect with prospectId, reason and optional until",
+    "park-batch": "defer prospects atomically with a parks array",
+    "update-deal": "record a prospectId and deal transition",
+    "resolve-non-commercial": "dismiss unrelated mail with messageId and evidence",
+    "record-report": "acknowledge a delivered report with a receipt",
+}
+
+
+def add_parsers(commands: argparse._SubParsersAction) -> None:
+    for name, description in COMMANDS.items():
+        parser = commands.add_parser(name, help=description, description=description)
+        parser.add_argument("--data-dir", type=Path, default=Path.home() / ".sdr")
+        if name != "metrics":
+            parser.add_argument("--profile", type=Path, help="default: DATA_DIR/profile")
+        if name in WRITES:
+            parser.add_argument("--command-id", required=True)
+            parser.add_argument("--payload", required=True, help="JSON object")
+
+
+def run(args: argparse.Namespace) -> int:
+    try:
+        store = Store(args.data_dir)
+        snapshot = store.read()
+        crm = snapshot.crm
+        now = datetime.now(UTC)
+        if args.command == "metrics":
+            from sdr_core.core.report import anonymous_metrics
+
+            result = anonymous_metrics(crm)
+        else:
+            rules = OperationsProfile.load(args.profile or args.data_dir / "profile")
+            if crm.operations is not None and crm.operations != rules:
+                raise ValueError("profile differs from the configured CRM")
+            if args.command == "queue":
+                from sdr_core.core.queue import build_queue
+
+                result = build_queue(crm, rules, now).as_json()
+            elif args.command == "report":
+                from sdr_core.core.report import report
+
+                result = report(crm, rules.profile, now)
+            else:
+                if not crm.operations:
+                    raise ValueError("operations profile required")
+                command = Command.parse_untrusted(
+                    {
+                        "commandId": args.command_id,
+                        "type": WRITES[args.command],
+                        "at": now.isoformat(),
+                        "payload": json.loads(args.payload),
+                    }
+                )
+                result = encode(store.execute(snapshot.revision, command))
+        print(json.dumps(result, allow_nan=False))
+        return 0
+    except (OSError, ValueError, StoreCorrupt, RevisionConflict) as error:
+        detail = "cannot export metrics" if args.command == "metrics" else str(error)
+        print(f"sdr {args.command}: {detail}", file=sys.stderr)
+        return 2

@@ -54,12 +54,17 @@ are in {{profile.calendar.tz}}.
 ## One run
 
 Run `sdr --help` for the commands and their fields. A command that fails prints the reason.
+Use the installation's data directory and profile. For `park`, `park-batch`, `update-deal`,
+`resolve-non-commercial`, `experiment` and `record-report`, pass `--command-id` and a JSON
+object in `--payload`. Reuse the same id only when retrying the same action.
 
 1. **Read the queue** with `sdr queue`. It lists the work and says how many steps you may
    send now (`sendableNow`).
 2. **Replies** (`replies`) and deal reminders (`deals.reminders`) first, with the
-   `handle-replies` skill.
-3. **Report** to {{profile.owner.name}} when `reportDue` is true.
+   `handle-replies` skill. Work only on rows whose `state` is `agent`. Leave `owner`
+   and `closed` rows alone. A suppression requires review before any reply.
+3. **Report** when `reportDue` is true. Read `sdr report` for the private summary and
+   recipient. Only record delivery after receiving a receipt. The report command sends nothing.
 4. **Prospecting blocks** (`prospectingDue`), with the `find-prospects` skill.
 5. **Follow-ups** (`followUps`), with the `first-contact` skill.
 6. **First contacts** (`newContacts`), with the `first-contact` and `clean-sending`
@@ -77,8 +82,8 @@ Before you write to a prospect, read `context.md` and the `voice` skill.
 A scheduled run may give you one lane. Do only the steps of your lane:
 
 - `replies`: steps 1, 2 and 3.
-- `contacts`: steps 1, 5 and 6. If `replies` is not empty, send nothing and end the run:
-  the replies lane runs next.
+- `contacts` (scheduler name `outreach`): steps 1, 5 and 6. If any reply has state
+  `agent`, send nothing and end the run. The replies lane runs next.
 - `research`: steps 1, 4, 7 and 8. Send nothing.
 
 A run without a lane does every step.

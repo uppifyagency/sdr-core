@@ -19,8 +19,9 @@ Read `context.md` and the `voice` skill first. For step 1, read only the researc
 4. **Aloud.** Read it as if the person were in front of you. Rewrite each sentence you
    would say differently.
 
-Greet a named person by name. In step 1, write no price, no lead time, and no free trial or
-sample, unless `context.md` says a first contact may carry the price. Put at most one link
+Greet a named person by name. In step 1, give no lead time, free trial or sample.
+Quote a price only if `pricing.allow_first_step` is true (current value
+`{{profile.pricing.allow_first_step}}`) and the price is in `context.md`. Put at most one link
 in the email. Write plain text with real accents, no capitals for emphasis and no
 exclamation marks. Do not ask for forms or NDAs.
 

@@ -79,7 +79,7 @@ def _window_open(policy: SendingPolicy, day: date) -> datetime:
     return datetime.combine(day, calendar.window.start, tzinfo=calendar.tz)
 
 
-def _next_window_open(policy: SendingPolicy, at: datetime) -> datetime:
+def next_window_open(policy: SendingPolicy, at: datetime) -> datetime:
     calendar = policy.calendar()
     local = at.astimezone(calendar.tz)
     if calendar.is_workday(local.date()) and local.time() < calendar.window.start:
@@ -95,10 +95,10 @@ def check_limits(crm: CrmState, policy: SendingPolicy, outreach: Outreach, at: d
     if not calendar.is_workday(day):
         raise SendRejected(
             f"{day} is not a workday ({day:%A}) in {tz}: steps go out on workdays {hours}",
-            _next_window_open(policy, at),
+            next_window_open(policy, at),
         )
     if not calendar.in_send_window(at):
-        raise SendRejected(f"outside the send window {hours} {tz}", _next_window_open(policy, at))
+        raise SendRejected(f"outside the send window {hours} {tz}", next_window_open(policy, at))
     tomorrow = _window_open(policy, calendar.add_workdays(day, 1))
     used = step_reservations(crm, day)
     cap = daily_cap(crm, policy, day)
@@ -113,7 +113,7 @@ def check_limits(crm: CrmState, policy: SendingPolicy, outreach: Outreach, at: d
         raise SendRejected(f"already {same_domain} steps today to domain {domain}", tomorrow)
     release = burst_release(crm, policy, at)
     if release is not None:
-        retry = release if calendar.in_send_window(release) else _next_window_open(policy, release)
+        retry = release if calendar.in_send_window(release) else next_window_open(policy, release)
         local = retry.astimezone(calendar.tz)
         raise SendRejected(
             f"burst limit: {policy.burst_limit} steps reserved within "
@@ -146,6 +146,8 @@ class MailboxSync:
 def configure_sending(
     crm: CrmState, payload: SendingPolicy, at: datetime
 ) -> tuple[CrmState, JsonObject]:
+    if crm.operations:
+        raise CommandRejected("cannot override a bound operations profile")
     return dataclasses.replace(crm, policy=payload), {"configured": True}
 
 

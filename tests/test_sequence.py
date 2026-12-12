@@ -1,9 +1,11 @@
 import dataclasses
+import json
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from samples import research
 
 from sdr_core.core import suppression
 from sdr_core.core.codec import encode
@@ -18,11 +20,14 @@ from sdr_core.core.model import (
     Stage,
     ThreadId,
 )
+from sdr_core.core.operations_profile import OperationsProfile, _digest
 from sdr_core.core.sequence import SequenceStatus, sequence_of
-from sdr_core.profile import load_profile
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "profiles/corvino-labs"
-POLICY = SendingPolicy.from_profile(load_profile(EXAMPLE))
+RULES = OperationsProfile.load(EXAMPLE)
+POLICY = SendingPolicy.from_profile(RULES.profile)
+LABELS = {"opening": "fact", "subject": "detail", "closing": "permission"}
+CHOICES = dict(rooms="seen", need="uncovered", timing="now", budget="hint", access="generic")
 ROME = ZoneInfo("Europe/Rome")
 FAREWELL = "This is my last email on the subject."
 
@@ -31,12 +36,30 @@ def local(when: str) -> datetime:
     return datetime.fromisoformat(when).replace(tzinfo=ROME)
 
 
+def rules_for(policy: SendingPolicy) -> OperationsProfile:
+    if policy == POLICY:
+        return RULES
+    data = json.loads(RULES.document)
+    profile = data["profile"]
+    profile["caps"].update(
+        daily_ramp=policy.daily_ramp,
+        per_domain_daily=policy.per_domain_daily,
+        shared_domains=policy.shared_domains,
+    )
+    profile["burst"]["limit"] = policy.burst_limit
+    profile["sequence"]["step_days"] = policy.step_days
+    document = json.dumps(data)
+    rules = OperationsProfile(RULES.version, document, _digest(RULES.version, document))
+    assert SendingPolicy.from_profile(rules.profile) == policy
+    return rules
+
+
 class Flow:
     """Applies real commands one after the other; `when` is a local time in Europe/Rome."""
 
     def __init__(self, policy: SendingPolicy = POLICY) -> None:
         self.crm, self.ledger, self.revision = CrmState(), {}, 0
-        self.run("configure_sending", encode(policy), "2027-01-04 08:00")
+        self.run("configure_operations", encode(rules_for(policy)), "2027-01-04 08:00")
 
     def run(self, type, payload, when, command_id=None):
         self.revision += 1
@@ -53,8 +76,20 @@ class Flow:
         return applied.result
 
     def prospect(self, email, when="2027-01-04 08:00"):
-        payload = {"name": "Acme", "contacts": [{"email": email}]}
+        payload = {
+            "name": "Acme",
+            "contacts": [{"email": email}],
+            "country": "IT",
+            "segment": "restaurants",
+        }
         return self.run("add_prospect", payload, when)["prospectId"]
+
+    def research(self, prospect_id, when):
+        self.run(
+            "record_dossier",
+            dict(prospectId=prospect_id, research=encode(research()), choices=CHOICES),
+            when,
+        )
 
     def sync(self, when):
         self.run("record_mailbox_sync", {"syncedAt": local(when).isoformat()}, when)
@@ -65,10 +100,13 @@ class Flow:
             "prospectId": prospect_id,
             "to": to,
             "step": step,
-            "body": extra.pop("body", f"Step {step} body. {FAREWELL}"),
+            "body": extra.pop("body", FAREWELL if step == 3 else f"Room {prospect_id} for {to}."),
         }
         if step == 1:
-            payload["subject"] = "Hello"
+            if not self.crm.prospects[prospect_id].dossier:
+                self.research(prospect_id, when)
+            payload["subject"] = "Dining room"
+            payload["labels"] = LABELS
         if step == len(POLICY.step_days):
             payload["farewell"] = FAREWELL
         return self.run("prepare_step", payload | extra, when)
@@ -108,7 +146,7 @@ class Flow:
             direction=direction,
             sender=EmailAddress(sender),
             to=(EmailAddress(to),),
-            subject="Re: Hello",
+            subject="Re: Dining room",
             at=local(when),
             thread_id=ThreadId(thread_id) if thread_id else None,
         )
@@ -117,7 +155,7 @@ class Flow:
 
 
 BUYER = "buyer@acme.example"
-AGENT = "agent@seller.test"
+AGENT = RULES.profile.mailboxes.send
 
 
 @pytest.fixture
@@ -152,7 +190,7 @@ def test_step_two_goes_on_the_step_one_thread_with_a_reply_subject(flow):
     with pytest.raises(CommandRejected, match="leave subject out"):
         flow.prepare("O-2", flow.buyer, BUYER, 2, "2027-02-05 10:00", subject="New")
     result = flow.prepare("O-2", flow.buyer, BUYER, 2, "2027-02-05 10:00")
-    assert result["subject"] == "Re: Hello"
+    assert result["subject"] == "Re: Dining room"
     assert result["threadId"] == "T-O-1"
 
 
@@ -311,9 +349,11 @@ def test_rebuild_from_the_ledger_matches_the_state_after_a_full_sequence(flow):
 def test_shorter_sequence_cannot_send_a_prepared_step_without_a_farewell(flow):
     when = "2027-02-05 10:00"
     flow.prepare("O-2", flow.buyer, BUYER, 2, when)
-    flow.run("configure_sending", encode(dataclasses.replace(POLICY, step_days=(0, 4))), when)
+    shorter = rules_for(dataclasses.replace(POLICY, step_days=(0, 4)))
+    flow.run("configure_operations", encode(shorter), when)
+    assert flow.crm.outbox["O-2"].status == "stopped"
     flow.sync(when)
-    with pytest.raises(CommandRejected, match="final step changed"):
+    with pytest.raises(CommandRejected, match="stopped"):
         flow.reserve("O-2", when)
 
 

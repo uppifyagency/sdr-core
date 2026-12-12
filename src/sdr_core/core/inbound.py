@@ -300,6 +300,8 @@ def _soft_bounced_before(state: CrmState, classification: Classification) -> boo
 
 def halts_sequence(state: CrmState, classification: Classification) -> bool:
     """A soft bounce halts the sequence only the second time for the same address."""
+    if classification.message_id in state.reviewed:
+        return False
     if classification.category is Category.SOFT_BOUNCE:
         return _soft_bounced_before(state, classification)
     return classification.category.halts_sequence

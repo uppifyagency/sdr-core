@@ -22,7 +22,7 @@ def ingest(flow, key, sender=BUYER, body="Interested.", when=DUE, **changes):
             sender=sender,
             direction="inbound",
             to=[AGENT],
-            subject="Re: Hello",
+            subject="Re: Dining room",
             body=body,
             at=local(when).isoformat(),
             inReplyTo="first",
@@ -151,10 +151,16 @@ def test_edit_and_research_survive_sending_and_replay():
     )
     flow.run(
         "record_prospecting",
-        dict(day="2027-02-01", market="italy", region="North", prospectIds=[pid], evidence="Press"),
-        START,
+        dict(
+            day="2027-02-01",
+            market="italy",
+            region="Emilia-Romagna",
+            prospectIds=[pid],
+            evidence="Press",
+        ),
+        "2027-02-01 11:00",
     )
-    flow.send("first", pid, BUYER, 1, START)
+    flow.send("first", pid, BUYER, 1, "2027-02-01 11:00")
     assert flow.crm.prospects[pid].dossier and flow.crm.prospects[pid].name == "Cafe"
     assert flow.crm.prospecting and flow.crm.policy and flow.crm.mailbox_synced_at
     assert flow.crm == rebuild(flow.ledger.values()) == decode(CrmState, encode(flow.crm))

@@ -26,9 +26,23 @@ To show the right logo for each GitHub theme:
 
 ## Feature animations (`features/`)
 
-Each file explains one feature in an 8-second loop that uses CSS `@keyframes` only. When the viewer
-asks for reduced motion, `@media (prefers-reduced-motion: reduce)` stops the animation. The image then
-shows its final frame, which tells the whole story. Colours follow the light or dark theme.
+Each file explains one feature in an 8-second CSS loop. The SVG's own reduced-motion rule
+works when opened directly. Chromium can apply an emulated motion preference to a page
+without passing it through to embedded SVG images.
+
+Use a static image by default and opt into animation only when the page matches
+`prefers-reduced-motion: no-preference`. Both versions follow the light or dark theme.
+
+```html
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/sequence.svg">
+  <img src="assets/static/sequence.svg" alt="Three steps share a thread on days 0, 4 and 11.">
+</picture>
+```
+
+Edit the files in `features/`, then run `python3 assets/static_features.py` to regenerate
+`static/`. Run with `--check` to detect stale copies. The generator keeps the base styles
+that show the complete diagram when animations are disabled.
 
 | File | What it shows |
 |---|---|
@@ -49,5 +63,6 @@ each fact.
 | File | Use |
 |---|---|
 | `check_assets.py` | `python3 assets/check_assets.py`. Checks every SVG for well-formed XML, size under 50 KB, nothing that `<img>` blocks, a reduced-motion rule when animated, and only `.example`, `.test` or `.invalid` addresses. Uses the standard library only. |
+| `check_motion.py` | Run `python3 assets/check_motion.py` with Pillow and Playwright installed (`python3 -m playwright install chromium`). Checks image selection and four frames per README image at desktop and mobile widths in both themes and motion modes. Uses local markup and files. |
 | `render_shots.py` | Takes screenshots like GitHub shows the images, in light and dark, and counts running animations under reduced motion. Needs Playwright with Chromium. Output goes to `_shots/`, which git ignores. |
 | `preview.html` | Every asset on one page. Open it in a browser, then switch the system theme. |

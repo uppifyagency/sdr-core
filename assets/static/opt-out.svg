@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="800" height="360" role="img" aria-labelledby="t d">
+<title id="t">One opt-out, blocked for good</title>
+<desc id="d">An opt-out reply arrives; the CRM classifies it, blocks the address, stops the pending steps, closes the deal as lost and refuses a later email the model prepares.</desc>
+<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:var(--muted)"/></marker></defs>
+<style>
+svg{--bg:#F6F8FA;--surface:#FFFFFF;--ink:#1F2328;--muted:#57606A;--line:#D0D7DE;--brand:#5B4BDB;--brand-soft:#ECE9FF;--ok:#1A7F37;--ok-soft:#DAFBE1;--no:#CF222E;--no-soft:#FFEBE9;--wait:#9A6700;--wait-soft:#FFF8C5}
+@media (prefers-color-scheme:dark){svg{--bg:#0D1117;--surface:#161B22;--ink:#E6EDF3;--muted:#9198A1;--line:#3D444D;--brand:#A79BFF;--brand-soft:#2A2550;--ok:#3FB950;--ok-soft:#12361F;--no:#F85149;--no-soft:#3D1416;--wait:#D29922;--wait-soft:#3A2D0B}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--ink);font-size:14px}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+.h{font-size:20px;font-weight:650}.cap{fill:var(--muted)}.mu{fill:var(--muted)}.s12{font-size:12px}.s13{font-size:13px}.s15{font-size:15px}.b{font-weight:600}
+.bg{fill:var(--bg)}.card{fill:var(--surface);stroke:var(--line)}.model{fill:var(--brand-soft);stroke:var(--brand)}.br{fill:var(--brand)}
+.okb{fill:var(--ok-soft);stroke:var(--ok)}.nob{fill:var(--no-soft);stroke:var(--no)}.okt{fill:var(--ok)}.not{fill:var(--no)}
+.wire{stroke:var(--muted);stroke-width:1.5;fill:none}.ico{stroke:var(--bg);stroke-width:2.4;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.strike{stroke:var(--no);stroke-width:2.5}.tok{fill:var(--brand);opacity:0}
+</style>
+<rect width="800" height="360" rx="16" class="bg"/>
+<text x="28" y="44" class="h">One opt-out, blocked for good</text>
+<text x="28" y="68" class="cap">The CRM classifies the reply, blocks the address and stops every sequence to it.</text>
+<g class="k1"><rect x="28" y="92" width="250" height="76" rx="10" class="card"/><text x="44" y="114" class="m s12 mu">from dana@northwind.example</text><text x="44" y="138" class="s15">“Please remove me</text><text x="44" y="158" class="s15">from your list.”</text></g>
+<g class="k2"><path d="M280 130L302 130" class="wire" marker-end="url(#ah)"/></g>
+<g class="k3"><rect x="306" y="92" width="166" height="76" class="card"/><text x="389" y="122" class="m s12 mu" text-anchor="middle">classified as</text><text x="389" y="146" class="m s15 b not" text-anchor="middle">opt-out</text></g>
+<g class="k4"><path d="M474 130L498 130" class="wire" marker-end="url(#ah)"/></g>
+<g class="k5"><rect x="502" y="92" width="270" height="76" class="nob"/><path d="M522 115v-3a4 4 0 0 1 8 0v3" style="fill:none;stroke:var(--no);stroke-width:2.2"/><rect x="518" y="115" width="16" height="12" rx="2" class="not"/><text x="546" y="120" class="m s13 b">dana@northwind.example</text><text x="546" y="140" class="b not">blocked permanently</text><text x="546" y="158" class="s12 mu">unless they write back first</text></g>
+<rect x="28" y="184" width="444" height="64" class="card"/>
+<text x="44" y="206" class="s13 mu">Pending steps</text>
+<rect x="44" y="216" width="80" height="22" rx="11" class="card"/>
+<text x="84" y="232" class="m s13" text-anchor="middle">Step 2</text>
+<rect x="136" y="216" width="80" height="22" rx="11" class="card"/>
+<text x="176" y="232" class="m s13" text-anchor="middle">Step 3</text>
+<g class="k6"><path d="M50 227h68M142 227h68" class="strike"/><text x="236" y="232" class="b not">stopped</text></g>
+<rect x="502" y="184" width="270" height="64" class="card"/>
+<text x="518" y="206" class="s13 mu">Open deal</text>
+<g class="k7"><circle cx="528" cy="228" r="9" class="not"/><path d="M524 224l8 8M532 224l-8 8" class="ico"/><text x="546" y="233" class="b not">closed as lost</text></g>
+<g class="k8"><rect x="28" y="266" width="300" height="70" rx="12" class="model"/><text x="44" y="290" class="s13 b">Model, later:</text><text x="44" y="312" class="s13">prepare email to</text><text x="44" y="328" class="m s12">dana@northwind.example</text></g>
+<g class="k9"><path d="M330 301L376 301" class="wire" marker-end="url(#ah)"/></g>
+<circle cx="338" cy="301" r="5" class="tok k10"/>
+<g class="k11"><rect x="380" y="266" width="392" height="70" class="nob"/><circle cx="404" cy="301" r="10" class="not"/><path d="M400 297l8 8M408 297l-8 8" class="ico"/><text x="426" y="296" class="m s13 b not">recipient blocked (opt-out)</text><text x="426" y="316" class="m s12 mu">every later email is refused</text></g>
+</svg>

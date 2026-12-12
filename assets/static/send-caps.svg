@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="800" height="360" role="img" aria-labelledby="t d">
+<title id="t">Send caps the model cannot raise</title>
+<desc id="d">Bars show the daily cap growing from 15 to 25, 35 and 40 per day; a log shows four reservations pass, the fifth refused until 10:10, then let through at 10:10.</desc>
+<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:var(--muted)"/></marker></defs>
+<style>
+svg{--bg:#F6F8FA;--surface:#FFFFFF;--ink:#1F2328;--muted:#57606A;--line:#D0D7DE;--brand:#5B4BDB;--brand-soft:#ECE9FF;--ok:#1A7F37;--ok-soft:#DAFBE1;--no:#CF222E;--no-soft:#FFEBE9;--wait:#9A6700;--wait-soft:#FFF8C5}
+@media (prefers-color-scheme:dark){svg{--bg:#0D1117;--surface:#161B22;--ink:#E6EDF3;--muted:#9198A1;--line:#3D444D;--brand:#A79BFF;--brand-soft:#2A2550;--ok:#3FB950;--ok-soft:#12361F;--no:#F85149;--no-soft:#3D1416;--wait:#D29922;--wait-soft:#3A2D0B}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--ink);font-size:14px}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+.h{font-size:20px;font-weight:650}.cap{fill:var(--muted)}.mu{fill:var(--muted)}.s12{font-size:12px}.s13{font-size:13px}.s15{font-size:15px}.b{font-weight:600}
+.bg{fill:var(--bg)}.card{fill:var(--surface);stroke:var(--line)}.model{fill:var(--brand-soft);stroke:var(--brand)}.br{fill:var(--brand)}
+.okb{fill:var(--ok-soft);stroke:var(--ok)}.nob{fill:var(--no-soft);stroke:var(--no)}.okt{fill:var(--ok)}.not{fill:var(--no)}
+.wire{stroke:var(--muted);stroke-width:1.5;fill:none}.ico{stroke:var(--bg);stroke-width:2.4;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.strike{stroke:var(--no);stroke-width:2.5}.tok{fill:var(--brand);opacity:0}
+.k1{transform-box:fill-box;transform-origin:50% 100%}
+.k3{transform-box:fill-box;transform-origin:50% 100%}
+.k5{transform-box:fill-box;transform-origin:50% 100%}
+.k7{transform-box:fill-box;transform-origin:50% 100%}
+</style>
+<rect width="800" height="360" rx="16" class="bg"/>
+<text x="28" y="44" class="h">Send caps the model cannot raise</text>
+<text x="28" y="68" class="cap">The daily cap ramps up week by week, and a burst limit spaces out the steps.</text>
+<rect x="28" y="90" width="334" height="254" rx="4" class="card"/>
+<text x="48" y="116" class="b">Daily cap by week</text>
+<text x="48" y="136" class="s12 mu">back to 15 after 5 idle working days</text>
+<rect x="60" y="253.5" width="52" height="52.5" rx="3" style="fill:var(--muted)" class="k1"/>
+<g class="k2"><text x="86" y="245.5" class="m s15 b" text-anchor="middle">15</text></g>
+<text x="86" y="326" class="s13 mu" text-anchor="middle">week 1</text>
+<rect x="136" y="218.5" width="52" height="87.5" rx="3" style="fill:var(--muted)" class="k3"/>
+<g class="k4"><text x="162" y="210.5" class="m s15 b" text-anchor="middle">25</text></g>
+<text x="162" y="326" class="s13 mu" text-anchor="middle">week 2</text>
+<rect x="212" y="183.5" width="52" height="122.5" rx="3" style="fill:var(--muted)" class="k5"/>
+<g class="k6"><text x="238" y="175.5" class="m s15 b" text-anchor="middle">35</text></g>
+<text x="238" y="326" class="s13 mu" text-anchor="middle">week 3</text>
+<rect x="288" y="166.0" width="52" height="140.0" rx="3" style="fill:var(--muted)" class="k7"/>
+<g class="k8"><text x="314" y="158.0" class="m s15 b" text-anchor="middle">40</text></g>
+<text x="314" y="326" class="s13 mu" text-anchor="middle">week 4+</text>
+<path d="M48 306H342" style="stroke:var(--line);stroke-width:1.5"/>
+<rect x="382" y="90" width="390" height="254" rx="4" class="card"/>
+<text x="402" y="116" class="b">Burst limit: 4 in any 10 minutes</text>
+<g class="k9"><text x="402" y="149" class="m s15 b">10:00</text><circle cx="474" cy="144" r="9" class="okt"/><path d="M469.5 144.5l3 3l6-6.5" class="ico"/><text x="492" y="149" class="m s13">reserved</text></g>
+<g class="k10"><text x="402" y="179" class="m s15 b">10:02</text><circle cx="474" cy="174" r="9" class="okt"/><path d="M469.5 174.5l3 3l6-6.5" class="ico"/><text x="492" y="179" class="m s13">reserved</text></g>
+<g class="k11"><text x="402" y="209" class="m s15 b">10:04</text><circle cx="474" cy="204" r="9" class="okt"/><path d="M469.5 204.5l3 3l6-6.5" class="ico"/><text x="492" y="209" class="m s13">reserved</text></g>
+<g class="k12"><text x="402" y="239" class="m s15 b">10:06</text><circle cx="474" cy="234" r="9" class="okt"/><path d="M469.5 234.5l3 3l6-6.5" class="ico"/><text x="492" y="239" class="m s13">reserved</text></g>
+<g class="k13"><rect x="392" y="252" width="370" height="46" rx="4" class="nob"/><text x="402" y="271" class="m s15 b">10:07</text><circle cx="474" cy="266" r="9" class="not"/><path d="M470 262l8 8M478 262l-8 8" class="ico"/><text x="492" y="271" class="m s13 b not">burst limit: 4 in 10 min</text><text x="492" y="289" class="m s12">next step from 10:10</text></g>
+<g class="k14"><text x="402" y="327" class="m s15 b">10:10</text><circle cx="474" cy="322" r="9" class="okt"/><path d="M469.5 322.5l3 3l6-6.5" class="ico"/><text x="492" y="327" class="m s13">reserved</text></g>
+</svg>

@@ -7,7 +7,6 @@ from datetime import datetime
 
 from sdr_core.core.codec import JsonObject
 from sdr_core.core.model import (
-    CommandId,
     CommandRejected,
     Contact,
     CrmState,
@@ -28,9 +27,7 @@ class AddProspect:
     segment: SegmentId | None = None
 
 
-def add_prospect(
-    crm: CrmState, payload: AddProspect, at: datetime, command_id: CommandId
-) -> tuple[CrmState, JsonObject]:
+def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[CrmState, JsonObject]:
     if not payload.contacts:
         raise CommandRejected("a prospect needs at least one contact")
     owners = {contact.email: p.id for p in crm.prospects.values() for contact in p.contacts}

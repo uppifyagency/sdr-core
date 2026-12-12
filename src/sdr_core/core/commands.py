@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
 from sdr_core.core.codec import JsonObject, decode, encode
+from sdr_core.core.inbound import IngestMessage, ingest_message
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState
 from sdr_core.core.prospects import AddProspect, add_prospect
 from sdr_core.core.suppression import (
@@ -61,8 +62,8 @@ class Applied:
 @dataclass(frozen=True)
 class Handler(Generic[P]):
     payload: type[P]
-    # Handlers take the time only from `at` and derive new ids only from content or command_id.
-    run: Callable[[CrmState, P, datetime, CommandId], tuple[CrmState, JsonObject]]
+    # Handlers take the time only from `at`.
+    run: Callable[[CrmState, P, datetime], tuple[CrmState, JsonObject]]
 
 
 def fingerprint(command: Command) -> str:
@@ -89,7 +90,7 @@ def _run(crm: CrmState, command: Command) -> tuple[CrmState, JsonObject]:
     if handler is None:
         raise CommandRejected(f"unknown command type {command.type!r}")
     payload = decode(handler.payload, command.payload, "$.payload")
-    return handler.run(crm, payload, command.at, command.command_id)
+    return handler.run(crm, payload, command.at)
 
 
 def apply(crm: CrmState, ledger: Ledger, command: Command, revision: int) -> Applied:
@@ -110,6 +111,7 @@ def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
 
 HANDLERS: Mapping[str, Handler[Any]] = {
     "add_prospect": Handler(AddProspect, add_prospect),
+    "ingest_message": Handler(IngestMessage, ingest_message),
     "suppress_recipient": Handler(SuppressRecipient, suppress_recipient),
     "record_erasure_request": Handler(RecordErasureRequest, record_erasure_request),
     "close_erasure_task": Handler(CloseErasureTask, close_erasure_task),

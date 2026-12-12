@@ -1,0 +1,391 @@
+"""Inbound mail: classify each message, then apply what its category means to the CRM.
+
+The patterns cover Italian, English, French, Spanish, Portuguese and German. Every guard leans
+toward blocking: a person who asked not to be written to must never get another email.
+"""
+
+import dataclasses
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from sdr_core.core.codec import JsonObject, encode
+from sdr_core.core.model import (
+    Category,
+    Classification,
+    CommandRejected,
+    CrmState,
+    Direction,
+    EmailAddress,
+    Message,
+    MessageId,
+    ProspectId,
+    SequenceStep,
+    Stage,
+    ThreadId,
+)
+from sdr_core.core.suppression import open_erasure_task, prospects_of, stop_ready, suppress
+
+# A request to delete the writer's own data: a deletion verb followed by a possessive and a kind of
+# personal data ("i miei dati", "my data"). Without the possessive it does not fire, so "cancellate
+# la riunione" or someone else's data stays with the ordinary classification.
+ERASURE = re.compile(
+    r"\b(?:(?:cancell|elimin)(?:are|ate|iate|aste|i|a|azione)|rimuov(?:ere|ete|iate|a|i)|rimozione)\s+"
+    r"(?:(?:tutt[ie]|ogni|qualsiasi|qualunque|i|il|la|le|lo|gli|dei|del|della|delle|degli|di)\s+)*"
+    r"(?:mi(?:o|a|ei|e)|nostr[oaie])\s+(?:dat[oi]|recapit[oi]|indirizz[oi]|e-?mail|mail|contatt[oi]"
+    r"|informazioni|nominativ[oi])\b"
+    r"|\b(?:delete|erase|remove|purge)\s+(?:all\s+(?:of\s+)?)?my\s+(?:personal\s+)?"
+    r"(?:data|details|information|e-?mail|address|contact)"
+    r"|\b(?:have|get|want) my (?:personal )?(?:data|details|information) (?:deleted|erased)"
+    r"|\b(?:deletion|erasure)\s+of\s+my\s+(?:personal\s+)?(?:data|details|information)"
+    r"|\bl[öo]schen\s+sie\s+(?:bitte\s+)?(?:alle\s+)?meine\s+(?:\w+\s+)?daten"
+    r"|\bl[öo]schung\s+meiner\s+(?:\w+\s+)?daten"
+    r"|\b(?:supprim|effac)(?:er|ez)\s+(?:toutes\s+)?mes\s+(?:donn[ée]es|coordonn[ée]es)"
+    r"|\bsuppression\s+de\s+mes\s+donn[ée]es"
+    r"|\b(?:borr|elimin|suprim)(?:ar|en|ad)\s+(?:todos\s+)?mis\s+datos"
+    r"|\b(?:apagu?|elimin|exclu)(?:ar|em|ir|am)\s+(?:todos\s+)?(?:os\s+)?meus\s+dados",
+    re.I,
+)
+# Negation guard: in the same clause, before the request, a negation or a hypothesis cancels it
+# ("non vi chiedo di", "if one day I ask you to").
+ERASURE_DENIED = re.compile(
+    r"\b(?:non|se|qualora|caso|not|don['\u2019]t|never|if|whether|nicht|niemals|nunca|n[ãa]o|jamais"
+    r"|pas)\b",
+    re.I,
+)
+# Question guard: these stop wordings count only when the text asks nothing. "Can you send the
+# link? After that, send me no more offers" first wants an answer.
+STOP_WITHOUT_QUESTION = re.compile(
+    r"\bnon (?:mi |ci )?(?:mand|invi)ate(?:mi|ci)? (?:pi[uù]|altr[ei]|ulteriori)\b"
+    r"|^\W*basta cos[iì]\W*(?:grazie\W*)?$",
+    re.I | re.M,
+)
+# "Cancellami" alone is an opt-out; "cancellami la riunione" is not (the lookahead). "Non
+# scrivermi più" needs punctuation or the end after it, so "non scrivermi più tardi" is not one.
+OPT_OUT = re.compile(
+    r"\b(non (?:mi |ci )?(?:contattat(?:emi|eci|e|i)|contattare)|non desidero (?:pi[uù]|ricevere)"
+    r"|non voglio pi[uù] ricevere|rimuov(?:ete|imi|etemi|erci)"
+    r"|cancella(?:temi|teci|mi)\b(?!\s+(?:l['\u2019]|la |il |lo |le |gli |i |un |una |quest))"
+    r"|toglietemi|togliete(?:mi|ci)? dall[ae] (?:vostr[ae] )?(?:lista|mailing)"
+    r"|disiscriv(?:etemi|imi|ermi)|non (?:mi |ci )?scriv(?:ete|etemi|eteci) pi[uù]"
+    r"|(?:di |^\s*)non scriver(?:mi|ci) pi[uù](?=\s*(?:[.!?,;]|$))"
+    r"|stop (?:contacting|emailing|sending)|do not (?:contact|email)"
+    r"|don['\u2019]t (?:contact|email) me"
+    r"|(?:please )?remove me from|please remove me|take me off|unsubscribe me"
+    r"|d[ée]sinscri(?:vez|re|ption)|d[ée]sabonn|retirez[- ]moi"
+    r"|ne (?:me )?(?:contactez|[ée]crivez) plus"
+    r"|ne (?:plus|souhaite plus) recevoir"
+    r"|d[ae]rme de baja|dadme de baja|no me (?:contacte[ns]?|escrib[ao]n?) m[aá]s"
+    r"|no (?:deseo|quiero) recibir|elim[ií]n(?:en|e|ad)me de"
+    r"|descadastr|remov(?:a|am)-me|n[aã]o me (?:contate|contactem?|escrevam?) mais"
+    r"|n[aã]o (?:quero|desejo) (?:mais )?receber"
+    r"|abmelden|austragen|keine (?:weiteren )?(?:e-?mails|nachrichten)"
+    r"|nicht mehr (?:kontaktieren|anschreiben|schreiben)|entfernen sie mich"
+    # Further ways to withdraw consent, grouped by language.
+    r"|non (?:contattar(?:mi|ci)|voglio pi[uù] essere contattat[oa])"
+    r"|smettet[ea] di (?:inviar|mandar|scriver|contattar)(?:mi|ci)"
+    r"|rimuover(?:mi|ci) dall"
+    r"|no longer (?:wish|want) to receive|(?:do not|don['\u2019]t) send (?:me|us) (?:any )?more"
+    r"|take us off|opt (?:me|us) out|never (?:contact|email|write to) (?:me|us)"
+    r"|(?:kontaktieren|schreiben) sie (?:mich|mir|uns) (?:bitte )?nicht mehr"
+    r"|(?:nehmen|streichen) sie (?:mich|uns) aus (?:\w+ ){0,3}(?:verteiler|mailingliste|liste)"
+    r"|melden sie (?:mich|uns) (?:\w+ ){0,5}ab\b"
+    r"|no vuelva[n]? a (?:escribir|contactar)(?:me|nos)|(?:den|de|dad)me de baja"
+    r"|dejen? de (?:enviar|escribir|contactar)(?:me|nos)|s[áa]quen?me de (?:su |la )?lista"
+    r"|parem? de (?:me |nos )?(?:enviar|escrever|contactar)|n[aã]o me enviem? mais"
+    r"|n[aã]o (?:quero|desejo) mais ser conta[c]?tad[oa]"
+    r"|retirem? (?:o )?meu (?:endere[çc]o|e-?mail) da lista"
+    r"|ne plus (?:me |nous )?contacter|ne m['\u2019][ée]crivez plus"
+    r"|(?:me|nous) retirer de (?:votre |la )?liste|ne veux plus recevoir"
+    r"|cessez de (?:m['\u2019]|nous )(?:envoyer|[ée]crire)"
+    r")"
+    r"|^\W*(?:please\s+)?(?:unsubscribe|stop)\W*$",
+    re.I | re.M,
+)
+# "Only" guard: "not interested only in X, we also want Y" asks for more, it does not refuse.
+REFUSAL = re.compile(
+    r"\b(non siamo interessat[ie]|non sono interessat[oa]|non ci interessa|non fa per noi"
+    r"|not interested)\b(?!\s+(?:solo|soltanto|unicamente|esclusivamente|only|just)\b)"
+)
+# Strict on purpose: a human reply mistaken for an automatic one would let a follow-up go out.
+AUTO_REPLY_SUBJECT = re.compile(
+    r"\b(fuori ufficio|risposta automatica|out of (?:the )?office|automatic reply|auto[- ]?reply"
+    r"|autoreply|r[ée]ponse automatique|absent(?:e)? du bureau|respuesta autom[aá]tica"
+    r"|fuera de la oficina|resposta autom[aá]tica|fora do escrit[oó]rio|abwesenheitsnotiz"
+    r"|automatische antwort)\b",
+    re.I,
+)
+AUTO_REPLY_BODY = re.compile(
+    r"\b(messaggio (?:generato )?automatico|risposta automatica|automatic reply"
+    r"|this is an automated"
+    r"|auto-?generated|r[ée]ponse automatique|message automatique|respuesta autom[aá]tica"
+    r"|mensaje autom[aá]tico|resposta autom[aá]tica|mensagem autom[aá]tica|automatische antwort"
+    r"|automatisch generiert)",
+    re.I,
+)
+ADMIN_SUBJECT = re.compile(r"\b(fattura|invoice|pagamento|payment|scadenza pagamento)\b")
+NON_COMMERCIAL = re.compile(
+    r"\b(newsletter|otp|verification code|codice di verifica|security alert|avviso di sicurezza)\b"
+)
+BOUNCE_SENDER = re.compile(r"mailer-daemon|postmaster")
+BOUNCE_SUBJECT = re.compile(r"undeliver|delivery (?:status|failure)|mancata consegna")
+DSN_STATUS = re.compile(r"^Status:[ \t]*([45]\.\d{1,3}\.\d{1,3})\b", re.I | re.M)
+DSN_RECIPIENT = re.compile(
+    r"^(?:Final|Original)-Recipient:\s*rfc822;\s*([^\s<>]+@[^\s<>]+)", re.I | re.M
+)
+# The current text ends where the quoted conversation starts.
+QUOTE_START = re.compile(r"\s*(On .+wrote:|Il .+ha scritto:|Da:|From:|[-_]{3,})", re.I)
+STATUS_SHAPE = re.compile(r"\d\.\d{1,3}\.\d{1,3}")
+
+
+@dataclass(frozen=True)
+class DeliveryStatus:
+    recipient: EmailAddress
+    status: str  # RFC 3464 status such as 5.1.1
+
+    def __post_init__(self) -> None:
+        if not STATUS_SHAPE.fullmatch(self.status):
+            raise ValueError(f"invalid delivery status {self.status!r}")
+
+
+@dataclass(frozen=True)
+class IngestMessage:
+    id: MessageId
+    direction: Direction
+    sender: EmailAddress
+    to: tuple[EmailAddress, ...]
+    subject: str
+    at: datetime
+    cc: tuple[EmailAddress, ...] = ()
+    thread_id: ThreadId | None = None
+    body: str = ""
+    in_reply_to: str | None = None
+    references: tuple[str, ...] = ()
+    headers: Mapping[str, str] = field(default_factory=dict)
+    delivery_status: tuple[DeliveryStatus, ...] = ()
+    is_delivery_report: bool = False
+
+    def header(self, name: str) -> str | None:
+        found = [value for key, value in self.headers.items() if key.lower() == name.lower()]
+        return found[0].strip().lower() if found else None
+
+
+def current_text(body: str) -> str:
+    """The text the sender wrote now: quoted lines and the quoted conversation are dropped."""
+    lines = []
+    for line in body.splitlines():
+        if QUOTE_START.match(line):
+            break
+        if not line.lstrip().startswith(">"):
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _request_text(message: IngestMessage) -> str:
+    # A new subject can itself be the request. Ignore inherited conversation titles.
+    body = current_text(message.body)
+    if re.match(r"^(?:re|fw|fwd|aw|sv|r):", message.subject.strip(), re.I):
+        return body
+    return message.subject + "\n" + body
+
+
+def erasure_request(text: str) -> str | None:
+    for match in ERASURE.finditer(text):
+        clause = re.split(r"[.!?;:,\n]", text[: match.start()])[-1]
+        if not ERASURE_DENIED.search(clause):
+            return match.group()
+    return None
+
+
+def _is_auto_reply(message: IngestMessage, subject: str, text: str) -> bool:
+    return (
+        (message.header("Auto-Submitted") or "").startswith("auto-replied")
+        or bool(message.header("X-Autoreply"))
+        or message.header("Precedence") == "auto_reply"
+        or bool(AUTO_REPLY_SUBJECT.search(subject))
+        or bool(AUTO_REPLY_BODY.search(text[:300]))
+    )
+
+
+def _delivery_blocks(body: str) -> tuple[DeliveryStatus, ...]:
+    statuses = []
+    for block in re.split(r"\r?\n[ \t]*\r?\n", body):
+        status = DSN_STATUS.search(block)
+        recipient = DSN_RECIPIENT.search(block)
+        if status and recipient:
+            try:
+                statuses.append(DeliveryStatus(EmailAddress(recipient[1]), status[1]))
+            except ValueError:
+                continue
+    return tuple(statuses)
+
+
+def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress, ...]]:
+    """The source's rule order; the first rule that matches decides."""
+    if message.direction is Direction.OUTBOUND:
+        return Category.OUTBOUND, "sent from one of our addresses", message.to
+    sender = (message.sender,)
+    subject = message.subject.lower()
+    # DSNs can also carry Auto-Submitted. Keep each status with its own recipient.
+    report = message.is_delivery_report or BOUNCE_SENDER.search(message.sender)
+    possible = report or BOUNCE_SUBJECT.search(subject)
+    statuses = message.delivery_status or (_delivery_blocks(message.body) if possible else ())
+    for prefix, category in (("5.", Category.HARD_BOUNCE), ("4.", Category.SOFT_BOUNCE)):
+        failed = tuple(s.recipient for s in statuses if s.status.startswith(prefix))
+        if failed:
+            return category, f"delivery status {prefix}x for the failed recipient", failed
+    if possible and (report or not OPT_OUT.search(_request_text(message))):
+        return (
+            Category.NEEDS_REVIEW,
+            "possible bounce without a failed recipient and status",
+            sender,
+        )
+    text = _request_text(message).lower()
+    if OPT_OUT.search(text) or ("?" not in text and STOP_WITHOUT_QUESTION.search(text)):
+        return Category.OPT_OUT, "explicit request not to be contacted in the current text", sender
+    if _is_auto_reply(message, subject, text) and not erasure_request(text):
+        return Category.AUTO_REPLY, "automatic reply header or wording; not a person", sender
+    if REFUSAL.search(text):
+        return Category.REFUSAL, "explicit refusal in the current text", sender
+    if ADMIN_SUBJECT.search(subject):
+        return Category.ADMIN, "administrative subject", sender
+    if NON_COMMERCIAL.search(subject + "\n" + text[:300]):
+        return Category.NON_COMMERCIAL, "newsletter, code or security notice", sender
+    if text.strip() and (message.in_reply_to or message.references):
+        return Category.REPLY, "inbound message linked to a conversation", sender
+    return Category.NEEDS_REVIEW, "not enough to classify automatically", sender
+
+
+def classify(message: IngestMessage) -> Classification:
+    category, evidence, subjects = _category(message)
+    if category.is_human and not (
+        message.is_delivery_report or BOUNCE_SENDER.search(message.sender)
+    ):
+        request = erasure_request(_request_text(message))
+        if request:
+            return Classification(
+                message.id, Category.OPT_OUT, "erasure request", subjects, erasure_request=request
+            )
+    return Classification(message.id, category, evidence, subjects)
+
+
+def _linked(
+    state: CrmState, message: IngestMessage, subjects: tuple[EmailAddress, ...]
+) -> set[ProspectId]:
+    linked = set().union(*(prospects_of(state, address) for address in subjects))
+    references = {*message.references, message.in_reply_to} - {None}
+    for ref in references:
+        if ref in state.messages:
+            linked.update(state.messages[ref].prospect_ids)
+    if message.thread_id is not None:
+        linked |= {o.prospect_id for o in state.outbox.values() if o.thread_id == message.thread_id}
+        linked |= {
+            prospect_id
+            for earlier in state.messages.values()
+            if earlier.thread_id == message.thread_id
+            for prospect_id in earlier.prospect_ids
+        }
+    return linked
+
+
+def _soft_bounced_before(state: CrmState, classification: Classification) -> bool:
+    return any(
+        other.message_id != classification.message_id
+        and other.category is Category.SOFT_BOUNCE
+        and set(other.subjects) & set(classification.subjects)
+        for other in state.classifications.values()
+    )
+
+
+def halts_sequence(state: CrmState, classification: Classification) -> bool:
+    """A soft bounce halts the sequence only the second time for the same address."""
+    if classification.category is Category.SOFT_BOUNCE:
+        return _soft_bounced_before(state, classification)
+    return classification.category.halts_sequence
+
+
+def sequence_halt(state: CrmState, prospect_id: ProspectId) -> Classification | None:
+    """The latest inbound classification linked to the prospect that halts its sequence."""
+    linked = sorted(
+        (m for m in state.messages.values() if prospect_id in m.prospect_ids),
+        key=lambda m: (m.at, m.id),
+    )
+    halting = [
+        state.classifications[m.id]
+        for m in linked
+        if m.direction is Direction.INBOUND and halts_sequence(state, state.classifications[m.id])
+    ]
+    return halting[-1] if halting else None
+
+
+def _result(classification: Classification, message: Message) -> JsonObject:
+    encoded = encode(classification)
+    assert isinstance(encoded, dict)
+    return encoded | {"prospectIds": [str(p) for p in message.prospect_ids]}
+
+
+def ingest_message(
+    crm: CrmState, payload: IngestMessage, at: datetime
+) -> tuple[CrmState, JsonObject]:
+    classification = classify(payload)
+    stored = crm.messages.get(payload.id)
+    if stored is not None:
+        # The same mailbox message seen again under another command id changes nothing.
+        if stored.sender != payload.sender or crm.classifications.get(payload.id) != classification:
+            raise CommandRejected(f"conflicting message for id {payload.id}")
+        return crm, _result(classification, stored)
+    category = classification.category
+    linked = _linked(crm, payload, classification.subjects)
+    halts = payload.direction is Direction.INBOUND and halts_sequence(crm, classification)
+    message = Message(
+        id=payload.id,
+        direction=payload.direction,
+        sender=payload.sender,
+        to=payload.to,
+        subject=payload.subject,
+        at=payload.at,
+        cc=payload.cc,
+        thread_id=payload.thread_id,
+        prospect_ids=tuple(sorted(linked)),
+    )
+    crm = dataclasses.replace(
+        crm,
+        messages={**crm.messages, message.id: message},
+        classifications={**crm.classifications, message.id: classification},
+    )
+    if category.blocks is not None:
+        for address in classification.subjects:
+            crm = suppress(crm, address, category.blocks, str(message.id), at, message.id)
+    if classification.erasure_request is not None:
+        crm, _ = open_erasure_task(
+            crm,
+            payload.sender,
+            linked,
+            classification.erasure_request,
+            at,
+            message.id,
+        )
+    if category is Category.SOFT_BOUNCE:
+        # The first soft bounce cancels only what is ready for that address; the sequence retries.
+        bounced = set(classification.subjects)
+        crm = stop_ready(crm, lambda outreach: outreach.to in bounced)
+    if halts:
+        crm = stop_ready(
+            crm,
+            lambda outreach: (
+                outreach.prospect_id in linked and isinstance(outreach.purpose, SequenceStep)
+            ),
+        )
+    if category is Category.REPLY:
+        crm = _mark_replied(crm, linked)
+    return crm, _result(classification, message)
+
+
+def _mark_replied(crm: CrmState, linked: set[ProspectId]) -> CrmState:
+    replied = {
+        prospect.id: dataclasses.replace(prospect, stage=Stage.REPLIED)
+        for prospect in crm.prospects.values()
+        if prospect.id in linked and prospect.stage in (Stage.TO_CONTACT, Stage.CONTACTED)
+    }
+    return dataclasses.replace(crm, prospects={**crm.prospects, **replied})

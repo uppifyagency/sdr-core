@@ -9,7 +9,6 @@ from datetime import datetime
 from sdr_core.core.codec import JsonObject
 from sdr_core.core.model import (
     Category,
-    CommandId,
     CommandRejected,
     CrmState,
     Direction,
@@ -62,6 +61,8 @@ def suppress(
     """Block an address. A block never steps down; every READY outreach to a blocked address
     stops."""
     current = state.suppressions.get(address)
+    if current is not None:
+        at = max(at, current.at)
     if current is None or reason.rank >= current.reason.rank:
         block = Suppression(address, reason, evidence, at, message_id)
         state = dataclasses.replace(state, suppressions={**state.suppressions, address: block})
@@ -73,7 +74,7 @@ def prospects_of(state: CrmState, address: EmailAddress) -> set[ProspectId]:
     return {
         prospect.id
         for prospect in state.prospects.values()
-        if any(contact.email == address for contact in prospect.contacts)
+        if any(_mailbox(contact.email) == _mailbox(address) for contact in prospect.contacts)
     }
 
 
@@ -84,10 +85,10 @@ def open_erasure_task(
     request: str,
     at: datetime,
     message_id: MessageId | None,
-    source: str,
 ) -> tuple[CrmState, ErasureTaskId]:
-    """One task per request: `source` is the message id, or the command id for a request made
-    outside the mailbox. A task that already exists is left as it is, open or closed."""
+    """One task per message. Manual requests use the next permanent task ordinal.
+    A command replay never reaches the handler, and closed tasks remain in the ledger."""
+    source = f"mail:{message_id}" if message_id else f"manual:{len(state.erasure_tasks)}"
     digest = hashlib.sha256(f"{address}|{source}".encode()).hexdigest()[:12].upper()
     task_id = ErasureTaskId("E-" + digest)
     if task_id in state.erasure_tasks:
@@ -110,7 +111,7 @@ class SuppressRecipient:
 
 
 def suppress_recipient(
-    crm: CrmState, payload: SuppressRecipient, at: datetime, command_id: CommandId
+    crm: CrmState, payload: SuppressRecipient, at: datetime
 ) -> tuple[CrmState, JsonObject]:
     evidence = _required(payload.evidence, "evidence")
     crm = suppress(crm, payload.address, payload.reason, evidence, at)
@@ -129,7 +130,7 @@ class RecordErasureRequest:
 
 
 def record_erasure_request(
-    crm: CrmState, payload: RecordErasureRequest, at: datetime, command_id: CommandId
+    crm: CrmState, payload: RecordErasureRequest, at: datetime
 ) -> tuple[CrmState, JsonObject]:
     """The owner records an erasure asked by phone or found by rereading a message. The message
     need not be ingested: refusing the record would leave the address reachable."""
@@ -147,7 +148,6 @@ def record_erasure_request(
         request,
         at,
         payload.message_id,
-        payload.message_id or command_id,
     )
     return crm, {
         "taskId": task_id,
@@ -163,7 +163,7 @@ class CloseErasureTask:
 
 
 def close_erasure_task(
-    crm: CrmState, payload: CloseErasureTask, at: datetime, command_id: CommandId
+    crm: CrmState, payload: CloseErasureTask, at: datetime
 ) -> tuple[CrmState, JsonObject]:
     """Closing records what the owner did. The suppression stays."""
     task = crm.erasure_tasks.get(payload.task_id)
@@ -184,7 +184,7 @@ class ReleaseRecipient:
 
 
 def release_recipient(
-    crm: CrmState, payload: ReleaseRecipient, at: datetime, command_id: CommandId
+    crm: CrmState, payload: ReleaseRecipient, at: datetime
 ) -> tuple[CrmState, JsonObject]:
     address = payload.address
     block = crm.suppressions.get(address)
@@ -239,10 +239,11 @@ def _check_second_thoughts(crm: CrmState, block: Suppression, message_id: Messag
         if other.direction is Direction.INBOUND
         and _mailbox(other.sender) == _mailbox(address)
         and crm.classifications[other.id].category.is_human
-        and other.at > message.at
+        and other.id != message_id
+        and other.at >= message.at
     ]
     if later:
         latest = max(later, key=lambda other: other.at)
         raise CommandRejected(
-            f"message {latest.id} from {address} came after {message_id}; the later message wins"
+            f"message {latest.id} from {address} is as recent as or later than {message_id}"
         )

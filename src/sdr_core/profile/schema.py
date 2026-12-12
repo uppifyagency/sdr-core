@@ -65,6 +65,7 @@ class Market:
     name: str
     countries: tuple[CountryCode, ...]
     prospecting_at: time
+    regions: tuple[str, ...]
 
 
 @dataclass(frozen=True)

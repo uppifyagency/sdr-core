@@ -8,6 +8,7 @@ from sdr_core.adapters.scheduler import cli as schedule
 from sdr_core.bench import cli as bench
 from sdr_core.core.store import WriterBusy
 from sdr_core.http import serve
+from sdr_core.lanes import cli as lanes
 from sdr_core.privacy import find_root
 from sdr_core.verify import verify
 
@@ -24,9 +25,12 @@ def main(argv: list[str] | None = None) -> int:
     serve_parser.add_argument("--port", type=int, default=8765, help="port (default: 8765)")
     bench.add_parser(commands)
     schedule.add_parser(commands)
+    lanes.add_parsers(commands)
     args = parser.parse_args(argv)
     if args.command == "bench":
         return bench.run(args)
+    if args.command in lanes.COMMANDS:
+        return lanes.run(args)
     if args.command == "schedule":
         return schedule.run(args)
     if args.command == "serve":

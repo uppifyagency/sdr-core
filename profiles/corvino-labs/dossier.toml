@@ -1,0 +1,33 @@
+# A first contact requires tier A or B and research younger than this many days.
+max_age_days = 30
+a_from = 8
+b_from = 5
+
+# Choose one level per axis. The best levels must add up to 10.
+# Any listed exclusion forces tier C, regardless of the total.
+[axes.rooms]
+description = "Do the public photos show the rooms we could treat?"
+points = { none = 0, unclear = 1, seen = 2 }
+exclude = { none = "no photos of the rooms" }
+
+[axes.need]
+description = "How much of the acoustic problem remains?"
+points = { covered = 0, partial = 1, uncovered = 2 }
+exclude = { covered = "the rooms already have acoustic treatment" }
+
+[axes.timing]
+description = "When is the opening, renovation or change of use?"
+points = { unknown = 0, later = 1, now = 2 }
+
+[axes.budget]
+description = "Is there evidence of a budget for room improvements?"
+points = { unknown = 0, hint = 1, documented = 2 }
+
+[axes.access]
+description = "Who can approve the work?"
+points = { unreachable = 0, central = 0, to_verify = 0, generic = 1, decision_maker = 2 }
+
+[axes.access.exclude]
+unreachable = "no reachable contact"
+central = "purchases are made centrally"
+to_verify = "who buys is unclear"

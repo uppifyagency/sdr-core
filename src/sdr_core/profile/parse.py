@@ -442,18 +442,21 @@ def _check_required_footers(
 
 
 def _markets(root: _Table) -> tuple[Market, ...] | None:
-    tables = root.tables("markets", _keys("name", "countries", "prospecting_at"))
+    tables = root.tables("markets", _keys("name", "countries", "prospecting_at", "regions"))
     markets = [
         _build(
             Market,
             name=t.get("name", _text),
             countries=t.items("countries", _country, non_empty=True),
             prospecting_at=t.get("prospecting_at", _clock),
+            regions=t.items("regions", lambda v: _text(v).strip(), non_empty=True),
         )
         for t in tables
     ]
     seen: set[str] = set()
     for t, market in zip(tables, markets, strict=True):
+        if market is not None and len(set(market.regions)) != len(market.regions):
+            root.reader.fail(t.at("regions"), "duplicate region")
         if market is not None and market.name in seen:
             root.reader.fail(t.at("name"), f"duplicate market name {market.name!r}")
         elif market is not None:

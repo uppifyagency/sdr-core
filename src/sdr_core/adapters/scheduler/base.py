@@ -24,7 +24,23 @@ class SchedulerError(Exception):
     """A failure the user can act on: a bad name or interval, or a backend command that failed."""
 
 
+def _decode_windows(data: bytes) -> str:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    if data[1:2] == b"\x00":
+        return data.decode("utf-16-le")
+    return data.decode("oem", errors="replace")
+
+
 def run(argv: Sequence[str], stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    if sys.platform == "win32" and argv[0] == "schtasks":
+        result = subprocess.run(list(argv), capture_output=True, check=False)
+        return subprocess.CompletedProcess(
+            result.args,
+            result.returncode,
+            _decode_windows(result.stdout),
+            _decode_windows(result.stderr),
+        )
     return subprocess.run(list(argv), input=stdin, text=True, capture_output=True, check=False)
 
 

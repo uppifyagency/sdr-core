@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -43,11 +45,22 @@ def parse_name(name: str) -> str:
 def parse_every(text: str) -> timedelta:
     match = re.fullmatch(r"(\d+)([smhd])", text.strip())
     if not match:
-        raise SchedulerError(f"interval {text!r} must look like 90s, 30m, 2h or 1d")
+        raise SchedulerError(f"interval {text!r} must look like 30m, 2h or 1d")
     seconds = int(match[1]) * _UNITS[match[2]]
     if seconds < 60 or seconds % 60:
         raise SchedulerError(f"interval {text!r} must be a whole number of minutes, at least 1m")
     return timedelta(seconds=seconds)
+
+
+def resolve(argv: Sequence[str]) -> tuple[str, ...]:
+    """argv with a bare program name made absolute: schedulers run jobs with a minimal PATH."""
+    program = argv[0]
+    if os.sep in program or (os.altsep and os.altsep in program):
+        return tuple(argv)
+    found = shutil.which(program)
+    if found is None:
+        raise SchedulerError(f"program {program!r} is not on PATH; give its full path")
+    return (found, *argv[1:])
 
 
 def minutes(every: timedelta) -> int:

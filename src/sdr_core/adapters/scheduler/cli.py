@@ -15,6 +15,7 @@ from sdr_core.adapters.scheduler import (
     parse_name,
     select_backend,
 )
+from sdr_core.adapters.scheduler.base import resolve
 
 
 def add_parser(commands: argparse._SubParsersAction) -> None:
@@ -37,7 +38,7 @@ def run(args: argparse.Namespace) -> int:
             argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
             if not argv:
                 raise SchedulerError("give the command to schedule after --")
-            scheduler.install(parse_every(args.every), argv)
+            scheduler.install(parse_every(args.every), resolve(argv))
         elif args.action == "uninstall":
             scheduler.uninstall()
         status = scheduler.status()

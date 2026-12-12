@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections.abc import Sequence
 from datetime import timedelta
@@ -41,7 +42,10 @@ def render_line(job: Job) -> str:
     command = " ".join(shlex.quote(part) for part in job.command)
     line = f"{schedule} cd {shlex.quote(str(job.workdir))} && {command}"
     line += f" >> {shlex.quote(str(job.log))} 2>&1"
-    # cron turns an unescaped % into a newline and drops the backslash of \%.
+    # cron turns an unescaped % into a newline and drops the backslash of \%. A backslash already
+    # before % would turn that escape into \\ followed by a bare %: an empty '' (a no-op for the
+    # shell) separates them first.
+    line = re.sub(r"(?<=\\)%", "''%", line)
     return line.replace("%", "\\%") + f" # sdr-core:{job.name}\n"
 
 

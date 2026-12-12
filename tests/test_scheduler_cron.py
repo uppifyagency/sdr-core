@@ -1,4 +1,6 @@
+import os
 import subprocess
+import sys
 from datetime import timedelta
 
 import pytest
@@ -100,9 +102,8 @@ def test_uninstall_when_absent_is_a_no_op(tmp_path, text):
 def test_status_round_trips_spaces_and_percent(tmp_path):
     fake = FakeCrontab()
     cron = _cron(fake, tmp_path)
-    argv = ["date", "+%Y-%m-%d %H", "it's 100%", "a\\%b", "--", ">>"]
+    argv = ["/bin/date", "+%Y-%m-%d %H", "it's 100%", "a\\%b", "c\\\\%d", "--", ">>"]
     cron.install(timedelta(minutes=15), argv)
-    assert "%" not in _marked(fake)[0].replace("\\%", "")
     status = cron.status()
     assert (status.installed, status.every, status.argv) == (
         True,
@@ -142,3 +143,35 @@ def test_crontab_failure_is_reported(tmp_path):
 
     with pytest.raises(SchedulerError, match="permission denied"):
         _cron(broken, tmp_path).status()
+
+
+def _cronie(line):
+    """The command cron hands to /bin/sh: cronie's do_command.c rule for % and \\%."""
+    command = line.split(None, 5)[5]
+    out, escaped = [], False
+    for char in command:
+        if escaped:
+            out += [] if char == "%" else ["\\"]
+            out.append(char)
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "%":
+            break
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+@pytest.mark.skipif(not os.path.exists("/bin/sh"), reason="needs a POSIX shell")
+def test_cron_line_runs_with_the_exact_argv(tmp_path):
+    fake = FakeCrontab()
+    work = tmp_path / "work dir 'q' %x"
+    work.mkdir()
+    cron = CronScheduler("job", tmp_path / "state", workdir=work, runner=fake)
+    argv = [sys.executable, "-c", "import os, sys; print(repr([os.getcwd(), *sys.argv[1:]]))"]
+    argv += ["100%", "%%", "a\\%b", "c\\\\%d", "e\\\\\\%", "$(id)", "--", "tr\\", "q'u\"o"]
+    cron.install(timedelta(minutes=30), argv)
+    command = _cronie(_marked(fake, "job")[0]).split(" >> ")[0]
+    out = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == repr([str(work), *argv[3:]])

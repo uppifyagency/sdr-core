@@ -2,3 +2,4 @@
 # Calendly links can never be allowlisted.
 noreply@anthropic.com  # Co-Authored-By trailer in commit messages
 github.com  # project URL in pyproject.toml
+www.w3.org  # XML namespace every SVG must declare (http://www.w3.org/2000/svg)

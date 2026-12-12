@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>sdr-core assets preview</title>
+<style>
+  :root { color-scheme: light dark; --bg: #ffffff; --ink: #1f2328; --muted: #57606a; --line: #d0d7de; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --ink: #e6edf3; --muted: #9198a1; --line: #3d444d; } }
+  body { margin: 0; padding: 32px; background: var(--bg); color: var(--ink);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 32px 0 12px; color: var(--muted); font-weight: 600; }
+  p { margin: 0; color: var(--muted); }
+  section { border-top: 1px solid var(--line); padding-top: 8px; }
+  .row { display: flex; align-items: flex-end; gap: 32px; flex-wrap: wrap; }
+  .row figure { margin: 0; text-align: center; }
+  figcaption { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  .grid img { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+<h1>sdr-core assets</h1>
+<p>Every image is shown through &lt;img&gt;, as on GitHub. The page follows the system theme.</p>
+
+<section data-shot="logo">
+  <h2>Logo, as the README shows it (&lt;picture&gt; with prefers-color-scheme)</h2>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo-dark.svg">
+    <img src="logo-light.svg" alt="sdr-core" width="350">
+  </picture>
+  <h2>logo.svg (adapts by itself)</h2>
+  <img src="logo.svg" alt="sdr-core" width="350">
+</section>
+
+<section data-shot="mark">
+  <h2>logo-mark.svg at 16, 32, 64 and 256 px</h2>
+  <div class="row">
+    <figure><img src="logo-mark.svg" width="16" height="16" alt=""><figcaption>16</figcaption></figure>
+    <figure><img src="logo-mark.svg" width="32" height="32" alt=""><figcaption>32</figcaption></figure>
+    <figure><img src="logo-mark.svg" width="64" height="64" alt=""><figcaption>64</figcaption></figure>
+    <figure><img src="logo-mark.svg" width="256" height="256" alt=""><figcaption>256</figcaption></figure>
+  </div>
+</section>
+
+<section data-shot="features">
+  <h2>Feature animations</h2>
+  <div class="grid">
+    <img src="features/rules-in-code.svg" alt="Rules live in code, not in the prompt">
+    <img src="features/sequence.svg" alt="Follow-ups stay in one thread">
+    <img src="features/send-caps.svg" alt="Send caps the model cannot raise">
+    <img src="features/opt-out.svg" alt="One opt-out, blocked for good">
+    <img src="features/deal-states.svg" alt="Deal states">
+    <img src="features/research-dossier.svg" alt="Research dossier">
+    <img src="features/lanes.svg" alt="One lane per run">
+    <img src="features/blind-bench.svg" alt="Blind bench">
+  </div>
+</section>
+</body>
+</html>

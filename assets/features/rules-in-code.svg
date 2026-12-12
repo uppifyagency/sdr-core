@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="800" height="360" role="img" aria-labelledby="t d">
+<title id="t">Rules live in code, not in the prompt</title>
+<desc id="d">Four emails proposed by the model reach the CRM code one at a time: one is reserved, and three are rejected for the send window, an opt-out and the daily cap.</desc>
+<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:var(--muted)"/></marker></defs>
+<style>
+svg{--bg:#F6F8FA;--surface:#FFFFFF;--ink:#1F2328;--muted:#57606A;--line:#D0D7DE;--brand:#5B4BDB;--brand-soft:#ECE9FF;--ok:#1A7F37;--ok-soft:#DAFBE1;--no:#CF222E;--no-soft:#FFEBE9;--wait:#9A6700;--wait-soft:#FFF8C5}
+@media (prefers-color-scheme:dark){svg{--bg:#0D1117;--surface:#161B22;--ink:#E6EDF3;--muted:#9198A1;--line:#3D444D;--brand:#A79BFF;--brand-soft:#2A2550;--ok:#3FB950;--ok-soft:#12361F;--no:#F85149;--no-soft:#3D1416;--wait:#D29922;--wait-soft:#3A2D0B}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--ink);font-size:14px}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+.h{font-size:20px;font-weight:650}.cap{fill:var(--muted)}.mu{fill:var(--muted)}.s12{font-size:12px}.s13{font-size:13px}.s15{font-size:15px}.b{font-weight:600}
+.bg{fill:var(--bg)}.card{fill:var(--surface);stroke:var(--line)}.model{fill:var(--brand-soft);stroke:var(--brand)}.br{fill:var(--brand)}
+.okb{fill:var(--ok-soft);stroke:var(--ok)}.nob{fill:var(--no-soft);stroke:var(--no)}.okt{fill:var(--ok)}.not{fill:var(--no)}
+.wire{stroke:var(--muted);stroke-width:1.5;fill:none}.ico{stroke:var(--bg);stroke-width:2.4;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.strike{stroke:var(--no);stroke-width:2.5}.tok{fill:var(--brand);opacity:0}
+@keyframes k1{0%,3%{opacity:0;transform:translate(-14px,0px)}8%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k1{animation:k1 8s ease-in-out infinite}
+@keyframes k2{0%,7%{opacity:0}12%,93%{opacity:1}99%,100%{opacity:0}}.k2{animation:k2 8s ease-in-out infinite}
+@keyframes k3{0%,7%{opacity:0;transform:translate(0px,0px)}8%{opacity:1}7%{transform:translate(0px,0px)}14%{transform:translate(66px,0px)}15%{opacity:1}17%,100%{opacity:0;transform:translate(66px,0px)}}.k3{animation:k3 8s ease-in-out infinite}
+@keyframes k4{0%,15%{opacity:0;transform:translate(-10px,0px)}20%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k4{animation:k4 8s ease-in-out infinite}
+@keyframes k5{0%,25%{opacity:0;transform:translate(-14px,0px)}30%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k5{animation:k5 8s ease-in-out infinite}
+@keyframes k6{0%,29%{opacity:0}34%,93%{opacity:1}99%,100%{opacity:0}}.k6{animation:k6 8s ease-in-out infinite}
+@keyframes k7{0%,29%{opacity:0;transform:translate(0px,0px)}30%{opacity:1}29%{transform:translate(0px,0px)}36%{transform:translate(66px,0px)}37%{opacity:1}39%,100%{opacity:0;transform:translate(66px,0px)}}.k7{animation:k7 8s ease-in-out infinite}
+@keyframes k8{0%,37%{opacity:0;transform:translate(-10px,0px)}42%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k8{animation:k8 8s ease-in-out infinite}
+@keyframes k9{0%,47%{opacity:0;transform:translate(-14px,0px)}52%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k9{animation:k9 8s ease-in-out infinite}
+@keyframes k10{0%,51%{opacity:0}56%,93%{opacity:1}99%,100%{opacity:0}}.k10{animation:k10 8s ease-in-out infinite}
+@keyframes k11{0%,51%{opacity:0;transform:translate(0px,0px)}52%{opacity:1}51%{transform:translate(0px,0px)}58%{transform:translate(66px,0px)}59%{opacity:1}61%,100%{opacity:0;transform:translate(66px,0px)}}.k11{animation:k11 8s ease-in-out infinite}
+@keyframes k12{0%,59%{opacity:0;transform:translate(-10px,0px)}64%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k12{animation:k12 8s ease-in-out infinite}
+@keyframes k13{0%,69%{opacity:0;transform:translate(-14px,0px)}74%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k13{animation:k13 8s ease-in-out infinite}
+@keyframes k14{0%,73%{opacity:0}78%,93%{opacity:1}99%,100%{opacity:0}}.k14{animation:k14 8s ease-in-out infinite}
+@keyframes k15{0%,73%{opacity:0;transform:translate(0px,0px)}74%{opacity:1}73%{transform:translate(0px,0px)}80%{transform:translate(66px,0px)}81%{opacity:1}83%,100%{opacity:0;transform:translate(66px,0px)}}.k15{animation:k15 8s ease-in-out infinite}
+@keyframes k16{0%,81%{opacity:0;transform:translate(-10px,0px)}86%,93%{opacity:1;transform:none}99%,100%{opacity:0;transform:none}}.k16{animation:k16 8s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="800" height="360" rx="16" class="bg"/>
+<text x="28" y="44" class="h">Rules live in code, not in the prompt</text>
+<text x="28" y="68" class="cap">The model proposes each email. The CRM code checks it and decides.</text>
+<rect x="28" y="90" width="150" height="26" rx="13" class="model"/>
+<text x="103" y="108" class="b s13" text-anchor="middle">Model proposes</text>
+<rect x="420" y="90" width="176" height="26" class="card"/>
+<text x="508" y="108" class="m s13 b" text-anchor="middle">CRM code decides</text>
+<g class="k1"><rect x="28" y="128" width="300" height="46" rx="12" class="model"/><text x="44" y="148" class="b s13">Email to lee@harbor.example</text><text x="44" y="166" class="mu s13">Step 1 · Tue 10:05</text></g>
+<g class="k2"><path d="M330 151L416 151" class="wire" marker-end="url(#ah)"/></g>
+<circle cx="338" cy="151" r="5" class="tok k3"/>
+<g class="k4"><rect x="420" y="128" width="352" height="46" class="okb"/><circle cx="444" cy="151" r="10" class="okt"/><path d="M439.5 151.5l3 3l6-6.5" class="ico"/><text x="466" y="148" class="m s13 b okt">reserved</text><text x="466" y="166" class="m s12 mu">all checks passed</text></g>
+<g class="k5"><rect x="28" y="184" width="300" height="46" rx="12" class="model"/><text x="44" y="204" class="b s13">Email to sam@birch.example</text><text x="44" y="222" class="mu s13">Step 2 · Sat 10:30</text></g>
+<g class="k6"><path d="M330 207L416 207" class="wire" marker-end="url(#ah)"/></g>
+<circle cx="338" cy="207" r="5" class="tok k7"/>
+<g class="k8"><rect x="420" y="184" width="352" height="46" class="nob"/><circle cx="444" cy="207" r="10" class="not"/><path d="M440 203l8 8M448 203l-8 8" class="ico"/><text x="466" y="204" class="m s13 b not">outside send window</text><text x="466" y="222" class="m s12 mu">Mon-Fri 09:00-19:00</text></g>
+<g class="k9"><rect x="28" y="240" width="300" height="46" rx="12" class="model"/><text x="44" y="260" class="b s13">Email to ari@fern.example</text><text x="44" y="278" class="mu s13">Step 1 · Tue 10:12</text></g>
+<g class="k10"><path d="M330 263L416 263" class="wire" marker-end="url(#ah)"/></g>
+<circle cx="338" cy="263" r="5" class="tok k11"/>
+<g class="k12"><rect x="420" y="240" width="352" height="46" class="nob"/><circle cx="444" cy="263" r="10" class="not"/><path d="M440 259l8 8M448 259l-8 8" class="ico"/><text x="466" y="260" class="m s13 b not">recipient blocked</text><text x="466" y="278" class="m s12 mu">opt-out</text></g>
+<g class="k13"><rect x="28" y="296" width="300" height="46" rx="12" class="model"/><text x="44" y="316" class="b s13">Email to kim@delta.example</text><text x="44" y="334" class="mu s13">Step 3 · Tue 16:40</text></g>
+<g class="k14"><path d="M330 319L416 319" class="wire" marker-end="url(#ah)"/></g>
+<circle cx="338" cy="319" r="5" class="tok k15"/>
+<g class="k16"><rect x="420" y="296" width="352" height="46" class="nob"/><circle cx="444" cy="319" r="10" class="not"/><path d="M440 315l8 8M448 315l-8 8" class="ico"/><text x="466" y="316" class="m s13 b not">daily cap reached</text><text x="466" y="334" class="m s12 mu">25 of 25 today</text></g>
+</svg>

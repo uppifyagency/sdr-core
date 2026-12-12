@@ -1,0 +1,25 @@
+{
+  "domain": "stillwerk-studios.example",
+  "company": "Stillwerk Studios",
+  "segment": "workspaces",
+  "country": "DE",
+  "language": "en",
+  "contact": {"name": "Henrike Albrechtsen", "role": "founder"},
+  "pages": [
+    {
+      "url": "https://stillwerk-studios.example/",
+      "title": "Stillwerk Studios — quiet workspace and acoustic furniture, Leipzig",
+      "text": "Stillwerk Studios is a coworking space in Leipzig and the showroom of our own acoustic furniture line. We designed and built every phone booth, desk screen and wall panel in the space ourselves, in our workshop on the ground floor, and our members test new prototypes before they go on sale. The result is one of the quietest open floors in the city: forty desks, six booths, three meeting rooms and a library room where talking is not allowed. Day passes and monthly desks are available. For a visit, write to hallo@stillwerk-studios.example."
+    },
+    {
+      "url": "https://stillwerk-studios.example/shop",
+      "title": "Shop: acoustic furniture",
+      "text": "Everything we make is designed in Leipzig and built in our own workshop from recycled felt, birch plywood and wool. The Stillwerk Booth is a one-person phone booth with ventilation, light and a small desk, delivered flat and assembled in two hours. The Stillwerk Duo seats two for video calls. Our desk screens clip onto any table and come in eleven colours. The Wave wall panels can be printed with any image or pattern you send us, and we offer a free room assessment for offices, coworkings and restaurants: send us your floor plan and a few photos, and our acoustic team will propose a layout within a week. We ship across Europe and install in Germany, Austria and Switzerland. Trade customers and architects get a dedicated account manager."
+    },
+    {
+      "url": "https://stillwerk-studios.example/about",
+      "title": "About Stillwerk",
+      "text": "Henrike Albrechtsen founded Stillwerk in 2018 after ten years as an acoustic consultant for concert halls and office buildings. She was tired of beautiful offices where nobody could think, and of acoustic products that looked like they belonged in a recording studio. So she started making her own, first for her own coworking space and then for clients. Today Stillwerk employs twenty-two people between the workshop, the acoustic design team and the coworking floor. We sell to offices, schools, coworking operators and restaurants in eight countries. The coworking floor is still the heart of the company: it is where we listen to how people actually work, and where every product is tested for at least three months before it reaches the shop."
+    }
+  ]
+}

@@ -4,16 +4,22 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from samples import research
 
 from sdr_core.core.codec import DecodeError, decode, encode
 from sdr_core.core.model import (
     Attempt,
     AttemptId,
     AttemptOutcome,
+    Category,
+    Classification,
     Contact,
     CrmState,
     Direction,
+    Dossier,
     EmailAddress,
+    ErasureTask,
+    ErasureTaskId,
     FollowUpPause,
     Message,
     MessageId,
@@ -28,6 +34,8 @@ from sdr_core.core.model import (
     SendingPolicy,
     SequenceStep,
     Stage,
+    Suppression,
+    SuppressionReason,
     ThreadId,
 )
 
@@ -55,6 +63,7 @@ MESSAGE = Message(
     thread_id=ThreadId("T-1"),
     prospect_ids=(ProspectId("P-1"),),
 )
+DOSSIER = Dossier(research(), {"need": "uncovered", "access": "decision_maker"}, AT)
 ATTEMPT = Attempt(AttemptId("A-1"), AT, AttemptOutcome.SENT, AT)
 RECEIPT = Receipt(MessageId("G-1"), AT, ThreadId("T-1"))
 PAUSE = FollowUpPause(AT, "holiday season")
@@ -93,10 +102,33 @@ def outreach(purpose):
     )
 
 
+CLASSIFICATION = Classification(
+    MESSAGE.id,
+    Category.OPT_OUT,
+    "erasure request in the current text",
+    (MESSAGE.sender,),
+    erasure_request="delete my data",
+)
+SUPPRESSION = Suppression(
+    MESSAGE.sender, SuppressionReason.OPT_OUT, "M-1", AT, message_id=MESSAGE.id
+)
+ERASURE_TASK = ErasureTask(
+    ErasureTaskId("E-1"),
+    MESSAGE.sender,
+    (PROSPECT.id,),
+    "delete my data",
+    AT,
+    message_id=MESSAGE.id,
+    closed_at=AT,
+    outcome="Erased from every system.",
+)
 STATE = CrmState(
     prospects={PROSPECT.id: PROSPECT},
     messages={MESSAGE.id: MESSAGE},
     outbox={OutreachId("O-1"): outreach(Reply(MessageId("M-1")))},
+    classifications={MESSAGE.id: CLASSIFICATION},
+    suppressions={SUPPRESSION.address: SUPPRESSION},
+    erasure_tasks={ERASURE_TASK.id: ERASURE_TASK},
 )
 
 
@@ -111,6 +143,9 @@ def roundtrip(value):
         PROSPECT,
         MESSAGE,
         ATTEMPT,
+        CLASSIFICATION,
+        SUPPRESSION,
+        ERASURE_TASK,
         SequenceStep(2),
         Reply(MessageId("M-1")),
         outreach(SequenceStep(1)),
@@ -121,6 +156,8 @@ def roundtrip(value):
         STATE,
         dataclasses.replace(STATE, policy=POLICY, mailbox_synced_at=AT, follow_up_pause=PAUSE),
         CrmState(),
+        DOSSIER,
+        dataclasses.replace(PROSPECT, dossier=DOSSIER),
     ],
     ids=lambda value: type(value).__name__,
 )

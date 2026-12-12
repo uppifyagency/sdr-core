@@ -1,0 +1,16 @@
+{
+  "id": "music-schools",
+  "name": "Music schools",
+  "description": "Private music schools with rehearsal rooms. Off until there is a proof to cite.",
+  "status": "off",
+  "quota": 0,
+  "countries": ["IT"],
+  "languages": ["it"],
+  "service": "",
+  "roles": ["director"],
+  "signals": [],
+  "sources": [],
+  "disqualifiers": [],
+  "proofs": [],
+  "note": "An off segment gets no first contact and may stay incomplete. Set it active or pilot, with a quota, once it has a proof."
+}

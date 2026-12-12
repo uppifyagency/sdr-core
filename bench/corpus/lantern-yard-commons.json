@@ -1,0 +1,25 @@
+{
+  "domain": "lantern-yard-commons.example",
+  "company": "Lantern Yard Commons",
+  "segment": "workspaces",
+  "country": "US",
+  "language": "en",
+  "contact": {"name": "Calloway Prentiss", "role": "office manager"},
+  "pages": [
+    {
+      "url": "https://lantern-yard-commons.example/",
+      "title": "Lantern Yard Commons — shared offices for small teams in Austin",
+      "text": "Lantern Yard Commons is a shared office building for small teams in south Austin. We rent private offices for two to fifteen people, dedicated desks and day passes, with shared meeting rooms, a big kitchen and a shaded courtyard. Our members are mostly software studios, nonprofits and a few architects who like the natural light. Every office comes furnished, with fast internet, mail handling and coffee that someone on the team actually cares about. Tours run every weekday at 10 and 3. To book one, email tours@lantern-yard-commons.example."
+    },
+    {
+      "url": "https://lantern-yard-commons.example/news/building-two",
+      "title": "Building Two opens March 1",
+      "text": "We have outgrown the original building, and we are happy to announce Building Two, a converted 1950s print shop across the courtyard. It opens on March 1, 2027. The ground floor will be a single open-plan studio for up to forty people, with polished concrete floors, exposed steel trusses and a wall of glass facing the courtyard. Upstairs there will be four meeting rooms with glass walls and a podcast room. The plan is to keep the main floor open so teams can grow and shrink without moving, with rolling storage and plants as the only dividers. Two teams have already reserved space, and we are taking reservations for the rest. If you want a walkthrough of the construction site, hard hat included, let our office manager Calloway know."
+    },
+    {
+      "url": "https://lantern-yard-commons.example/careers",
+      "title": "Careers",
+      "text": "We are hiring an assistant office manager to help us open Building Two. You will work with Calloway Prentiss, our office manager, on everything that keeps a busy building running: onboarding new teams, handling meeting room bookings, coordinating cleaners and contractors, running our monthly member lunch and answering the many small questions that come up every day. You should enjoy people, stay calm when three things break at once, and be comfortable with a spreadsheet. Experience in a coworking space, a hotel front desk or an office is a plus. The role is full time and on site, starting in February 2027. Send a short note and your resume to jobs@lantern-yard-commons.example. We read every application and answer everyone."
+    }
+  ]
+}

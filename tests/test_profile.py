@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from sdr_core.cli import main
+from sdr_core.core.model import EmailAddress
 from sdr_core.profile import Issue, Profile, ProfileError, load_profile, parse_profile
 
 REPO = Path(__file__).resolve().parents[1]
@@ -31,6 +32,21 @@ def fields_of(data: dict) -> set[str]:
     with pytest.raises(ProfileError) as error:
         parse_profile(data)
     return {issue.field for issue in error.value.issues}
+
+
+def test_profile_uses_normalized_crm_addresses():
+    data = example_data()
+    data["owner"]["email"] = "Lee@Studio.TEST"
+    profile = parse_profile(data)
+    assert profile.owner.email == "lee@studio.test"
+    for address in (
+        profile.owner.email,
+        profile.report.to,
+        profile.mailboxes.send,
+        profile.mailboxes.owner,
+        *profile.mailboxes.read_only,
+    ):
+        assert isinstance(address, EmailAddress)
 
 
 def test_example_profile_parses_into_the_values_in_the_file():
@@ -118,6 +134,10 @@ def test_missing_key_names_the_dotted_path():
         (lambda d: d["call"].update(languages=[]), "call.languages"),
         (lambda d: d["call"].update(languages=["ita"]), "call.languages[0]"),
         (lambda d: d["markets"][2].update(name="italy"), "markets[2].name"),
+        (lambda d: d["markets"][0].pop("regions"), "markets[0].regions"),
+        (lambda d: d["markets"][0].update(regions=[]), "markets[0].regions"),
+        (lambda d: d["markets"][0].update(regions=[" "]), "markets[0].regions[0]"),
+        (lambda d: d["markets"][0].update(regions=["A", "A "]), "markets[0].regions"),
         (lambda d: d["markets"].clear(), "markets"),
         (lambda d: d["legal_footer"].update(usa="x"), "legal_footer.usa"),
         (lambda d: d["legal_footer"].update(US=""), "legal_footer.US"),

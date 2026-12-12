@@ -1,0 +1,137 @@
+"""One-way contract for the queue producer. The scheduler never reads CRM records."""
+
+import hashlib
+import json
+from collections.abc import Set
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+
+from sdr_core.core.codec import decode
+from sdr_core.core.model import MessageId, ProspectId
+
+
+class Lane(StrEnum):
+    REPLIES = "replies"
+    OUTREACH = "outreach"
+    RESEARCH = "research"
+
+
+class ReplyState(StrEnum):
+    AGENT = "agent"
+    OWNER = "owner"
+    CLOSED = "closed"
+
+
+@dataclass(frozen=True)
+class PendingReply:
+    id: MessageId
+    state: ReplyState
+
+
+class QueueSummary(Protocol):
+    """PR 9 supplies stable opaque IDs, one disposition per message, and due work only.
+
+    Reminders must already be actionable. sendable_now incorporates window and caps.
+    A reply on a closed deal is CLOSED, even if it was previously assigned to the agent.
+    """
+
+    @property
+    def replies(self) -> tuple[PendingReply, ...]: ...
+
+    @property
+    def reminders(self) -> tuple[ProspectId, ...]: ...
+
+    @property
+    def report_due(self) -> bool: ...
+
+    @property
+    def sendable_now(self) -> int: ...
+
+    @property
+    def follow_ups(self) -> tuple[ProspectId, ...]: ...
+
+    @property
+    def new_contacts(self) -> tuple[ProspectId, ...]: ...
+
+    @property
+    def to_research(self) -> tuple[ProspectId, ...]: ...
+
+    @property
+    def prospecting_due(self) -> bool: ...
+
+    @property
+    def need_prospects(self) -> bool: ...
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """Temporary JSON adapter, with camelCase keys and empty defaults."""
+
+    replies: tuple[PendingReply, ...] = ()
+    reminders: tuple[ProspectId, ...] = ()
+    report_due: bool = False
+    sendable_now: int = 0
+    follow_ups: tuple[ProspectId, ...] = ()
+    new_contacts: tuple[ProspectId, ...] = ()
+    to_research: tuple[ProspectId, ...] = ()
+    prospecting_due: bool = False
+    need_prospects: bool = False
+
+    def __post_init__(self) -> None:
+        if self.sendable_now < 0:
+            raise ValueError("negative sendableNow")
+        if len({r.id for r in self.replies}) != len(self.replies):
+            raise ValueError("duplicate reply")
+
+
+def _unique_keys(items: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("duplicate key")
+    return result
+
+
+def load_queue(path: Path) -> QueueSummary:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+        return decode(Snapshot, data)
+    except ValueError:
+        # Codec errors may contain input values. Keep them out of the scheduler log.
+        raise ValueError("invalid queue snapshot") from None
+
+
+def _agent_replies(queue: QueueSummary) -> list[MessageId]:
+    return [r.id for r in queue.replies if r.state is ReplyState.AGENT]
+
+
+def choose_lane(queue: QueueSummary, excluded: Set[Lane] = frozenset()) -> Lane | None:
+    replies = _agent_replies(queue)
+    if Lane.REPLIES not in excluded and (replies or queue.reminders or queue.report_due):
+        return Lane.REPLIES
+    # Even stalled replies block sends, but never block research.
+    if (
+        Lane.OUTREACH not in excluded
+        and not replies
+        and queue.sendable_now > 0
+        and (queue.follow_ups or queue.new_contacts)
+    ):
+        return Lane.OUTREACH
+    if Lane.RESEARCH not in excluded and (
+        queue.to_research or queue.prospecting_due or queue.need_prospects
+    ):
+        return Lane.RESEARCH
+    return None
+
+
+def fingerprint(queue: QueueSummary, lane: Lane) -> str:
+    """Detect progress by task identity, independent of ordering and changes in other lanes."""
+    work: tuple[object, ...]
+    if lane is Lane.REPLIES:
+        work = (sorted(_agent_replies(queue)), sorted(queue.reminders), queue.report_due)
+    elif lane is Lane.OUTREACH:
+        work = (sorted(queue.follow_ups), sorted(queue.new_contacts))
+    else:
+        work = (sorted(queue.to_research), queue.prospecting_due, queue.need_prospects)
+    return hashlib.sha256(json.dumps((lane, work)).encode()).hexdigest()

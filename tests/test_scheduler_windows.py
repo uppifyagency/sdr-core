@@ -1,11 +1,13 @@
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from pathlib import Path, PureWindowsPath
 
 import pytest
 
-from sdr_core.adapters.scheduler.base import LOCKED, Job, SchedulerError
+from sdr_core.adapters.scheduler.base import LOCKED, Job, SchedulerError, _decode_windows
+from sdr_core.adapters.scheduler.locked import decode_job
 from sdr_core.adapters.scheduler.windows_task import NS as TASK_NS
 from sdr_core.adapters.scheduler.windows_task import (
     WindowsTaskScheduler,
@@ -58,7 +60,8 @@ def test_task_xml_key_fields():
     assert _text(task, "Actions/Exec/WorkingDirectory") == r"C:\work dir"
     arguments = split_cmdline(_text(task, "Actions/Exec/Arguments"))
     lock = r"C:\Users\someone\.sdr-core\scheduler\default.lock"
-    assert arguments == ["-I", str(LOCKED), lock, "--", "sdr", "tick"]
+    assert arguments[:-1] == ["-I", str(LOCKED), "--job"]
+    assert decode_job(arguments[-1]) == (lock, str(_job().log), ["sdr", "tick"])
 
 
 @pytest.mark.parametrize(
@@ -137,3 +140,30 @@ def test_schtasks_failure_is_reported(tmp_path):
 
     with pytest.raises(SchedulerError, match="Access is denied"):
         _windows(denied, tmp_path).uninstall()
+
+
+def test_task_payload_is_literal_and_logs_both_streams(tmp_path):
+    windows = _windows(FakeSchtasks(), tmp_path / "café")
+    script = "import sys; print(sys.argv[1], flush=True); print('err', file=sys.stderr)"
+    argv = (sys.executable, "-X", "utf8", "-c", script, "%PATH% 東京")
+    job = windows.job(timedelta(minutes=30), argv)
+    xml = render_task_xml(job, START)
+    assert parse_task_xml(xml) == (job.every, argv)
+    args = _text(ET.fromstring(xml), "Actions/Exec/Arguments")
+    assert "%PATH%" not in args
+    for _ in range(2):
+        subprocess.run([sys.executable, *split_cmdline(args)], check=True, timeout=30)
+    assert job.log.read_text(encoding="utf-8").splitlines() == ["%PATH% 東京", "err"] * 2
+
+
+def test_status_reads_legacy_tasks():
+    xml = render_task_xml(_job(), START)
+    args = _text(ET.fromstring(xml), "Actions/Exec/Arguments")
+    xml = xml.replace(args, "-I locked.py job.lock -- sdr tick")
+    assert parse_task_xml(xml) == (timedelta(minutes=30), ("sdr", "tick"))
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le"])
+def test_query_xml_encoding(encoding):
+    xml = render_task_xml(_job(), START)
+    assert _decode_windows(xml.encode(encoding)) == xml

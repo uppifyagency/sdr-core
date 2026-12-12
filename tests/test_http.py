@@ -1,5 +1,6 @@
 import http.client
 import json
+import socket
 import threading
 from pathlib import Path
 
@@ -134,7 +135,9 @@ def test_wrong_content_type(server):
     assert store.read().revision == 0
 
 
-@pytest.mark.parametrize(("method", "path"), [("GET", "/"), ("GET", "/api/state/"), ("POST", "/x")])
+@pytest.mark.parametrize(
+    ("method", "path"), [("GET", "/missing"), ("GET", "/api/state/"), ("POST", "/x")]
+)
 def test_unknown_path(server, method, path):
     _, port = server
     status, _, _ = request(port, method, path, {} if method == "POST" else None)
@@ -214,3 +217,47 @@ def test_send_rejection_carries_retry_at(server):
         "error": "outside the send window 09:00-19:00 Europe/Rome",
         "retryAt": "2027-02-01T09:00:00+01:00",
     }
+
+
+@pytest.mark.parametrize("path", ["/", "/app.js", "/style.css"])
+def test_assets_are_local_only(server, path):
+    _, port = server
+    for headers in [{"Host": "other.test"}, {"Origin": "http://other.test"}]:
+        assert request(port, "GET", path, headers=headers)[0] == 403
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    connection.request("GET", path)
+    response = connection.getresponse()
+    assert response.status == 200 and response.read()
+    assert "frame-ancestors 'none'" in response.getheader("Content-Security-Policy")
+    assert response.getheader("Cross-Origin-Resource-Policy") == "same-origin"
+    connection.close()
+
+
+@pytest.mark.parametrize(("eof", "expected"), [(False, 408), (True, 400)])
+def test_incomplete_request_never_executes_valid_json(server, monkeypatch, eof, expected):
+    store, port = server
+    monkeypatch.setattr("sdr_core.http.BODY_TIMEOUT", 0.1)
+    body = json.dumps({"revision": 0, "command": command()}).encode()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {
+        "Content-Length": str(len(body) + 1),
+        "Content-Type": "application/json",
+        "Origin": f"http://127.0.0.1:{port}",
+    }
+    connection.request("POST", "/api/commands", body, headers)
+    if eof:
+        connection.sock.shutdown(socket.SHUT_WR)
+    response = connection.getresponse()
+    assert response.status == expected
+    assert json.loads(response.read())["error"]
+    connection.close()
+    assert store.read().revision == 0
+    assert post(port)[0] == 200
+
+
+def test_workspace_change_at_same_port_rejects_browser_write(server):
+    store, port = server
+    status, _, response = request(port, "GET", "/api/state")
+    assert status == 200 and response.getheader("X-SDR-Workspace")
+    assert post(port, **{"X-SDR-Workspace": "previous-directory"})[0] == 409
+    assert store.read().revision == 0

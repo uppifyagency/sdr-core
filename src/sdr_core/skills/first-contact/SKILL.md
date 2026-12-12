@@ -10,7 +10,7 @@ Read `context.md` and the `voice` skill first. For step 1, read only the researc
 ## Step 1
 
 1. **Notes.** Each entry of `newContacts` carries the research notes (`read`, `forWhom`,
-   `scene`, and `occasion` or `connection` when they exist), the person, the language and
+   `details`, and `occasion`, `quote` or `link` when they exist), the person, the language and
    the segment.
 2. **Email.** Write it from the notes alone, as the `voice` skill says. Do not reopen the
    hook or the company's pages.

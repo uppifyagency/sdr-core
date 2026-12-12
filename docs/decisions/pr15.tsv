@@ -1,0 +1,8 @@
+decision	why	evidence	result
+M2 is rules broken per email, not the source's repeated-skeleton share	Coordinator brief redefines M2; repetition stays visible as the top-signature share in `measure`	brief of PR 15; source tools/banco/firma.py m2()	kept
+Rules for M2 are a local table in bench/rules.py, taken from skills/first-contact and voice	content_policy.py is PR 9 and not merged; the bench needs a deterministic check now	src/sdr_core/skills/first-contact/SKILL.md lines on price, links, subject	kept, flagged to coordinator
+Comparison rule for M2 and M3 fixed before measuring: >=3 runs per side, verdict only when the per-run [min,max] ranges do not overlap	Three identical source runs spread 2.62-4.27 M tokens, (max-min)/max = 39%; with 3 vs 3 runs full separation has probability 1/20 per direction under exchangeability without ties (Mann-Whitney U=0)	brief of PR 15 (source numbers, documented not measured here); C(6,3)=20	kept
+M1 interval is Wilson 95%, verdict only if the interval excludes 50%, refusal under 5 pairs	Wald interval breaks near 0 and 1 with n=10; 8/10 gives [49%, 94%] so it is not yet a win	hand computation, tested in test_bench.py::test_bench_m1	kept
+The automatic jury (giuria.py) is not ported	It agreed with the human 3 times out of 10	source commit 15040b5	dropped
+Source prospects and dati/ are not copied; corpus is invented for the Corvino Labs example profile	Real third-party sites and real judgments	CONFINE.md section on banco	kept
+Keep repeated moves in order and ignore paragraph breaks	A second question changes the sequence even if the opening is identical	test_order_and_repetition_matter	kept

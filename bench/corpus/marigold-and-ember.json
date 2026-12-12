@@ -1,0 +1,25 @@
+{
+  "domain": "marigold-and-ember.example",
+  "company": "Marigold & Ember",
+  "segment": "restaurants",
+  "country": "US",
+  "language": "en",
+  "contact": {"name": "Dolores Achterberg", "role": "owner"},
+  "pages": [
+    {
+      "url": "https://marigold-and-ember.example/",
+      "title": "Marigold & Ember — wood-fired kitchen in Austin",
+      "text": "Marigold & Ember is a wood-fired kitchen on the east side of Austin. Everything on the menu passes through our live-fire hearth: smoked vegetables, grilled Gulf fish, slow-roasted chicken and flatbreads blistered in the oven. Our dining room seats seventy under a high ceiling with polished concrete floors, big steel-framed windows and a long bar facing the hearth. In the spring we reopened after a full refresh of the room. We serve dinner Tuesday through Sunday and brunch on weekends. Walk-ins are welcome at the bar. For large parties, email events@marigold-and-ember.example."
+    },
+    {
+      "url": "https://marigold-and-ember.example/menu",
+      "title": "Dinner menu",
+      "text": "To start: charred carrots with whipped feta and dukkah, $14; ember-roasted oysters with chili butter, $18; smoked beet tartare, $15. Flatbreads: tomato, garlic and basil, $16; mushroom, fontina and thyme, $18. From the hearth: half chicken with salsa verde, $28; Gulf snapper with citrus and fennel, $34; dry-aged pork chop with peach mostarda, $36; whole roasted cauliflower with tahini, $24. Sides: fire-roasted potatoes, $9; grilled greens, $8. Desserts: burnt honey ice cream, $10; skillet cornbread with sorghum butter, $11. Ask your server about tonight's cocktails and our list of natural wines."
+    },
+    {
+      "url": "https://marigold-and-ember.example/reviews",
+      "title": "What guests are saying",
+      "text": "A few recent words from our guests. We read every one. October 2026, Ruthanne: \"The snapper was perfect and the staff were lovely. Honestly though, on a Friday night it is so loud in there that we gave up on conversation halfway through dinner.\" September 2026, Marcus: \"Beautiful room, incredible food, but the noise level is brutal. Every sound bounces off the concrete and the windows. Come on a Tuesday if you want to talk.\" November 2026, Priya: \"Brought my parents for their anniversary. Food was a ten, but my dad couldn't hear the server reading the specials.\" November 2026, Theo: \"Best pork chop in town. Bring earplugs or bring friends who like shouting.\" Thank you for all the feedback, the good and the honest. We hear you about the volume, and we are looking into it. Dolores and the M&E team."
+    }
+  ]
+}

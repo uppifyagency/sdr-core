@@ -1,0 +1,25 @@
+{
+  "domain": "osteria-delle-volte-basse.example",
+  "company": "Osteria delle Volte Basse",
+  "segment": "restaurants",
+  "country": "IT",
+  "language": "it",
+  "contact": {"name": "Lorenza Battistini", "role": "owner"},
+  "pages": [
+    {
+      "url": "https://osteria-delle-volte-basse.example/",
+      "title": "Osteria delle Volte Basse — cucina bolognese dal 1998",
+      "text": "Benvenuti all'Osteria delle Volte Basse. Da più di venticinque anni cuciniamo i piatti della tradizione bolognese in un palazzo del Seicento nel cuore del quartiere universitario. La sfoglia la tiriamo a mano ogni mattina, il ragù cuoce per sei ore e il vino arriva da piccole cantine dei colli. Abbiamo una sala principale da quaranta coperti e, da gennaio, una seconda sala tutta nuova: la cantina sotto le volte in mattoni, che abbiamo restaurato durante l'autunno. Siamo aperti dal martedì alla domenica, a pranzo e a cena. Per prenotare scriveteci a info@osteria-delle-volte-basse.example oppure passate a trovarci: un tavolo per due lo troviamo quasi sempre."
+    },
+    {
+      "url": "https://osteria-delle-volte-basse.example/notizie/la-sala-sotto-le-volte",
+      "title": "La sala sotto le volte apre il 16 gennaio",
+      "text": "Ci siamo quasi. Dopo quattro mesi di lavori, venerdì 16 gennaio 2027 apriamo la nuova sala nella cantina dell'osteria. Quando abbiamo tolto l'intonaco degli anni Settanta sono riapparse le volte a crociera in mattoni, e abbiamo deciso di lasciarle a vista. Il pavimento è in cotto originale, levigato e trattato a cera, e le pareti in pietra sono state solo pulite. La sala ha trentadue coperti, con un tavolo lungo da dodici pensato per le cene di gruppo, le lauree e i compleanni. L'illuminazione è calda e bassa, con lampade in ottone appese sopra ogni tavolo. Ringraziamo gli artigiani che hanno lavorato con noi e i clienti che hanno sopportato la polvere di questi mesi. Le prenotazioni per la sala nuova sono già aperte: per i gruppi sopra le otto persone vi chiediamo di scriverci con qualche giorno di anticipo, così prepariamo il menù dedicato. Vi aspettiamo per brindare insieme alla serata di apertura."
+    },
+    {
+      "url": "https://osteria-delle-volte-basse.example/chi-siamo",
+      "title": "Chi siamo",
+      "text": "L'osteria l'ha aperta mio padre Aldo nel 1998, dopo trent'anni passati dietro il banco di una salumeria. Io, Lorenza Battistini, sono cresciuta tra questi tavoli e dal 2015 la porto avanti insieme a mio marito Corrado, che sta in cucina. In sala ci sono Ilaria e Tommaso, che conoscono a memoria i nomi dei clienti abituali. Crediamo in una cucina semplice e onesta, fatta con ingredienti del territorio, e in un'osteria dove ci si siede per stare insieme. Per noi una bella serata è un tavolo che ride, che parla, che ordina un'altra bottiglia. La sala nuova nasce proprio per questo: dare più spazio ai gruppi e alle famiglie, senza perdere l'atmosfera raccolta che ci ha sempre contraddistinto."
+    }
+  ]
+}

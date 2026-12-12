@@ -50,4 +50,6 @@ class ClaudeCLI(Diagnostics):
             not isinstance(payload, dict) or payload.get("is_error") is not False
         ):
             return RunResult(1, result.stdout, "Invalid runtime JSON")
+        if not result.returncode:
+            return RunResult(0, str(payload.get("result", "")), result.stderr)
         return result

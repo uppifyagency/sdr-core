@@ -108,3 +108,12 @@ def test_timeout(monkeypatch, tmp_path):
     result = runtime.run("probe", tmp_path, TIMEOUT)
     assert result == RunResult(124, stderr="Runtime timed out")
     assert runtime.classify_failure(result.diagnostics) == FailureClass.TIMEOUT
+
+
+def test_json_business_block(monkeypatch, tmp_path):
+    def capture(argv, **kwargs):
+        data = json.dumps({"is_error": False, "result": "BLOCKED: unavailable"})
+        return subprocess.CompletedProcess(argv, 0, data, "")
+
+    monkeypatch.setattr(subprocess, "run", capture)
+    assert ClaudeCLI("haiku").run("test", tmp_path, TIMEOUT).blocked

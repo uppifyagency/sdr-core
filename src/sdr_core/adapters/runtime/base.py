@@ -28,6 +28,10 @@ class RunResult:
     stderr: str = ""
 
     @property
+    def blocked(self) -> bool:
+        return bool(re.match(r"^BLOCKED\b", self.stdout.lstrip(), re.I))
+
+    @property
     def diagnostics(self) -> str:
         return self.stderr.strip() or self.stdout.strip()
 

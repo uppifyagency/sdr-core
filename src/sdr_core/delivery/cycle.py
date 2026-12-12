@@ -1,0 +1,197 @@
+"""One trusted host controls the queue, clock, reservation and transport."""
+
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
+
+from sdr_core.adapters.runtime.base import ModelRuntime, RunResult
+from sdr_core.adapters.scheduler.locked import _try_lock
+from sdr_core.core.codec import encode
+from sdr_core.core.commands import Command
+from sdr_core.core.model import CommandId, CommandRejected, OutreachStatus, Reply
+from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.core.queue import build_queue
+from sdr_core.core.sequence import OPEN, Reserve, reserve
+from sdr_core.core.store import Snapshot, Store
+from sdr_core.lanes.cycle import Outcome, run_once
+from sdr_core.lanes.prompt import LANES
+from sdr_core.lanes.queue import Lane, choose_lane
+
+from .binding import MailBinding
+from .draft import Brief, proposal
+from .inbox import read_mail
+from .mail import Receipts, prepared
+
+
+def uid() -> CommandId:
+    return CommandId(uuid4().hex)
+
+
+def configure(store: Store, rules: OperationsProfile, now: datetime):
+    return store.execute(
+        store.read().revision, Command(uid(), "configure_operations", now, encode(rules))
+    )
+
+
+def _rows(queue, lane):
+    data = queue.as_json()
+    if lane == Lane.OUTREACH:
+        return data["followUps"] + data["newContacts"]
+    if lane == Lane.REPLIES:
+        return [r for r in data["replies"] if r["state"] == "agent"] + data["deals"]["reminders"]
+    return []
+
+
+class Delivery:
+    def __init__(
+        self, store: Store, profile: Path, mail: MailBinding, clock: Callable[[], datetime]
+    ):
+        self.store = store
+        self.profile = profile
+        self.rules = OperationsProfile.load(profile)
+        self.mail = mail
+        self.clock = clock
+        boxes = self.rules.profile.mailboxes
+        if mail.sender != boxes.send or mail.monitored != (boxes.send, *boxes.read_only):
+            raise CommandRejected("mail binding does not match profile")
+
+    def checked(self, snapshot: Snapshot | None = None) -> Snapshot:
+        current = snapshot or self.store.read()
+        if (
+            current.crm.operations != self.rules
+            or OperationsProfile.load(self.profile) != self.rules
+        ):
+            raise CommandRejected("trusted profile differs from configured operations")
+        return current
+
+    def sync(self):
+        self.checked()
+        start = self.clock()
+        count = read_mail(self.store, self.mail, start)
+        snap = self.checked()
+        self.store.execute(
+            snap.revision,
+            Command(uid(), "record_mailbox_sync", self.clock(), {"syncedAt": start.isoformat()}),
+        )
+        return count
+
+    def reconcile(self, key: str):
+        # Acceptance remains a fact even after a profile change.
+        snap = self.store.read()
+        row = snap.crm.outbox.get(key)
+        if not row:
+            raise CommandRejected("unknown outreach")
+        if row.status not in OPEN:
+            return row.status
+        command = Receipts(self.store.directory).outcome(row, self.clock())
+        return self.store.execute(snap.revision, command).result["status"]
+
+    def dispatch(self, key: str):
+        with (self.store.directory / "dispatch.lock").open("a+b") as lock:
+            if not _try_lock(lock):
+                raise CommandRejected("dispatch already running")
+            return self._dispatch(key)
+
+    def _dispatch(self, key: str):
+        if not (self.store.directory / "active").is_file():
+            raise CommandRejected("delivery suspended")
+        self.sync()
+        snap = self.checked()
+        row = snap.crm.outbox.get(key)
+        if not row or row.status != OutreachStatus.READY:
+            raise CommandRejected("only a ready draft can be dispatched")
+        lane = Lane.REPLIES if isinstance(row.purpose, Reply) else Lane.OUTREACH
+        now = self.clock()
+        queue = build_queue(snap.crm, self.rules, now)
+        if choose_lane(queue) != lane or not any(
+            r["preparedId"] == key for r in _rows(queue, lane)
+        ):
+            raise CommandRejected("draft is not in the active queue")
+        journal = Receipts(self.store.directory)
+        parent = journal.parent(snap.crm, row)
+        request = Reserve(key, uuid4().hex, row.content_hash)
+        result = self.store.execute(snap.revision, Command(uid(), "reserve", now, encode(request)))
+        if result.replayed:
+            raise CommandRejected("reservation replay")
+        with self.store.guard(result.revision) as current:
+            self.checked(current)
+            sending = current.crm.outbox[key]
+            if (
+                sending.status != OutreachStatus.SENDING
+                or sending.attempts[-1].id != request.attempt_id
+                or not (self.store.directory / "active").is_file()
+            ):
+                raise CommandRejected("dispatch no longer authorized")
+            # Recheck the window and freshness on the exact pre-reservation snapshot.
+            expected, _ = reserve(snap.crm, request, now)
+            if expected.outbox[key] != sending:
+                raise CommandRejected("reserved draft changed")
+            reserve(snap.crm, request, self.clock())
+            message = prepared(self.mail.sender, sending, parent)
+            receipt = self.mail.send(message)
+            journal.save(sending, receipt)
+        return self.reconcile(key)
+
+    def cycle(self, runtime: ModelRuntime) -> Outcome:
+        self.checked()
+
+        def scan():
+            self.sync()
+            for row in self.checked().crm.outbox.values():
+                if row.status in OPEN:
+                    self.reconcile(row.id)
+            return build_queue(self.checked().crm, self.rules, self.clock())
+
+        def perform(lane: Lane, workdir: Path) -> RunResult:
+            snap = self.checked()
+            queue = build_queue(snap.crm, self.rules, self.clock())
+            rows = _rows(queue, lane)
+            if not rows or choose_lane(queue) != lane:
+                return RunResult(0, "BLOCKED: no permitted action")
+            row = rows[0]
+            key = row["preparedId"]
+            if not key:
+                if lane != Lane.OUTREACH:
+                    return RunResult(0, "BLOCKED: operator review required")
+                prospect = snap.crm.prospects[row["prospectId"]]
+                if not prospect.dossier:
+                    return RunResult(0, "BLOCKED: missing research")
+                facts = prospect.dossier.research
+                step = row.get("step", 1)
+                brief = Brief(
+                    facts.notes,
+                    facts.language,
+                    step,
+                    step == len(self.rules.profile.sequence.step_days),
+                    queue.details["labels"],
+                )
+                result = runtime.run(brief.prompt(), workdir, LANES[lane][0], None)
+                if result.returncode or result.blocked:
+                    return result
+                draft = proposal(result.stdout)
+                key = uuid4().hex
+                command = Command.parse_untrusted(
+                    {
+                        "commandId": uid(),
+                        "type": draft.type,
+                        "at": self.clock().isoformat(),
+                        "payload": {
+                            **encode(draft.payload),
+                            "outreachId": key,
+                            "prospectId": prospect.id,
+                            "to": row["email"],
+                            "step": step,
+                        },
+                    }
+                )
+                if lane != Lane.OUTREACH or command.type != "prepare_step":
+                    raise CommandRejected("command forbidden for lane")
+                self.checked()
+                self.store.execute(snap.revision, command)
+            self.dispatch(key)
+            return RunResult(0)
+
+        return run_once(
+            self.store.directory, self.profile, scan, runtime, self.clock, perform=perform
+        )

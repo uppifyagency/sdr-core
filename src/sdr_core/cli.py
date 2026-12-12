@@ -7,6 +7,7 @@ from sdr_core import __version__, operations_cli
 from sdr_core.adapters.scheduler import cli as schedule
 from sdr_core.bench import cli as bench
 from sdr_core.core.store import WriterBusy
+from sdr_core.delivery import cli as delivery
 from sdr_core.http import serve
 from sdr_core.lanes import cli as lanes
 from sdr_core.privacy import find_root
@@ -26,8 +27,11 @@ def main(argv: list[str] | None = None) -> int:
     bench.add_parser(commands)
     schedule.add_parser(commands)
     operations_cli.add_parsers(commands)
+    delivery.add_parsers(commands)
     lanes.add_parsers(commands)
     args = parser.parse_args(argv)
+    if args.command in delivery.COMMANDS:
+        return delivery.run(args)
     if args.command in operations_cli.COMMANDS:
         return operations_cli.run(args)
     if args.command == "bench":

@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
-from sdr_core.adapters.runtime.base import FailureClass, ModelRuntime
+from sdr_core.adapters.runtime.base import FailureClass, ModelRuntime, RunResult
 from sdr_core.adapters.scheduler.locked import _try_lock
 from sdr_core.core.codec import decode, encode
 from sdr_core.profile import load_profile
@@ -90,6 +90,8 @@ def run_once(
     read_queue: Callable[[], QueueSummary],
     runtime: ModelRuntime,
     clock: Callable[[], datetime] = _local_time,
+    *,
+    perform: Callable[[Lane, Path], RunResult] | None = None,
 ) -> Outcome:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     active = directory / "active"
@@ -118,7 +120,7 @@ def run_once(
         lane = selected.lane
         if lane is None:
             return beat(selected)
-        prompt = instructions(load_profile(profile), lane)
+        prompt = instructions(load_profile(profile), lane) if perform is None else ""
         digest = fingerprint(queue, lane)
         previous = state.history.get(lane)
         count = previous.count if previous and previous.digest == digest else 0
@@ -131,7 +133,10 @@ def run_once(
             _write(state_path, State(history, None))
             try:
                 with _heartbeat(lambda: beat(selected)):
-                    result = runtime.run(prompt, Path(workdir), LANES[lane][0], None)
+                    if perform is None:
+                        result = runtime.run(prompt, Path(workdir), LANES[lane][0], None)
+                    else:
+                        result = perform(lane, Path(workdir))
             except Exception:
                 beat(Outcome("failed", lane))
                 raise

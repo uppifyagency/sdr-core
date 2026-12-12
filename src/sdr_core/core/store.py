@@ -4,6 +4,8 @@ import json
 import os
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -90,6 +92,15 @@ class Store:
             return decode(Snapshot, document)
         except ValueError as error:
             raise StoreCorrupt(f"{self.path} is unreadable: {error}") from None
+
+    @contextmanager
+    def guard(self, revision: int) -> Iterator[Snapshot]:
+        """Fence a reserved external action against concurrent CRM writes. Do not nest writes."""
+        with _lock(self.directory / ".lock", blocking=True):
+            current = self.read()
+            if current.revision != revision:
+                raise RevisionConflict(revision, current.revision)
+            yield current
 
     def execute(self, revision: int, command: Command) -> Executed:
         self.directory.mkdir(parents=True, exist_ok=True)

@@ -4,9 +4,16 @@ import dataclasses
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, time
 from enum import StrEnum
+from functools import cache
+from itertools import pairwise
 from typing import ClassVar
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sdr_core.profile.calendar import BusinessCalendar, SendWindow
+from sdr_core.profile.holidays import NATIONAL_SETS
+from sdr_core.profile.schema import Profile
 
 
 class Id(str):
@@ -175,6 +182,13 @@ class Attempt:
 
 
 @dataclass(frozen=True)
+class Receipt:
+    provider_id: MessageId  # id of the sent copy as the mailbox lists it
+    accepted_at: datetime
+    thread_id: ThreadId | None = None
+
+
+@dataclass(frozen=True)
 class Outreach:
     id: OutreachId
     prospect_id: ProspectId
@@ -187,6 +201,7 @@ class Outreach:
     status: OutreachStatus = OutreachStatus.READY
     attempts: tuple[Attempt, ...] = ()
     thread_id: ThreadId | None = None
+    receipt: Receipt | None = None
 
     def advance(self, to: OutreachStatus) -> "Outreach":
         if to not in TRANSITIONS[self.status]:
@@ -195,10 +210,137 @@ class Outreach:
 
 
 @dataclass(frozen=True)
+class FollowUpPause:
+    since: datetime
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not self.reason.strip():
+            raise ValueError("pause reason must not be blank")
+
+
+HH_MM = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+
+
+def _clock(value: str, name: str) -> time:
+    match = HH_MM.fullmatch(value)
+    if not match:
+        raise ValueError(f"{name} must be HH:MM, got {value!r}")
+    return time(int(match[1]), int(match[2]))
+
+
+def _closure(value: str) -> tuple[int, int] | date:
+    try:
+        if re.fullmatch(r"\d{2}-\d{2}", value):
+            yearly = date.fromisoformat("2001-" + value)  # a non-leap year rejects 02-29
+            return (yearly.month, yearly.day)
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return date.fromisoformat(value)
+    except ValueError:
+        pass
+    raise ValueError(f"closure must be MM-DD or YYYY-MM-DD, got {value!r}")
+
+
+@dataclass(frozen=True)
+class SendingPolicy:
+    """The profile values the send policy needs, in a form the command log can store."""
+
+    timezone: str
+    workdays: tuple[int, ...]  # 0 = Monday
+    national_holidays: tuple[str, ...]
+    closures: tuple[str, ...]  # "MM-DD" every year or "YYYY-MM-DD" once
+    window_start: str  # "HH:MM", local time
+    window_end: str
+    step_days: tuple[int, ...]  # calendar days from step 1
+    daily_ramp: tuple[int, ...]  # daily cap per week of sending
+    ramp_restart_idle_workdays: int
+    per_domain_daily: int
+    mailbox_freshness_minutes: int
+    burst_limit: int
+    burst_window_minutes: int
+    shared_domains: tuple[str, ...] = ()  # webmail domains exempt from per_domain_daily
+
+    def __post_init__(self) -> None:
+        try:
+            ZoneInfo(self.timezone)
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            raise ValueError(f"unknown timezone {self.timezone!r}") from None
+        if not self.workdays or len(set(self.workdays)) != len(self.workdays):
+            raise ValueError("workdays must be non-empty and unique")
+        if any(not 0 <= day <= 6 for day in self.workdays):
+            raise ValueError("workdays must be 0 (Monday) to 6 (Sunday)")
+        unknown = [name for name in self.national_holidays if name not in NATIONAL_SETS]
+        if unknown:
+            raise ValueError(f"unknown national holiday set {unknown[0]!r}")
+        for closure in self.closures:
+            _closure(closure)
+        if _clock(self.window_end, "window_end") <= _clock(self.window_start, "window_start"):
+            raise ValueError("window_end must be after window_start")
+        if not self.step_days or self.step_days[0] != 0:
+            raise ValueError("step_days must start with 0")
+        if any(after <= before for before, after in pairwise(self.step_days)):
+            raise ValueError("step_days must be strictly increasing")
+        if not self.daily_ramp or any(cap < 1 for cap in self.daily_ramp):
+            raise ValueError("daily_ramp must be non-empty and positive")
+        for name in (
+            "ramp_restart_idle_workdays",
+            "per_domain_daily",
+            "mailbox_freshness_minutes",
+            "burst_limit",
+            "burst_window_minutes",
+        ):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1")
+
+    @classmethod
+    def from_profile(cls, profile: Profile) -> "SendingPolicy":
+        calendar = profile.calendar
+        return cls(
+            timezone=calendar.tz.key,
+            workdays=tuple(sorted(calendar.workdays)),
+            national_holidays=calendar.national,
+            closures=tuple(
+                sorted(f"{month:02d}-{day:02d}" for month, day in calendar.closures_yearly)
+            )
+            + tuple(sorted(day.isoformat() for day in calendar.closures_once)),
+            window_start=calendar.window.start.strftime("%H:%M"),
+            window_end=calendar.window.end.strftime("%H:%M"),
+            step_days=profile.sequence.step_days,
+            daily_ramp=profile.caps.daily_ramp,
+            ramp_restart_idle_workdays=profile.caps.ramp_restart_idle_workdays,
+            per_domain_daily=profile.caps.per_domain_daily,
+            mailbox_freshness_minutes=int(profile.caps.mailbox_freshness.total_seconds() // 60),
+            burst_limit=profile.burst.limit,
+            burst_window_minutes=int(profile.burst.window.total_seconds() // 60),
+        )
+
+    def calendar(self) -> BusinessCalendar:
+        return _calendar(self)
+
+
+@cache
+def _calendar(policy: SendingPolicy) -> BusinessCalendar:
+    closures = [_closure(closure) for closure in policy.closures]
+    return BusinessCalendar(
+        tz=ZoneInfo(policy.timezone),
+        workdays=frozenset(policy.workdays),
+        national=policy.national_holidays,
+        closures_yearly=frozenset(c for c in closures if isinstance(c, tuple)),
+        closures_once=frozenset(c for c in closures if isinstance(c, date)),
+        window=SendWindow(
+            _clock(policy.window_start, "window_start"), _clock(policy.window_end, "window_end")
+        ),
+    )
+
+
+@dataclass(frozen=True)
 class CrmState:
     prospects: Mapping[ProspectId, Prospect] = field(default_factory=dict)
     messages: Mapping[MessageId, Message] = field(default_factory=dict)
     outbox: Mapping[OutreachId, Outreach] = field(default_factory=dict)
+    policy: SendingPolicy | None = None
+    mailbox_synced_at: datetime | None = None
+    follow_up_pause: FollowUpPause | None = None
 
     def __post_init__(self) -> None:
         for name, entries in (

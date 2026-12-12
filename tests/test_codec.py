@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -13,6 +14,7 @@ from sdr_core.core.model import (
     CrmState,
     Direction,
     EmailAddress,
+    FollowUpPause,
     Message,
     MessageId,
     Outreach,
@@ -20,8 +22,10 @@ from sdr_core.core.model import (
     OutreachStatus,
     Prospect,
     ProspectId,
+    Receipt,
     Reply,
     SegmentId,
+    SendingPolicy,
     SequenceStep,
     Stage,
     ThreadId,
@@ -52,6 +56,24 @@ MESSAGE = Message(
     prospect_ids=(ProspectId("P-1"),),
 )
 ATTEMPT = Attempt(AttemptId("A-1"), AT, AttemptOutcome.SENT, AT)
+RECEIPT = Receipt(MessageId("G-1"), AT, ThreadId("T-1"))
+PAUSE = FollowUpPause(AT, "holiday season")
+POLICY = SendingPolicy(
+    timezone="Europe/Rome",
+    workdays=(0, 1, 2, 3, 4),
+    national_holidays=("IT",),
+    closures=("12-24", "2027-08-16"),
+    window_start="09:00",
+    window_end="19:00",
+    step_days=(0, 4, 11),
+    daily_ramp=(15, 25),
+    ramp_restart_idle_workdays=5,
+    per_domain_daily=2,
+    mailbox_freshness_minutes=60,
+    burst_limit=4,
+    burst_window_minutes=10,
+    shared_domains=("webmail.example",),
+)
 
 
 def outreach(purpose):
@@ -67,6 +89,7 @@ def outreach(purpose):
         status=OutreachStatus.SENT,
         attempts=(ATTEMPT,),
         thread_id=ThreadId("T-1"),
+        receipt=RECEIPT,
     )
 
 
@@ -92,7 +115,11 @@ def roundtrip(value):
         Reply(MessageId("M-1")),
         outreach(SequenceStep(1)),
         outreach(Reply(MessageId("M-1"))),
+        RECEIPT,
+        PAUSE,
+        POLICY,
         STATE,
+        dataclasses.replace(STATE, policy=POLICY, mailbox_synced_at=AT, follow_up_pause=PAUSE),
         CrmState(),
     ],
     ids=lambda value: type(value).__name__,

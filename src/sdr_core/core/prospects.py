@@ -1,5 +1,6 @@
 """Prospect commands."""
 
+import dataclasses
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime
@@ -45,7 +46,7 @@ def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[Crm
         segment=payload.segment,
     )
     prospects = {**crm.prospects, prospect.id: prospect}
-    return CrmState(prospects, crm.messages, crm.outbox), {
+    return dataclasses.replace(crm, prospects=prospects), {
         "prospectId": str(prospect.id),
         "stage": Stage.TO_CONTACT.value,
     }

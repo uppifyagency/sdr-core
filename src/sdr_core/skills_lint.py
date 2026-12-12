@@ -11,11 +11,11 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import time
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import Any, get_args, get_origin, get_type_hints
 
 from sdr_core.profile import Profile
 
@@ -58,6 +58,13 @@ def _fields(cls: type) -> dict[str, Any]:
     return get_type_hints(cls) if dataclasses.is_dataclass(cls) else {}
 
 
+def _is_collection_of_tables(cls: Any) -> bool:
+    origin = get_origin(cls)
+    if origin is not None and isinstance(origin, type) and issubclass(origin, Mapping):
+        return True
+    return origin is tuple and any(dataclasses.is_dataclass(arg) for arg in get_args(cls))
+
+
 def check_path(path: str) -> str | None:
     """Return why `profile.<path>` does not name a value of Profile, or None if it does."""
     cls: Any = Profile
@@ -72,6 +79,8 @@ def check_path(path: str) -> str | None:
         walked += f".{name}"
     if _fields(cls):
         return f"{walked} is a table; name one of its fields: {', '.join(sorted(_fields(cls)))}"
+    if _is_collection_of_tables(cls):
+        return f"{walked} holds several tables; a skill cannot cite it"
     return None
 
 
@@ -105,6 +114,12 @@ def _placeholders(text: str) -> Iterator[tuple[int, str]]:
                 yield number, f"placeholder {match.group(0)} is not {{{{profile.<field>}}}}"
             elif (why := check_path(path.group(1)[1:])) is not None:
                 yield number, f"placeholder {match.group(0)}: {why}"
+        rest = PLACEHOLDER.sub("", line)
+        if "{{" in rest or "}}" in rest or "{profile." in rest:
+            yield (
+                number,
+                "unbalanced braces: write a placeholder as {{profile.<field>}} on one line",
+            )
 
 
 def _links(file: Path, text: str) -> Iterator[tuple[int, str]]:
@@ -128,14 +143,15 @@ def _frontmatter(skill_dir: Path) -> Iterator[tuple[int, str]]:
     if not skill.is_file():
         yield 0, "skill folder has no SKILL.md"
         return
-    block = FRONTMATTER.match(skill.read_text(encoding="utf-8"))
+    block = FRONTMATTER.match(skill.read_text(encoding="utf-8", errors="replace"))
     if block is None:
         yield 1, "SKILL.md must start with a --- frontmatter block"
         return
     keys = dict(line.split(":", 1) for line in block.group(1).splitlines() if ":" in line)
-    if keys.get("name", "").strip() != skill_dir.name:
+    keys = {key.strip(): value.strip().strip("\"'") for key, value in keys.items()}
+    if keys.get("name") != skill_dir.name:
         yield 2, f"frontmatter name must be {skill_dir.name}"
-    if not keys.get("description", "").strip():
+    if not keys.get("description"):
         yield 2, "frontmatter needs a description"
 
 
@@ -155,8 +171,12 @@ def lint(
     for skill_dir in sorted(p for p in skills_dir.iterdir() if p.is_dir()):
         if skill_dir.name != "__pycache__":
             add(skill_dir / "SKILL.md", _frontmatter(skill_dir))
-    for file in sorted(skills_dir.rglob("*.md")):
-        text = file.read_text(encoding="utf-8")
+    for file in sorted(f for f in skills_dir.rglob("*.md") if f.is_file()):
+        try:
+            text = file.read_text(encoding="utf-8")
+        except UnicodeDecodeError as error:
+            add(file, iter([(0, f"not UTF-8 text: {error.reason} at byte {error.start}")]))
+            continue
         add(file, _placeholders(text))
         add(file, _links(file, text))
         add(file, _names(text, banned))

@@ -44,6 +44,8 @@ def test_unknown_profile_field_fails_and_names_it(tmp_path):
         ("owner.phone", "profile.owner has no field phone"),
         ("owner", "profile.owner is a table"),
         ("owner.name.first", "profile.owner.name is a value"),
+        ("markets", "holds several tables"),
+        ("legal_footer", "holds several tables"),
     ],
 )
 def test_paths_are_checked_against_the_profile_schema(path, why):
@@ -117,3 +119,30 @@ def test_verify_fails_on_a_bad_skill(tmp_path, capsys):
     assert main(["verify", "--root", str(tmp_path)]) == 1
     expected = "src/sdr_core/skills/probe/SKILL.md:8: placeholder {{profile.nonexistent}}"
     assert expected in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["Ask {{profile.agent.name}.", "Ask {profile.agent.name}}.", "Ask {{profile.agent\n.name}}."],
+)
+def test_unbalanced_braces_fail(tmp_path, body):
+    write_skill(tmp_path, "probe", body)
+    assert any("unbalanced braces" in problem for problem in messages(tmp_path))
+
+
+def test_quoted_frontmatter_values_are_read_and_empty_description_fails(tmp_path):
+    write_skill(tmp_path, "probe", text='---\nname: "probe"\ndescription: ""\n---\n')
+    assert messages(tmp_path) == [
+        f"{tmp_path.name}/probe/SKILL.md:2: frontmatter needs a description"
+    ]
+
+
+def test_odd_files_are_problems_not_crashes(tmp_path):
+    folder = write_skill(tmp_path, "probe")
+    (folder / "latin1.md").write_bytes(b"caf\xe9\n")
+    (folder / "folder.md").mkdir()
+    (folder / "broken.md").symlink_to(tmp_path / "nowhere.md")
+    (tmp_path / "dirskill" / "SKILL.md").mkdir(parents=True)
+    found = messages(tmp_path)
+    assert any("latin1.md:0: not UTF-8 text" in problem for problem in found)
+    assert any("dirskill/SKILL.md:0: skill folder has no SKILL.md" in problem for problem in found)

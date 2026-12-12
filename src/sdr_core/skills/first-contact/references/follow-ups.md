@@ -1,7 +1,7 @@
 # Follow-ups
 
 The tone is the same as in step 1. The same person writes again because another thought
-about their project came to mind. The steps go out on these days after the first email:
+about their project came to mind. The sequence days, counted from the first email on day 0, are
 {{profile.sequence.step_days}}. The CRM puts each step in the queue when it is due.
 
 Every follow-up goes out as a reply to the first email, so the reader finds that email

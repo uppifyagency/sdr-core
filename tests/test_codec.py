@@ -1,8 +1,10 @@
+import dataclasses
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from samples import research
 
 from sdr_core.core.codec import DecodeError, decode, encode
 from sdr_core.core.model import (
@@ -12,6 +14,7 @@ from sdr_core.core.model import (
     Contact,
     CrmState,
     Direction,
+    Dossier,
     EmailAddress,
     Message,
     MessageId,
@@ -51,6 +54,7 @@ MESSAGE = Message(
     thread_id=ThreadId("T-1"),
     prospect_ids=(ProspectId("P-1"),),
 )
+DOSSIER = Dossier(research(), {"need": "uncovered", "access": "decision_maker"}, AT)
 ATTEMPT = Attempt(AttemptId("A-1"), AT, AttemptOutcome.SENT, AT)
 
 
@@ -94,6 +98,8 @@ def roundtrip(value):
         outreach(Reply(MessageId("M-1"))),
         STATE,
         CrmState(),
+        DOSSIER,
+        dataclasses.replace(PROSPECT, dossier=DOSSIER),
     ],
     ids=lambda value: type(value).__name__,
 )

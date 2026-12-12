@@ -1,0 +1,139 @@
+# How to connect an adapter
+
+Start with the adapter that owns the effect you need. Run each Python block
+independently with the package installed. The examples use memory or a temporary
+directory. They contact no provider and install no system job.
+
+## Read a mailbox one page at a time
+
+Keep one cursor per mailbox and folder. Start with `None`, ingest the messages,
+then persist `next_cursor`. Continue while `has_more` is true. Saving the cursor
+before ingestion can lose messages after a crash.
+
+```python
+from sdr_core.adapters.mail.base import MailboxId
+from sdr_core.adapters.mail.fake import FakeMailbox
+
+mail = FakeMailbox()
+account = MailboxId("desk@corvino.example")
+mail.deliver(account, "INBOX", sender=("buyer@shop.test",), body="Can we talk?")
+page = mail.fetch(account, "INBOX", None, limit=10)
+assert [message.body for message in page.messages] == ["Can we talk?"]
+assert not mail.fetch(account, "INBOX", page.next_cursor, limit=10).messages
+```
+
+For IMAP, pass an `ImapConfig` with `host`, `username` and `password` to
+`ImapReadOnlySource` in [imap_readonly.py](../src/sdr_core/adapters/mail/imap_readonly.py).
+Use a lowercase mailbox address and a `Secret` from the mail base module that
+references exactly one environment variable or private file. The source opens
+folders read-only and leaves flags unchanged. On `UidValidityChanged`, stop
+using that cursor and reconcile the folder before advancing it again.
+
+## Check a sender and choose a transport
+
+Use the fake to check receipt handling. It remembers Message-IDs for the life
+of the instance. This example tests the adapter in isolation.
+
+```python
+from sdr_core.adapters.mail.base import MailboxId, MessageId, PreparedMessage
+from sdr_core.adapters.mail.fake import FakeMailbox
+
+mail = FakeMailbox()
+message = PreparedMessage(
+    sender=MailboxId("desk@corvino.example"),
+    to="buyer@shop.test",
+    subject="Sample request",
+    body="Which size would you like?",
+    message_id=MessageId("<sample-1@corvino.example>"),
+)
+receipt = mail.send(message)
+assert mail.send(message) == receipt
+assert len(mail.sent) == 1
+```
+
+In an integration, send only the CRM-rendered message for a fresh reservation.
+Record the receipt as an outcome. For follow-ups, build
+`ThreadRef.after(first_receipt)` from the first accepted message. A process
+restart can erase the sender's cache. Reconcile uncertain outcomes before
+considering another attempt. See [daily operations](operations.md).
+
+- For [Gmail](../src/sdr_core/adapters/mail/gmail_api.py), give `GmailApiSender`
+  a `GmailConfig` whose `credentials` reference a token or authorized-user JSON
+  through `Secret`. Request `gmail.send` and `gmail.metadata` so the sender can
+  read back the Message-ID if Gmail replaces it.
+- For [SMTP](../src/sdr_core/adapters/mail/smtp.py), give `SmtpSender` an
+  `SmtpConfig` with host, port, `starttls` or `ssl`, username and a password
+  reference. The server's final reply to DATA confirms acceptance. Delivery
+  can still fail later.
+
+## Test a model response without launching a model
+
+Inject a `FakeRuntime` with the response to exercise. Check both exit status
+and the blocked flag before accepting output.
+
+```python
+from datetime import timedelta
+from pathlib import Path
+from sdr_core.adapters.runtime import FakeRuntime, RunResult
+
+runtime = FakeRuntime(RunResult(0, stdout="BLOCKED missing evidence"))
+result = runtime.run("Review the sample", Path.cwd(), timedelta(seconds=5))
+assert result.returncode == 0 and result.blocked
+assert len(runtime.calls) == 1
+```
+
+The [runtime package](../src/sdr_core/adapters/runtime/) also exports
+`CodexExec` and `ClaudeCLI`. Supply an explicit model to the constructor.
+Use a dedicated working directory without CRM data, a bounded timeout and
+only the input needed for the task. On failure, pass `result.diagnostics`
+to `classify_failure`. For a usage limit, call `resume_at` with the diagnostics
+and current time. Treat an unknown reset time as unresolved. Validate any
+proposed command against the lane's allowlist before applying it.
+
+## Inspect a schedule before registering it
+
+Give each job a stable name, a private state directory and an argument list.
+The fake writes a JSON description so you can check what would run.
+
+```python
+import sys
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from sdr_core.adapters.scheduler import select_backend
+
+with TemporaryDirectory() as directory:
+    job = select_backend("sample", backend="fake", state_dir=Path(directory))
+    command = (sys.executable, "--version")
+    job.install(timedelta(minutes=15), command)
+    status = job.status()
+    assert status.installed and status.argv == command
+    assert status.every == timedelta(minutes=15)
+    job.uninstall()
+    assert not job.status().installed
+```
+
+For a system job, choose `launchd` on macOS, `windows` for Task Scheduler
+or `cron` on Linux. The [backend selector](../src/sdr_core/adapters/scheduler/__init__.py)
+uses those defaults with `auto`. Set `workdir` explicitly and use absolute
+executable paths. Keep secrets out of the stored arguments. Check `status()`
+after installation and call `uninstall()` on the same backend to remove the job.
+
+## Accept a signed form submission
+
+1. Build [SiteConfig](../src/sdr_core/adapters/site_intake.py) with at least
+   32 bytes of private signing key material and separate frozen sets of
+   allowed HTTPS pages, form names and languages. Keep the key server-side.
+2. On the submitting server, encode exactly these JSON fields in UTF-8.
+   Use integer `version` 1, a canonical UUIDv4 string for `id`, `page`, `form`,
+   `language`, boolean `consent` set to true, `name`, `email` and `request`.
+   Encode the bytes as single-line standard Base64. Sign the ASCII bytes of
+   that Base64 string with HMAC-SHA256 and use lowercase hexadecimal output.
+3. Check the envelope with `decode(config, block, signature)`. To add the
+   prospect, call `intake(store, config, block, signature, is_suppressed=is_suppressed)`
+   using `is_suppressed` from `sdr_core.core.suppression`. Only a lookup
+   returning `None` permits intake. On a revision conflict, retry the entire
+   intake with the same signed block so suppression is checked again.
+
+The adapter adds the name and contact address. It does not save the request
+text on the prospect. Reusing an accepted ID with changed content is rejected.

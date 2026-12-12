@@ -1,0 +1,117 @@
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from sdr_core.core.deals import Assignee, Deal, DealStage, due
+from sdr_core.core.model import MessageId, ProspectId
+from sdr_core.profile.calendar import BusinessCalendar, SendWindow
+
+CAL = BusinessCalendar(
+    ZoneInfo("Europe/Rome"),
+    frozenset(range(5)),
+    (),
+    frozenset(),
+    frozenset({date(2026, 3, 9)}),
+    SendWindow(time(9), time(16)),
+)
+START = datetime(2026, 3, 5, 23, 30, tzinfo=UTC)  # Friday locally
+DAY = timedelta(days=1)
+MESSAGE = MessageId("m1")
+PROSPECT = ProspectId("p1")
+OPEN = Deal.inbound(MESSAGE, START, CAL)
+
+
+def test_reminders_are_sorted_by_date_then_prospect_and_include_the_thread_anchor():
+    deals = {
+        ProspectId("z"): OPEN,
+        PROSPECT: OPEN,
+        ProspectId("a"): OPEN.handoff(START, CAL, "Call"),
+    }
+    assert not due(deals, START.date())
+    reminders = due(deals, date(2026, 3, 10))
+    assert [(r.prospect_id, r.kind, r.reply_to) for r in reminders] == [
+        ("p1", "agent", MESSAGE),
+        ("z", "agent", MESSAGE),
+        ("a", "owner", MESSAGE),
+    ]
+
+
+def test_two_nudges_then_nurture_and_resume():
+    waiting = OPEN.sent(START, CAL)
+    assert waiting.next_action.due == date(2026, 3, 12)
+    with pytest.raises(ValueError, match="not due"):
+        waiting.sent(START + 5 * DAY, CAL)
+    second = waiting.sent(START + 6 * DAY, CAL)
+    (reminder,) = due({PROSPECT: second}, date(2026, 3, 19))
+    assert (reminder.kind, reminder.nudge, reminder.due) == ("nudge", 2, date(2026, 3, 19))
+    last = START + 13 * DAY
+    cold = second.sent(last, CAL)
+    assert cold.stage == DealStage.NURTURE
+    assert cold.reason == "silence"
+    with pytest.raises(ValueError, match="not due"):
+        cold.sent(last + 89 * DAY, CAL)
+    resume = last + 90 * DAY
+    assert due({PROSPECT: cold}, CAL.local_date(resume))[0].kind == "resume"
+    resumed = cold.sent(resume, CAL)
+    assert resumed.stage == DealStage.DISCOVERY
+    assert resumed.next_action.nudge == 1
+    assert resumed.reason is None
+
+
+def test_late_first_nudge_requires_another_workday_and_new_reply_resets_the_cycle():
+    late = OPEN.sent(START, CAL).sent(START + 14 * DAY, CAL)
+    assert late.next_action.due == date(2026, 3, 23)
+    assert Deal.inbound(MESSAGE, START, CAL, late) is late
+    fresh = Deal.inbound(MessageId("m2"), START + 15 * DAY, CAL, late)
+    assert fresh.next_action.assignee == Assignee.AGENT
+    assert fresh.next_action.nudge is None
+    assert fresh.reply_to == "m2"
+
+
+def test_owner_contact_wins_ties_and_only_a_newer_reply_returns_the_move():
+    owner = Deal.owner_contact(START, CAL, OPEN)
+    assert owner.next_action.due == date(2026, 3, 16)
+    assert Deal.inbound(MESSAGE, START, CAL, owner) is owner
+    with pytest.raises(ValueError, match="not due"):
+        owner.sent(START + 30 * DAY, CAL)
+    reply = Deal.inbound(MessageId("m2"), START + DAY, CAL, owner)
+    assert reply.next_action.assignee == Assignee.AGENT
+    assert Deal.owner_contact(START, CAL, reply) is reply
+
+
+def test_handoff_call_and_offer():
+    assigned = OPEN.handoff(START, CAL, "Discuss the proposal")
+    assert assigned.next_action.due == date(2026, 3, 10)
+    call = assigned.book_call(START, CAL)
+    assert call.stage == DealStage.CALL_BOOKED
+    assert call.next_action.assignee == Assignee.OWNER
+    offer = call.offer_sent(START, CAL)
+    assert offer.stage == DealStage.OFFER
+    assert offer.next_action.assignee == Assignee.PROSPECT
+    assert Deal.inbound(MessageId("m2"), START + DAY, CAL, offer).stage == DealStage.OFFER
+
+
+def test_close_requires_evidence_for_losses_and_cancels_reminders():
+    with pytest.raises(ValueError, match="reason and evidence"):
+        OPEN.close(START, DealStage.LOST, reason="opt_out")
+    lost = OPEN.close(START, DealStage.LOST, reason="opt_out", evidence="m1")
+    won = OPEN.close(START, DealStage.WON)
+    assert not due({PROSPECT: lost, ProspectId("p2"): won}, date.max)
+    assert Deal.owner_contact(START + DAY, CAL, won) is won
+    assert Deal.inbound(MESSAGE, START, CAL, won) is won
+    assert Deal.inbound(MessageId("m3"), START + DAY, CAL, won).stage == DealStage.DISCOVERY
+    with pytest.raises(ValueError, match="closed"):
+        lost.sent(START + DAY, CAL)
+    with pytest.raises(ValueError, match="next action"):
+        Deal(DealStage.OFFER, START, None)
+
+
+def test_supplier_default_and_explicit_recall_bounds():
+    cold = OPEN.nurture(START, CAL, "supplier")
+    day = CAL.local_date(START)
+    assert cold.next_action.due == day + 182 * DAY
+    for invalid in (None, day, day + 731 * DAY):
+        with pytest.raises(ValueError, match="resume date"):
+            OPEN.nurture(START, CAL, "not_now", invalid)
+    assert Deal.inbound(MessageId("m2"), START + DAY, CAL, cold).stage == DealStage.DISCOVERY

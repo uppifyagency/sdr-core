@@ -2,8 +2,9 @@
 
 import pytest
 from drive import AGENT, START, Crm
+from samples import research
 
-from sdr_core.core.codec import DecodeError
+from sdr_core.core.codec import DecodeError, encode
 from sdr_core.core.commands import rebuild
 from sdr_core.core.inbound import sequence_halt
 from sdr_core.core.model import CommandRejected, EmailAddress, OutreachStatus, Stage
@@ -382,5 +383,45 @@ def test_store_reopens_with_permanent_erasure_and_replayable_log(tmp_path):
         store.execute(revision, entry.command)
     snapshot = Store(tmp_path).read()
     assert snapshot.crm == crm.state == rebuild(snapshot.ledger.values())
+    assert is_suppressed(snapshot.crm, BUYER) == "opt_out"
+    assert len(snapshot.crm.erasure_tasks) == 1
+
+
+def test_research_and_suppression_survive_interleaved_commands_and_replay(tmp_path):
+    crm = Crm()
+    pid = crm.prospect(BUYER)
+    crm.run(
+        "record_dossier",
+        {
+            "prospectId": pid,
+            "research": encode(research()),
+            "choices": {"need": "uncovered"},
+        },
+    )
+    crm.ingest("m1", "Please send a quote.")
+    crm.run(
+        "record_prospecting",
+        {
+            "day": START.date().isoformat(),
+            "market": "italy",
+            "region": "Lazio",
+            "prospectIds": [pid],
+            "evidence": "Trade listings",
+        },
+    )
+    crm.ingest("m2", "Delete my data.")
+    crm.prospect(OTHER)
+    store = Store(tmp_path)
+    for revision, entry in enumerate(crm.ledger.values()):
+        store.execute(revision, entry.command)
+    for entry in crm.ledger.values():
+        replay = store.execute(0, entry.command)
+        assert replay.replayed and replay.result == entry.result
+    snapshot = store.read()
+    assert snapshot.revision == len(crm.ledger)
+    assert snapshot.crm == crm.state == rebuild(snapshot.ledger.values())
+    assert snapshot.crm.prospects[pid].dossier.research == research()
+    assert snapshot.crm.prospects[pid].stage is Stage.REPLIED
+    assert snapshot.crm.prospecting[0].prospect_ids == (pid,)
     assert is_suppressed(snapshot.crm, BUYER) == "opt_out"
     assert len(snapshot.crm.erasure_tasks) == 1

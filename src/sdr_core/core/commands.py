@@ -10,7 +10,9 @@ from typing import Any, Generic, TypeAlias, TypeVar
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.inbound import IngestMessage, ingest_message
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState
+from sdr_core.core.prospecting import RecordProspecting, record_prospecting
 from sdr_core.core.prospects import AddProspect, add_prospect
+from sdr_core.core.research import RecordDossier, record_dossier
 from sdr_core.core.suppression import (
     CloseErasureTask,
     RecordErasureRequest,
@@ -116,4 +118,6 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "record_erasure_request": Handler(RecordErasureRequest, record_erasure_request),
     "close_erasure_task": Handler(CloseErasureTask, close_erasure_task),
     "release_recipient": Handler(ReleaseRecipient, release_recipient),
+    "record_dossier": Handler(RecordDossier, record_dossier),
+    "record_prospecting": Handler(RecordProspecting, record_prospecting),
 }

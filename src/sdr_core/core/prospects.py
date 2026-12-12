@@ -1,8 +1,7 @@
 """Prospect commands."""
 
-import dataclasses
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from sdr_core.core.codec import JsonObject
@@ -52,7 +51,7 @@ def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[Crm
         segment=payload.segment,
     )
     prospects = {**crm.prospects, prospect.id: prospect}
-    return dataclasses.replace(crm, prospects=prospects), {
+    return replace(crm, prospects=prospects), {
         "prospectId": str(prospect.id),
         "stage": Stage.TO_CONTACT.value,
     }

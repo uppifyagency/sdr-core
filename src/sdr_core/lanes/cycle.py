@@ -1,0 +1,149 @@
+"""One writer per state directory. No prompts, addresses or model text in durable state."""
+
+import json
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+
+from sdr_core.adapters.runtime.base import FailureClass, ModelRuntime
+from sdr_core.adapters.scheduler.locked import _try_lock
+from sdr_core.core.codec import decode, encode
+from sdr_core.profile import load_profile
+
+from .prompt import LANES, instructions
+from .queue import Lane, QueueSummary, choose_lane, fingerprint
+
+HOUR = timedelta(hours=1)
+HEARTBEAT_SECONDS = 30
+
+
+@dataclass(frozen=True)
+class Attempts:
+    digest: str
+    count: int
+    started: datetime
+
+
+@dataclass(frozen=True)
+class State:
+    history: dict[Lane, Attempts]
+    resume_at: datetime | None
+
+
+@dataclass(frozen=True)
+class Outcome:
+    status: str
+    lane: Lane | None = None
+    failure: FailureClass | None = None
+    resume_at: datetime | None = None
+
+
+def _write(path: Path, value: object) -> None:
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(encode(value)) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def _local_time() -> datetime:
+    return datetime.now().astimezone()
+
+
+def _select(queue: QueueSummary, history: dict[Lane, Attempts], now: datetime) -> Outcome:
+    stalled = {
+        lane
+        for lane, record in history.items()
+        if record.count >= 3
+        and now - record.started < HOUR
+        and record.digest == fingerprint(queue, lane)
+    }
+    lane = choose_lane(queue, stalled)
+    if lane is None:
+        return Outcome("stalled" if choose_lane(queue, set()) else "idle")
+    return Outcome("running", lane)
+
+
+@contextmanager
+def _heartbeat(beat: Callable[[], Outcome]) -> Iterator[None]:
+    stop = Event()
+
+    def pulse() -> None:
+        while not stop.wait(HEARTBEAT_SECONDS):
+            beat()
+
+    beat()
+    thread = Thread(target=pulse, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
+def run_once(
+    directory: Path,
+    profile: Path,
+    read_queue: Callable[[], QueueSummary],
+    runtime: ModelRuntime,
+    clock: Callable[[], datetime] = _local_time,
+) -> Outcome:
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    active = directory / "active"
+    state_path = directory / "cycle.json"
+
+    def beat(outcome: Outcome) -> Outcome:
+        _write(directory / "heartbeat.json", {"at": clock(), "outcome": outcome})
+        return outcome
+
+    with (directory / "cycle.lock").open("a+b") as lock:
+        if not _try_lock(lock):
+            return Outcome("busy")
+        if not active.is_file():
+            return beat(Outcome("suspended"))
+        state = (
+            decode(State, json.loads(state_path.read_text(encoding="utf-8")))
+            if state_path.exists()
+            else State({}, None)
+        )
+        now = clock()
+        if state.resume_at and now < state.resume_at:
+            return beat(Outcome("paused", resume_at=state.resume_at))
+
+        queue = read_queue()
+        selected = _select(queue, state.history, now)
+        lane = selected.lane
+        if lane is None:
+            return beat(selected)
+        prompt = instructions(load_profile(profile), lane)
+        digest = fingerprint(queue, lane)
+        previous = state.history.get(lane)
+        count = previous.count if previous and previous.digest == digest else 0
+        attempts = Attempts(digest, count + 1, now)
+        history = state.history | {lane: attempts}
+        with TemporaryDirectory() as workdir:
+            if not active.is_file():
+                return beat(Outcome("suspended"))
+            # Count starts, including crashed or timed-out calls, so they cannot starve other work.
+            _write(state_path, State(history, None))
+            try:
+                with _heartbeat(lambda: beat(selected)):
+                    result = runtime.run(prompt, Path(workdir), LANES[lane][0], None)
+            except Exception:
+                beat(Outcome("failed", lane))
+                raise
+
+        if not result.returncode:
+            return beat(Outcome("blocked" if result.blocked else "completed", lane))
+        resume = None
+        failure = runtime.classify_failure(result.diagnostics)
+        if failure == FailureClass.USAGE_LIMIT:
+            finished = clock()
+            resume = runtime.resume_at(result.diagnostics, finished) or finished + HOUR
+            _write(state_path, State(history, resume))
+        elif failure == FailureClass.AUTH:
+            active.unlink(missing_ok=True)
+        return beat(Outcome("failed", lane, failure, resume))

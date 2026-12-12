@@ -1,0 +1,7 @@
+decision	why	evidence	result
+Each holiday rule type owns an on(year) method; no central match dispatch	The brief asks for both rule.on(year) and an exhaustive match; a method per variant is exhaustive by construction (a new variant without on() fails at the first call) and removes one indirection	src/sdr_core/profile/holidays.py; Rule = Fixed | EasterOffset | NthWeekday	deviation from brief, kept
+holidays(year) resolves rules for year and year+1 and keeps those that land in year	US observed New Year moves Saturday 1 Jan to Friday 31 Dec of the previous year	test_us_new_year_on_saturday_is_observed_the_friday_before (2027-12-31)	kept
+SendWindow lives in calendar.py, not schema.py	schema.Profile holds BusinessCalendar and BusinessCalendar holds SendWindow; defining it in schema would make the two modules import each other	src/sdr_core/profile/calendar.py	deviation from brief, kept
+Holiday cache is a module-level functools.cache keyed by (national, closures, year)	cache on a method keeps every calendar alive and ruff B019 flags it; the key is small and immutable	calendar._holidays	kept
+Naive datetimes raise ValueError in local_date and in_send_window	astimezone() on a naive datetime silently assumes the host timezone, which is the bug the profile timezone exists to prevent	test_naive_instants_are_rejected	kept
+US Juneteenth and Veterans Day use the observed shift like the other fixed federal dates	OPM applies the Saturday/Sunday shift to every fixed-date federal holiday	2026: Independence Day observed Friday 2026-07-03 (printed rule dates)	kept

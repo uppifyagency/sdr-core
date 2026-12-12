@@ -2,3 +2,4 @@ decision	why	evidence	result
 Select repository checks in verify	An external company profile can sit beside private files	tests/test_external_profile.py	Both candidates converged on lazy root discovery. Use B's repository guard and A's separate negative tests. Only GPT was authorized for comparison.
 Run fenced examples in page order	Readers reuse state within a page	tests/docs_examples.py	Each page has a temporary workspace with fictional inputs. Only the bare repository check needs the checkout.
 Exercise the installed entry point	Importing the parser alone misses packaging errors	.github/workflows/docs.yml	The documentation job runs the installed CLI and isolated adapter snippets.
+Run delivery examples twice per directory	The second process must find the original outcome	tests/docs_examples.py	Assert one receipt, a stable thread and dispatch counts of one then zero. Substitute offline drafting for the optional remote runtime in CI.

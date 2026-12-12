@@ -4,6 +4,21 @@ Start with the adapter that owns the effect you need. Run each Python block
 independently with the package installed. The examples use memory or a temporary
 directory. They contact no provider and install no system job.
 
+## Choose the integration boundary
+
+The [delivery CLI](delivery.md) always creates a fresh `FakeMailbox` per
+process. To simulate a reply across cycles in Python, keep a single instance,
+pass it to `MailBinding(profile, mailbox)` and inject incoming mail with
+`mailbox.deliver` before the next cycle. Use a trusted, parsed `Profile`.
+
+For a provider integration, construct [MailBinding](../src/sdr_core/delivery/binding.py)
+with the profile, a Gmail or SMTP configuration and one IMAP configuration
+for **each** sender and read-only mailbox. The owner address alone does not
+require a reader. Match the SMTP username to the sender. Gmail accepts the
+sender or `me`. A Sent copy over IMAP alone cannot establish the provider's
+acceptance time and thread ID. Keep the receipt journal and investigate any
+unresolved attempt. The examples below exercise only the fake adapters.
+
 ## Read a mailbox one page at a time
 
 Keep one cursor per mailbox and folder. Start with `None`, ingest the messages,

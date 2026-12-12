@@ -1,0 +1,109 @@
+# CLI reference
+
+Install the package in an active Python 3.11+ environment. The examples
+assume the checkout root and new, disposable directories. Run them in order.
+Paths are relative to the current working directory. Keep private profiles,
+credentials and operational data outside the checkout.
+
+```sh
+sdr --version
+sdr --help
+```
+
+Use `--help` after a command or subcommand to inspect its options.
+
+## Verification
+
+| Invocation | Scope |
+| --- | --- |
+| `verify` | Check required paths, privacy and skills at the Git root, falling back to the working directory. |
+| `verify --root DIR` | Check the specified repository. |
+| `verify --profile PATH` | Validate a directory or profile TOML file, segment definitions and dossier rules. No repository discovery or privacy scan. |
+| `verify --root DIR --profile PATH` | Run both checks. |
+
+Success prints `sdr verify: ok` and exits 0. Findings exit 1. A profile
+check does not bind rules to the CRM or check provider access.
+
+## Delivery simulation
+
+Every command in this table requires `--data-dir DIR --profile DIR`. Only
+`demo` and `configure` initialize an empty directory. Give each its **own**
+directory. The demo fixes the clock and seeds fictional records. The manual
+simulation uses the host clock and starts without prospects.
+
+| Command and extra arguments | Effect |
+| --- | --- |
+| `demo [--runtime fake\|codex]` | Rehearse the fictional first contact. The default draft is offline. The optional Codex runtime requires Git, file symlinks and an authenticated CLI and consumes remote quota. |
+| `configure` | Adopt the trusted rules or update them. Changed rules invalidate ready drafts. |
+| `ingest` | Scan simulated folders and record freshness after a complete sync. |
+| `prepare --payload JSON [--reply]` | Store a sequence step or reply using the [payload fields](operations.md). |
+| `reserve --outreach-id ID` | Check eligibility, reserve and dispatch a ready draft to fake mail, then record the result. |
+| `outcome --outreach-id ID` | Reconcile local evidence for an attempt. No receipt argument is accepted. |
+| `cycle` | Sync, reconcile and run at most one lane. Missing drafts or research can require operator work. |
+
+```sh
+sdr configure --data-dir .sdr-practice --profile profiles/corvino-labs
+sdr activate --state-dir .sdr-practice
+sdr ingest --data-dir .sdr-practice --profile profiles/corvino-labs
+sdr cycle --data-dir .sdr-practice --profile profiles/corvino-labs
+sdr suspend --state-dir .sdr-practice
+```
+
+These commands use a new in-memory mailbox per process. State and receipts
+persist on disk. A successful process exit does not prove a send. Check the
+JSON status for pauses, suspension or pending work. See [delivery](delivery.md)
+for recovery and [adapters](adapters.md) for programmatic provider access.
+
+## CRM reads and changes
+
+These commands default to `--data-dir ~/.sdr` and, except for `metrics`,
+`--profile DATA_DIR/profile`. A configured CRM requires matching rules.
+
+| Command | Result or required payload |
+| --- | --- |
+| `queue` | JSON snapshot of available work and sending limits. |
+| `report` | Private daily report. Reading it does not mark it delivered. |
+| `metrics` | Aggregate metrics without a profile argument. |
+| `experiment` | Experiment ID, dimension and variants. |
+| `park` | Prospect ID, reason and optional end time. |
+| `park-batch` | A `parks` array applied atomically. |
+| `update-deal` | Prospect ID and deal transition. |
+| `resolve-non-commercial` | Message ID and evidence for dismissing unrelated mail. |
+| `record-report` | Receipt for a delivered report. |
+
+The six writes from `experiment` through `record-report` require configured
+rules, `--command-id ID` and `--payload JSON` (one JSON object). Use a new
+ID for each change. See [daily operations](operations.md) for retry rules.
+
+## Lane control and scheduling
+
+`activate` and `suspend` take `--state-dir DIR` (default `~/.sdr`). Use the
+same directory as the manual simulation. Activation respects quota pauses.
+Suspension prevents future runs and cannot interrupt a running task.
+
+`run` selects at most one lane from a snapshot without dispatching mail.
+It accepts `--state-dir DIR`, `--queue FILE` (default `STATE_DIR/queue.json`)
+and `--profile DIR` (default `STATE_DIR/profile`). The default runtime is
+`fake`. Choosing `--runtime codex` or `--runtime claude` requires `--model NAME`
+and a separately installed, authenticated runtime.
+
+`schedule install` takes `--every INTERVAL -- COMMAND ARGS...`, for example
+an interval of `30m`. Use the same `--name`, `--state-dir` and `--backend`
+for `status` and `uninstall`. The default backend `auto` selects the system
+scheduler. The following example only saves and removes a fake job.
+
+```sh
+sdr schedule install --backend fake --state-dir .sdr-jobs --every 30m -- sdr --version
+sdr schedule status --backend fake --state-dir .sdr-jobs
+sdr schedule uninstall --backend fake --state-dir .sdr-jobs
+```
+
+## Local server and offline benchmark
+
+- `serve --data-dir DIR [--port PORT]` serves the CRM and HTTP API on
+  `127.0.0.1` (default port 8765). It needs the writer lease. Stop the
+  server before running another writer against the same directory.
+- `bench pairs` prepares a blind ballot. `bench m1` scores a complete
+  ballot of at least five pairs. `bench measure` compares at least three
+  runs per version. `bench signature` describes the structure of one draft.
+  See [benchmark inputs and commands](../bench/README.md).

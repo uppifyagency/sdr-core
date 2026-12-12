@@ -8,4 +8,5 @@ when	what	why	evidence	result
 2026-12-12	Opt-out says "blocked permanently, unless they write back first"	Source lets an opt-out be released only when the same person writes again (operations.py:1580-1589)	operations.py:1580-1589	wording kept honest
 2026-12-12	Shots in assets/_shots via assets/.gitignore, not the root .gitignore	PR 1 edits the root files; this branch stays inside assets/	assets/.gitignore	done
 2026-12-12	Deal animation: nurture starts once follow-up 2 is sent, not after a further silence	trattative.py:212-217 calls _cold as soon as the last follow-up is sent	verifier finding 1, source read	fixed
-2026-12-12	Checker: any non-reserved domain, single-quoted refs, universal reduced-motion rule	Verifier broke the first version with acme.ch, href='...' and a partial reduced-motion block	verifier test SVGs	fixed
+2026-12-12	Checker: any non-reserved domain, single-quoted refs, universal reduced-motion rule	Verifier broke the first version with a .ch domain, href='...' and a partial reduced-motion block	verifier test SVGs	fixed
+2026-12-12	Allowlist www.w3.org in .privacy-allowlist (one line outside assets/)	The SVG namespace URI is required for SVG in <img>; the PR 1 privacy lint flagged it in all 12 files	sdr verify: 15 problems before, 0 after	done

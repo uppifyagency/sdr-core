@@ -16,6 +16,7 @@ from sdr_core.core.model import (
     SegmentId,
     Stage,
 )
+from sdr_core.core.suppression import is_suppressed
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,11 @@ def add_prospect(
         raise CommandRejected("a prospect needs at least one contact")
     owners = {contact.email: p.id for p in crm.prospects.values() for contact in p.contacts}
     for contact in payload.contacts:
+        blocked = is_suppressed(crm, contact.email)
+        if blocked:
+            raise CommandRejected(
+                f"{contact.email} is suppressed ({blocked}): it cannot come back as a prospect"
+            )
         if contact.email in owners:
             raise CommandRejected(
                 f"{contact.email} already belongs to prospect {owners[contact.email]}"

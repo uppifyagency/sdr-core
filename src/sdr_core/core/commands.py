@@ -10,6 +10,16 @@ from typing import Any, Generic, TypeAlias, TypeVar
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState
 from sdr_core.core.prospects import AddProspect, add_prospect
+from sdr_core.core.suppression import (
+    CloseErasureTask,
+    RecordErasureRequest,
+    ReleaseRecipient,
+    SuppressRecipient,
+    close_erasure_task,
+    record_erasure_request,
+    release_recipient,
+    suppress_recipient,
+)
 
 P = TypeVar("P")
 
@@ -100,4 +110,8 @@ def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
 
 HANDLERS: Mapping[str, Handler[Any]] = {
     "add_prospect": Handler(AddProspect, add_prospect),
+    "suppress_recipient": Handler(SuppressRecipient, suppress_recipient),
+    "record_erasure_request": Handler(RecordErasureRequest, record_erasure_request),
+    "close_erasure_task": Handler(CloseErasureTask, close_erasure_task),
+    "release_recipient": Handler(ReleaseRecipient, release_recipient),
 }

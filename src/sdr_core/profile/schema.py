@@ -6,12 +6,12 @@ from datetime import time, timedelta
 from decimal import Decimal
 from typing import NewType
 
+from sdr_core.core.model import EmailAddress
 from sdr_core.profile.calendar import BusinessCalendar
 
 CountryCode = NewType("CountryCode", str)  # ISO 3166-1 alpha-2, uppercase
 LanguageCode = NewType("LanguageCode", str)  # ISO 639-1, lowercase
 CurrencyCode = NewType("CurrencyCode", str)  # ISO 4217, uppercase
-EmailAddress = NewType("EmailAddress", str)
 
 
 @dataclass(frozen=True)

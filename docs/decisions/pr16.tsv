@@ -1,0 +1,6 @@
+decision	why	evidence	result
+Serve three bundled files on the existing loopback server	Keep the same origin and zero runtime dependencies. Reject foreign Host and Origin values and bound body reads to ten seconds across chunks.	tests/test_http.py	kept
+Use edit_prospect with a full set of editable fields	Keep stage, creation time, original ID and history. Prevent a new prospect from reusing an existing ID derived from an old email.	tests/test_edit_prospect.py	kept
+Use a directory table with a modal editor (candidate A)	All contacts stay visible and a modal prevents navigation during editing. Both GPT candidates used the command API. Adopted bounded fetch and startup draft recovery from B. No cross-vendor judge under the GPT-only constraint.	tests/test_crm_ui.py	kept
+Persist only unsaved drafts in IndexedDB	Keep the original revision and command ID across retries. Scope drafts by history entry and data directory. Saving requires a running server.	tests/test_crm_ui.py	kept
+Transfer editable prospect fields as JSON	Add records through the same command validation. Stop at the first rejection and report earlier commits. Stage and history are server-owned.	tests/test_crm_ui.py	kept

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prospects · SDR Core</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header><div class="bar"><strong><span class="mark" aria-hidden="true">◩</span> SDR Core</strong>
+    <span id="revision">Connecting…</span><button id="refresh">Refresh</button>
+  </div></header>
+  <main>
+    <div class="bar">
+      <h1>Prospects</h1>
+      <button id="import" disabled>Import JSON</button><input id="file" hidden type="file" accept=".json">
+      <button id="export" disabled>Export JSON</button>
+      <button class="primary" id="new" disabled>New prospect</button>
+    </div>
+    <p id="status" role="status"></p>
+    <section aria-label="Prospect directory">
+      <div class="bar">
+        <input type="search" id="search" aria-label="Search prospects" placeholder="Search companies, contacts or segments">
+        <select id="stage" aria-label="Filter by stage">
+          <option value="">All stages</option><option value="to_contact">To contact</option>
+          <option value="contacted">Contacted</option><option value="replied">Replied</option>
+        </select>
+        <span id="count" aria-live="polite"></span>
+      </div>
+      <div class="results">
+        <table>
+          <thead><tr><th>Company</th><th>Contact</th><th>Segment</th><th>Stage</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p id="empty">Loading prospects…</p>
+    </section>
+  </main>
+  <dialog aria-labelledby="title">
+    <form autocomplete="off">
+      <h2 id="title"></h2>
+      <fieldset id="fields">
+        <div class="grid" id="company">
+          <label>Company name<input name="name" required autofocus></label>
+          <label>Website<input name="website"></label>
+          <label>Country<input name="country"></label>
+          <label>Segment<input name="segment"></label>
+        </div>
+        <h3>Contacts</h3>
+        <div id="contacts"></div>
+        <button id="add" type="button">Add contact</button>
+      </fieldset>
+      <p id="error" role="alert"></p>
+      <div class="bar">
+        <button type="button" id="cancel">Cancel</button>
+        <button type="button" id="latest" hidden>Reload latest</button>
+        <button type="submit" class="primary" id="save"></button>
+      </div>
+    </form>
+  </dialog>
+  <template id="contact">
+    <div class="grid">
+      <label>Email<input name="email" type="email" required></label>
+      <label>Contact name<input name="name"></label>
+      <label>Role<input name="role"></label>
+      <button type="button">Remove contact</button>
+    </div>
+  </template>
+</body>
+</html>

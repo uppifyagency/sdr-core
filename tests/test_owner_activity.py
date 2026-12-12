@@ -114,3 +114,9 @@ def test_generic_mailbox_can_use_company_site_but_never_a_shared_platform():
         crm, MAIL, (), mailbox_providers=providers, shared_hosts=frozenset({"forge.test"})
     )
     assert not owner_holds(shared, P.id, prospect.contacts[0].email)
+
+
+def test_internal_owner_note_does_not_count_as_contact_with_the_prospect():
+    note = replace(SENT, to=(AGENT,), prospect_ids=(P.id,))
+    assert queue(note) == [BUYER, OTHER]
+    assert queue(replace(note, cc=(STRANGER,))) == [OTHER]

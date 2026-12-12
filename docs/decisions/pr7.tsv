@@ -4,3 +4,4 @@ Build one owner index per snapshot and query it for every candidate	Arrival orde
 Keep separate prospect and address keys (candidate A), freeze both maps and test renewed holds (B)	Flat string keys can collide. Both GPT candidates agreed on latest contact and reply. Cross-vendor judging excluded by the GPT-only brief.	tests/test_owner_activity.py	kept
 Require exact contacts or a corroborated website for replies	Thread links can establish a hold but a stranger on the thread cannot release it. Callers supply generic providers and shared hosts.	src/sdr_core/core/owner.py	kept
 Keep internal owner tasks in due()	Queue consumers must filter agent candidates with owner_holds and suppression checks. Serialize due dates as ISO dates at the boundary.	src/sdr_core/core/deals.py	kept
+Ignore owner mail with only internal recipients	A thread link on an internal note is not a contact with a prospect. External recipients still allow a linked hold.	tests/test_owner_activity.py	kept

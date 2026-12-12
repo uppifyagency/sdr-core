@@ -84,6 +84,8 @@ def owner_index(
         recipients = set(msg.to).union(msg.cc)
         if msg.sender == owner:
             parties = recipients - internal
+            if not parties:
+                continue
             target = contacts
         elif (
             msg.direction == Direction.INBOUND

@@ -1,5 +1,5 @@
 when	what	why	evidence	result
-2026-12-12	Logo direction A (brackets around a dot) over B (gate) and C (track)	A is the only one clean at 16 px and says "model proposes, code decides"; C reads as a typing ellipsis, B blurs	logo-explore/compare.png rendered at 16/32/64/256 light+dark	chosen
+2026-12-12	Logo direction A (brackets around a dot) over B (gate) and C (track)	A is the only one clean at 16 px and says "model proposes, code decides"; C reads as a typing ellipsis, B blurs	comparison sheet of the 3 directions at 16/32/64/256 px, light and dark (local render, not committed); final mark in assets/_shots/mark-*.png	chosen
 2026-12-12	Wordmark drawn as paths, not <text>	A logo must look the same with no fonts installed	logo.svg has no <text>	done
 2026-12-12	CSS @keyframes only, no SMIL	A CSS media query cannot stop SMIL, so reduced motion would not hold	check_assets.py fails on <animate>/<set>	done
 2026-12-12	Poster rule: the un-animated style is the final readable frame	Reduced motion sets animation:none and shows that frame	reduced renders, running animations 0 for 8/8 files in both themes	done
@@ -7,3 +7,5 @@ when	what	why	evidence	result
 2026-12-12	Sequence shows calendar days (day 0/4/11), not business days	Source adds timedelta(days=gap) (operations.py:459-460); only sending is limited to Mon-Fri 09-19	operations.py:60, :366, :459-460	brief said business days: corrected
 2026-12-12	Opt-out says "blocked permanently, unless they write back first"	Source lets an opt-out be released only when the same person writes again (operations.py:1580-1589)	operations.py:1580-1589	wording kept honest
 2026-12-12	Shots in assets/_shots via assets/.gitignore, not the root .gitignore	PR 1 edits the root files; this branch stays inside assets/	assets/.gitignore	done
+2026-12-12	Deal animation: nurture starts once follow-up 2 is sent, not after a further silence	trattative.py:212-217 calls _cold as soon as the last follow-up is sent	verifier finding 1, source read	fixed
+2026-12-12	Checker: any non-reserved domain, single-quoted refs, universal reduced-motion rule	Verifier broke the first version with acme.ch, href='...' and a partial reduced-motion block	verifier test SVGs	fixed

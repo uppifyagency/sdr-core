@@ -45,7 +45,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,san
 <g class="k6"><path d="M330 207L416 207" class="wire" marker-end="url(#ah)"/></g>
 <circle cx="338" cy="207" r="5" class="tok k7"/>
 <g class="k8"><rect x="420" y="184" width="352" height="46" class="nob"/><circle cx="444" cy="207" r="10" class="not"/><path d="M440 203l8 8M448 203l-8 8" class="ico"/><text x="466" y="204" class="m s13 b not">outside send window</text><text x="466" y="222" class="m s12 mu">Mon-Fri 09:00-19:00</text></g>
-<g class="k9"><rect x="28" y="240" width="300" height="46" rx="12" class="model"/><text x="44" y="260" class="b s13">Email to dana@northwind.example</text><text x="44" y="278" class="mu s13">Step 1 · Tue 10:12</text></g>
+<g class="k9"><rect x="28" y="240" width="300" height="46" rx="12" class="model"/><text x="44" y="260" class="b s13">Email to ari@fern.example</text><text x="44" y="278" class="mu s13">Step 1 · Tue 10:12</text></g>
 <g class="k10"><path d="M330 263L416 263" class="wire" marker-end="url(#ah)"/></g>
 <circle cx="338" cy="263" r="5" class="tok k11"/>
 <g class="k12"><rect x="420" y="240" width="352" height="46" class="nob"/><circle cx="444" cy="263" r="10" class="not"/><path d="M440 259l8 8M448 259l-8 8" class="ico"/><text x="466" y="260" class="m s13 b not">recipient blocked</text><text x="466" y="278" class="m s12 mu">opt-out</text></g>

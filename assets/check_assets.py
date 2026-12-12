@@ -13,10 +13,11 @@ SVG_NS = '{http://www.w3.org/2000/svg}'
 MAX_BYTES = 50 * 1024
 # GitHub renders README images through <img>: scripts, embedded HTML and external resources never load there.
 FORBIDDEN_TAGS = {'script', 'foreignObject', 'image', 'iframe', 'animate', 'animateTransform', 'animateMotion', 'set'}
-EXTERNAL_REF = re.compile(r'(?:href|src)\s*=\s*"(?!#)|url\(\s*["\']?(?!#)|@import', re.I)
-REDUCED_MOTION = re.compile(r'@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{[^}]*animation\s*:\s*none', re.S)
+EXTERNAL_REF = re.compile(r'(?:href|src)\s*=\s*["\'](?!#)|url\(\s*["\']?(?!#)|@import', re.I)
+# The universal selector stops every animation, so no element can keep moving under reduced motion.
+REDUCED_MOTION = re.compile(r'@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{\s*\*\s*\{[^}]*animation\s*:\s*none', re.S)
 EMAIL = re.compile(r'[\w.+-]+@([\w-]+(?:\.[\w-]+)+)')
-DOMAIN = re.compile(r'\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|it|eu|co|uk|de|fr|es|ai|app|dev)\b', re.I)
+DOMAIN = re.compile(r'(?<![\w.@-])(?:[a-z0-9-]+\.)+[a-z]{2,}\b', re.I)
 RESERVED_TLDS = ('.example', '.test', '.invalid')
 
 
@@ -45,12 +46,12 @@ def problems(path):
     if EXTERNAL_REF.search(text):
         yield 'external reference (href, url() or @import to something other than #id)'
     if '@keyframes' in text and not REDUCED_MOTION.search(text):
-        yield 'animated without @media (prefers-reduced-motion: reduce) { ... animation: none }'
+        yield 'animated without @media (prefers-reduced-motion: reduce) { * { animation: none } }'
     for match in EMAIL.finditer(text):
         if not match.group(1).lower().endswith(RESERVED_TLDS):
             yield f'real-looking email address {match.group(0)}'
     for match in DOMAIN.finditer(text):
-        if 'www.w3.org' not in match.group(0):
+        if match.group(0).lower() != 'www.w3.org' and not match.group(0).lower().endswith(RESERVED_TLDS):
             yield f'real-looking domain {match.group(0)}'
 
 

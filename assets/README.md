@@ -36,9 +36,9 @@ shows its final frame, which tells the whole story. Colours follow the light or 
 | `sequence.svg` | Steps 1, 2 and 3 on day 0, day 4 and day 11 in one email thread. Steps go out Mon-Fri 09:00-19:00, and step 3 says it is the last one. |
 | `send-caps.svg` | The daily cap ramps up week by week: 15, 25, 35, then 40. The burst limit refuses a fifth step within 10 minutes and gives the time it unlocks. |
 | `opt-out.svg` | A "please remove me" reply blocks the address for good. Pending steps stop, the deal closes as lost and later emails are refused. |
-| `deal-states.svg` | The deal stages, from discovery to won or lost. Follow-ups go out after 3 and 8 working days, then the deal waits in nurture for 90 days. |
+| `deal-states.svg` | The deal stages, from discovery to won or lost. Follow-ups go out after 3 and 8 working days, then the deal waits in nurture for 90 days. An opt-out closes it as lost. |
 | `research-dossier.svg` | Five axes give a score from 0 to 10. Bands A and B get a first contact, and band C is left out. |
-| `lanes.svg` | Each run works one lane: replies, then outreach, then research. The owner's switch stops every run. |
+| `lanes.svg` | Each run works one lane: replies, then outreach, then research. With the owner's switch off, no run starts. |
 | `blind-bench.svg` | Two drafts, shuffled, subject and body only. A human picks one before the key shows where each came from. |
 
 The facts in the animations come from the CRM rules. The PR that adds these files lists the source of

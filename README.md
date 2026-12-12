@@ -36,6 +36,25 @@ The command reads the profile without binding it to the CRM, so `configured` is
 This example needs no credentials, mailbox or model. The data directory is
 disposable. Keep real CRM data private and outside the checkout.
 
+## Rehearse a delivery offline
+
+Keep the virtual environment active and use a **new** `.sdr-demo` directory.
+Run the same command twice from the repository root.
+
+```sh
+sdr demo --data-dir .sdr-demo --profile profiles/corvino-labs
+sdr demo --data-dir .sdr-demo --profile profiles/corvino-labs
+```
+
+The first run sends one fictional message to an in-memory `FakeMailbox`
+(`dispatched: 1`). The second finds the saved receipt (`dispatched: 0`).
+Both return `sentCount: 1` and the same `threadId`. The demo uses a fixed
+clock and a built-in draft. It needs no credentials or model. Keep its saved
+state separate from other simulations. For a fresh start, use a new directory.
+
+See the [queue tutorial](docs/tutorial.md), [CLI reference](docs/cli.md),
+[adapter guide](docs/adapters.md) and [architecture](docs/architecture.md).
+
 ## Architecture
 
 1. **The owner sets policy.** A [company profile](profiles/corvino-labs) defines
@@ -52,7 +71,8 @@ disposable. Keep real CRM data private and outside the checkout.
    uncertain, check sent mail before retrying.
 
 This is a work in progress. Read the [integration guide](docs/operations.md)
-before connecting a provider. The quickstart stops at the queue.
+before connecting a provider. The [delivery CLI](docs/delivery.md) uses fake mail.
+Gmail and SMTP are available through the Python API.
 
 **Sender responsibility.** You decide whether you may contact each recipient.
 Check the rules that apply in each market, review consent and data handling,

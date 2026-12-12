@@ -261,3 +261,12 @@ def test_workspace_change_at_same_port_rejects_browser_write(server):
     assert status == 200 and response.getheader("X-SDR-Workspace")
     assert post(port, **{"X-SDR-Workspace": "previous-directory"})[0] == 409
     assert store.read().revision == 0
+
+
+@pytest.mark.parametrize("kind", ["configure_operations", "configure_sending"])
+def test_profile_cannot_be_bound_or_weakened_over_http(server, kind):
+    store, port = server
+    status, payload, _ = post(port, cmd=command() | {"type": kind, "payload": {}})
+    assert status == 400
+    assert "administrator" in payload["error"]
+    assert store.read().revision == 0

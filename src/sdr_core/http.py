@@ -139,7 +139,8 @@ def _handler_for(store: Store) -> type[BaseHTTPRequestHandler]:
                     or "command" not in body
                 ):
                     raise ValueError('body must be {"revision": int, "command": object}')
-                executed = store.execute(body["revision"], Command.parse(body["command"]))
+                command = Command.parse_untrusted(body["command"])
+                executed = store.execute(body["revision"], command)
             except RevisionConflict as error:
                 return self._error(409, str(error))
             except RecursionError:

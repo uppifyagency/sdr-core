@@ -50,6 +50,16 @@ class Command:
     payload: JsonObject
 
     @classmethod
+    def parse_untrusted(cls, data: object) -> "Command":
+        """Use for HTTP and model inputs. Only the local administrator binds a profile."""
+        if isinstance(data, dict) and data.get("type") in (
+            "configure_operations",
+            "configure_sending",
+        ):
+            raise CommandRejected("configuration requires a trusted local administrator")
+        return cls.parse(data)
+
+    @classmethod
     def parse(cls, data: object) -> "Command":
         command = decode(cls, data)
         if command.type not in HANDLERS:

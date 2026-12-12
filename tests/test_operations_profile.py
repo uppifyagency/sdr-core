@@ -29,3 +29,14 @@ def test_capture_without_paths_comments_or_extra_files(tmp_path):
         replace(rules, version=2)
     with pytest.raises(ValueError):
         replace(rules, document=rules.document + " ")
+
+
+@pytest.mark.parametrize("kind", ["configure_operations", "configure_sending"])
+def test_model_input_cannot_replace_rules(kind):
+    from sdr_core.core.commands import Command
+
+    rules = OperationsProfile.load(EXAMPLE)
+    with pytest.raises(ValueError, match="administrator"):
+        Command.parse_untrusted(
+            dict(commandId="event", type=kind, at="2027-01-01T10:00:00Z", payload=encode(rules))
+        )

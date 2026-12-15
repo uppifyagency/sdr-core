@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,9 +15,10 @@ from sdr_core.adapters.scheduler.locked import _try_lock
 from sdr_core.core.codec import decode, encode
 from sdr_core.profile import load_profile
 
-from .capacity import Band, estimate, excluded
+from .capacity import Band, excluded
 from .prompt import LANES, instructions
 from .queue import Lane, QueueSummary, ReplyState, choose_lane, fingerprint
+from .quota import ObservedQuota, capacity
 from .usage import RunRecord, RunStatus, append, label, reported
 
 HOUR = timedelta(hours=1)
@@ -45,6 +46,7 @@ class Outcome:
     failure: FailureClass | None = None
     resume_at: datetime | None = None
     band: Band | None = None
+    quota: ObservedQuota | None = field(default=None, metadata={"omit_empty": True})
 
 
 def _write(path: Path, value: object) -> None:
@@ -58,7 +60,11 @@ def _local_time() -> datetime:
 
 
 def _select(
-    queue: QueueSummary, history: dict[Lane, Attempts], now: datetime, band: Band
+    queue: QueueSummary,
+    history: dict[Lane, Attempts],
+    now: datetime,
+    band: Band,
+    quota: ObservedQuota | None,
 ) -> Outcome:
     stalled = {
         lane
@@ -70,10 +76,10 @@ def _select(
     restricted = excluded(band, queue, now)
     lane = choose_lane(queue, stalled | restricted)
     if lane:
-        return Outcome("running", lane, band=band)
+        return Outcome("running", lane, band=band, quota=quota)
     if choose_lane(queue, restricted):
-        return Outcome("stalled", band=band)
-    return Outcome("reserved" if choose_lane(queue) else "idle", band=band)
+        return Outcome("stalled", band=band, quota=quota)
+    return Outcome("reserved" if choose_lane(queue) else "idle", band=band, quota=quota)
 
 
 @contextmanager
@@ -158,8 +164,8 @@ def run_once(
 
         queue = read_queue()
         now = clock()
-        band = estimate(directory, now, state.resume_at)
-        selected = _select(queue, state.history, now, band)
+        band, quota = capacity(directory, now, state.resume_at)
+        selected = _select(queue, state.history, now, band, quota)
         lane = selected.lane
         if lane is None:
             return beat(selected)
@@ -183,7 +189,10 @@ def run_once(
             try:
                 with _heartbeat(lambda: beat(selected)):
                     if perform is None:
-                        result = runtime.run(prompt, Path(workdir), LANES[lane][0], None)
+                        timeout = LANES[lane][0]
+                        if lane == Lane.RESEARCH and quota and band == Band.REDUCED:
+                            timeout = timedelta(minutes=5)
+                        result = runtime.run(prompt, Path(workdir), timeout, None)
                     else:
                         result = perform(selected, Path(workdir))
             except Exception:
@@ -206,7 +215,7 @@ def run_once(
                 _write(state_path, State(history, resume))
             elif failure == FailureClass.AUTH:
                 active.unlink(missing_ok=True)
-            outcome = Outcome("failed", lane, failure, resume, band)
+            outcome = replace(selected, status="failed", failure=failure, resume_at=resume)
         beat(outcome)
         # Accounting comes last: the pause, the suspension and the heartbeat are already durable.
         append(

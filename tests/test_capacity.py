@@ -218,3 +218,37 @@ def test_stall_cannot_bypass_reserve(tmp_path):
         outcome = tick(tmp_path, queue, runtime=runtime)
     assert outcome.status == "stalled"
     assert len(runtime.calls) == 3
+
+
+def test_review_backlog_respects_research_band_and_provider_pause(tmp_path):
+    from sdr_core.lanes.queue import summarize
+
+    data = {
+        "replies": [],
+        "deals": {"reminders": []},
+        "uncertain": [],
+        "reportDue": False,
+        "sendableNow": 0,
+        "followUps": [],
+        "newContacts": [],
+        "toResearch": [],
+        "prospectingDue": [],
+        "needProspects": False,
+        "reviewCount": 61,
+        "toReview": [],
+    }
+    configure(tmp_path)
+    append(tmp_path, record(60))
+    assert tick(tmp_path, summarize(data)).status == "idle"
+    data["toReview"] = [{"prospectId": "due"}]
+    queue = summarize(data)
+    assert tick(tmp_path, queue, NOW + timedelta(minutes=10)).status == "reserved"
+    failed = FakeRuntime(RunResult(1, stderr="429 quota"))
+    start = NOW + timedelta(minutes=20)
+    assert tick(tmp_path, queue, start, failed).lane == Lane.RESEARCH
+    ledger = (tmp_path / LEDGER).read_bytes()
+    assert tick(tmp_path, queue, start).status == "paused"
+    assert "warning" not in json.loads((tmp_path / "heartbeat.json").read_text())
+    assert tick(tmp_path, replace(queue, replies=REPLY.replies), start).status == "paused"
+    assert json.loads((tmp_path / "heartbeat.json").read_text())["warning"] == "work_pending"
+    assert (tmp_path / LEDGER).read_bytes() == ledger

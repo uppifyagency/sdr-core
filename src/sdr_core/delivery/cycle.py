@@ -23,6 +23,7 @@ from .binding import MailBinding
 from .draft import Brief, proposal
 from .inbox import read_mail
 from .mail import Receipts, prepared
+from .report import ReportMode, run_report
 
 
 def uid() -> CommandId:
@@ -46,13 +47,20 @@ def _rows(queue: DailyQueue, lane: Lane):
 
 class Delivery:
     def __init__(
-        self, store: Store, profile: Path, mail: MailBinding, clock: Callable[[], datetime]
+        self,
+        store: Store,
+        profile: Path,
+        mail: MailBinding,
+        clock: Callable[[], datetime],
+        *,
+        report_mode: ReportMode | None = None,
     ):
         self.store = store
         self.profile = profile
         self.rules = OperationsProfile.load(profile)
         self.mail = mail
         self.clock = clock
+        self.report_mode = report_mode
         boxes = self.rules.profile.mailboxes
         if mail.sender != boxes.send or mail.monitored != (boxes.send, *boxes.read_only):
             raise CommandRejected("mail binding does not match profile")
@@ -96,6 +104,11 @@ class Delivery:
         command = Receipts(self.store.directory).outcome(row, self.clock())
         return self.store.execute(snap.revision, command).result["status"]
 
+    def _lane_queue(self, snap: Snapshot, now: datetime) -> DailyQueue:
+        return build_queue(snap.crm, self.rules, now).for_lanes(
+            automatic_report=self.report_mode is ReportMode.SEND
+        )
+
     def dispatch(self, key: str) -> str:
         with (self.store.directory / "dispatch.lock").open("a+b") as lock:
             if not _try_lock(lock):
@@ -114,7 +127,7 @@ class Delivery:
             raise CommandRejected("only a ready draft can be dispatched")
         lane = Lane.REPLIES if isinstance(row.purpose, Reply) else Lane.OUTREACH
         now = self.clock()
-        queue = build_queue(snap.crm, self.rules, now)
+        queue = self._lane_queue(snap, now)
         if choose_lane(queue) != lane or not any(
             r["preparedId"] == key for r in _rows(queue, lane)
         ):
@@ -146,7 +159,7 @@ class Delivery:
 
     def cycle(self, runtime: ModelRuntime) -> Outcome:
         def local_queue():
-            return build_queue(self.checked().crm, self.rules, self.clock())
+            return self._lane_queue(self.checked(), self.clock())
 
         def scan():
             self.sync()
@@ -165,7 +178,7 @@ class Delivery:
 
         def perform(lane: Lane, workdir: Path) -> RunResult:
             snap = self.checked()
-            queue = build_queue(snap.crm, self.rules, self.clock())
+            queue = self._lane_queue(snap, self.clock())
             rows = _rows(queue, lane)
             if not rows or choose_lane(queue) != lane:
                 return RunResult(0, "BLOCKED: no permitted action")
@@ -223,5 +236,6 @@ class Delivery:
             runtime,
             self.clock,
             read_paused=local_queue,
+            before_pause=lambda: run_report(self),
             perform=metered,
         )

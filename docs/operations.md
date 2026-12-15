@@ -42,7 +42,10 @@ If a required field is missing, stop and inspect the producer.
 ## During a model usage pause
 
 The heartbeat keeps `outcome.status` at `paused` and preserves `resumeAt`.
-Each cycle waits up to five seconds for a local queue read. Delivery uses stored
+If enabled, the daily report runs first under the cycle lock. Automatic delivery can
+access Sent and send the report once during the pause. The default operator mode
+leaves it due. The five-second wait applies only to the local queue read.
+The warning uses stored
 data without syncing mail or reconciling sends. New mail will only appear after sync.
 A top-level `warning` of `work_pending` calls for checking agent replies, reminders
 and uncertain sends. `queue_unavailable` means the read failed or timed out.

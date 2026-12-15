@@ -323,6 +323,27 @@ def _date(message: EmailMessage) -> datetime | None:
     return stamp if stamp.tzinfo else None
 
 
+def _extras(message: EmailMessage, name: str) -> tuple[str, ...]:
+    try:
+        return tuple(str(value).strip() for value in message.get_all(name, [])[1:])
+    except (TypeError, ValueError, IndexError):
+        return ()
+
+
+def _ambiguous_headers(message: EmailMessage) -> bool:
+    # _addresses normalizes and deduplicates for ingestion. Keep stricter proof separately.
+    try:
+        for name in ("From", "To", "Subject", "Message-ID"):
+            values = message.get_all(name, [])
+            if len(values) != 1 or values[0].defects:
+                return True
+            if name in ("From", "To") and len(values[0].addresses) != 1:
+                return True
+        return "Cc" in message or "Bcc" in message
+    except (TypeError, ValueError, IndexError):
+        return True
+
+
 def parse_message(uid: int, raw: bytes, raw_size: int, max_body_chars: int) -> Message:
     message = email.message_from_bytes(raw, policy=policy.default)
     assert isinstance(message, EmailMessage)
@@ -345,6 +366,11 @@ def parse_message(uid: int, raw: bytes, raw_size: int, max_body_chars: int) -> M
         sender=_addresses(message, "From"),
         to=_addresses(message, "To"),
         cc=_addresses(message, "Cc"),
+        bcc=_addresses(message, "Bcc"),
+        ambiguous_headers=_ambiguous_headers(message),
+        incomplete_headers=raw_size > len(raw) and not re.search(rb"\r?\n\r?\n", raw),
+        extra_subjects=_extras(message, "Subject"),
+        extra_message_ids=_extras(message, "Message-ID"),
         subject=_header(message, "Subject"),
         date=_date(message),
         body=body[:max_body_chars],

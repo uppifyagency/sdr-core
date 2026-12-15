@@ -49,13 +49,42 @@ The scheduler switches take `--state-dir DIR` pointing to that same directory.
 | `prepare --payload JSON` | Apply a local prepare_step payload. Add `--reply` for prepare_reply. See [field definitions](operations.md). |
 | `reserve --outreach-id ID` | Recheck the queue, reserve and dispatch one ready draft to FakeMailbox, then record its outcome. |
 | `outcome --outreach-id ID` | Reconcile local acceptance evidence. It takes no user-supplied receipt or status. |
-| `cycle` | Sync, reconcile and run at most one lane, using a local prepared draft or the fixed example briefs for steps 1–3. Research, reports and other missing drafts stop for operator work. |
+| `cycle` | Sync, reconcile and run at most one lane, using a local prepared draft or the fixed example briefs for steps 1–3. Research and missing drafts stop for operator work. Use `--report local` or `--report send` for the daily owner report. |
 
 The manual commands never seed prospects. Use the existing CRM commands to add a
 fictional prospect and dossier. For inbound simulations, inject messages into a shared
 FakeMailbox with its Python `deliver` method before calling `Delivery.cycle`. Each new
 CLI process starts with empty folders and a new UIDVALIDITY, so saved cursors never apply to it. The snapshot-only scheduler command `run` does
 not dispatch mail.
+
+## Daily owner report
+
+By default, the replies lane still flags a due report for the operator. With
+`cycle --report local`, the host also saves `reports/YYYY-MM-DD.txt` privately.
+The report itself makes no mailbox calls in this mode. The normal cycle still
+syncs mail for other work. Use `cycle --report send` on each scheduled run to
+let the host handle the report and remove it from replies work. The CLI uses
+FakeMailbox. A Python host can pass `report_mode=ReportMode.SEND` to `Delivery`.
+
+On active workdays, the half-hour window starts at the profile's local report
+time. Under the cycle lock, even during a model quota pause, the host saves
+the first snapshot atomically before accessing mail. It never refreshes that
+file. The status reflects the previous scan. Missing, stale or quarantined
+mail and unknown inbound counts mark it incomplete. Other lanes may still
+run after this step. The report itself uses no model.
+
+The host searches all pages of Sent before dispatch and again after sending.
+One copy must match the day's subject, configured sender and sole owner.
+A conflicting copy, duplicate proof headers, Cc or Bcc stops the cycle for
+review. The owner, owner mailbox and report destination must agree.
+Only verified evidence records the day in the CRM.
+
+Keep the reports directory and journal with the CRM. A day in
+`report_attempts` without a recorded report means delivery is uncertain.
+Run the same mode again within the window to look for late evidence. The
+journal prevents a second submission even after a crash. If the provider
+does not file a Sent copy, or the window ends, investigate manually. Never
+delete an attempt to retry.
 
 ## Mailbox scans and quarantine
 

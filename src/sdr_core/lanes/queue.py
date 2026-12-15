@@ -3,10 +3,10 @@
 import hashlib
 import json
 from collections.abc import Set
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, Self
 
 from sdr_core.core.codec import JsonObject, decode
 from sdr_core.core.model import MessageId, OutreachId, ProspectId
@@ -82,6 +82,10 @@ class Snapshot:
     prospecting_due: bool = False
     need_prospects: bool = False
     uncertain: tuple[OutreachId, ...] = ()
+
+    def for_lanes(self, *, automatic_report: bool) -> Self:
+        """Exclude host-owned work from both selection and progress tracking."""
+        return replace(self, report_due=False) if automatic_report and self.report_due else self
 
     def __post_init__(self) -> None:
         if self.sendable_now < 0:

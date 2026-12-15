@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from datetime import datetime, timedelta
 from threading import Event
 
 import pytest
@@ -11,7 +12,9 @@ from test_sequence_integration import START, started
 from sdr_core.adapters.runtime import FakeRuntime, RunResult
 from sdr_core.cli import main
 from sdr_core.core.codec import decode
+from sdr_core.core.queue import build_queue
 from sdr_core.delivery import demo
+from sdr_core.delivery.report import ReportMode
 from sdr_core.lanes import cycle
 from sdr_core.lanes.queue import Lane, Snapshot, lane_queue, load_queue
 
@@ -168,3 +171,50 @@ def test_delivery_scans_even_when_research_is_stalled(tmp_path, monkeypatch):
     assert service.cycle(runtime).status == "stalled"
     assert service.store.read().revision > before
     assert not runtime.calls
+
+
+@pytest.mark.parametrize("automatic", [False, True], ids=["operator", "automatic"])
+def test_quota_pause_with_reply_and_due_report(tmp_path, automatic, monkeypatch):
+    ready(tmp_path)
+    host, box = setup(tmp_path)
+    host.dispatch("first")
+    first = box.sent[0]
+    profile = host.rules.profile
+    day = profile.calendar.local_date(demo.NOW) + timedelta(days=1)
+    now = datetime.combine(day, profile.report.at, profile.calendar.tz)
+    host.clock = lambda: now
+    box._clock = host.clock
+    box.deliver(
+        host.mail.sender,
+        "INBOX",
+        message_id="<question@glass-bay.example>",
+        sender=(first.to,),
+        to=(host.mail.sender,),
+        date=now,
+        in_reply_to=first.message_id,
+        body="Could you send more details?",
+        subject="Dining room",
+    )
+    host.sync()
+    queue = build_queue(host.checked().crm, host.rules, now)
+    assert queue.report_due and [row.state for row in queue.replies] == ["agent"]
+    if automatic:
+        host.report_mode = ReportMode.SEND
+    paused = pause(tmp_path, now)
+    monkeypatch.setattr(host, "sync", lambda: pytest.fail("unexpected ordinary scan"))
+    ledger = (tmp_path / "runs.jsonl").read_bytes()
+    runtime = FakeRuntime()
+    for _ in range(2):
+        outcome = host.cycle(runtime)
+        assert outcome.status == "paused" and outcome.resume_at == paused.resume_at
+        beat = json.loads((tmp_path / "heartbeat.json").read_text())
+        assert beat["outcome"]["status"] == "paused" and beat["warning"] == "work_pending"
+        assert not runtime.calls and (tmp_path / "runs.jsonl").read_bytes() == ledger
+        crm = host.checked().crm
+        assert build_queue(crm, host.rules, now).report_due is not automatic
+        if automatic:
+            assert len(box.sent) == 2 and box.sent[1].to == profile.owner.email
+            assert crm.report_days == (day,)
+        else:
+            assert len(box.sent) == 1 and not crm.report_days
+            assert not (tmp_path / "reports").exists()

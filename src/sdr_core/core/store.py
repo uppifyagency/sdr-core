@@ -58,11 +58,9 @@ def _lock(path: Path, blocking: bool) -> BinaryIO:
         if os.name == "nt":
             import msvcrt
 
-            # msvcrt locks a byte range, so the file needs a byte to lock.
-            file.seek(0, os.SEEK_END)
-            if file.tell() == 0:
-                file.write(b"0")
-                file.flush()
+            # Windows locks a byte range and accepts one past the end of the file, so the
+            # lock file stays empty. Writing a byte to lock fails with errno 13 when another
+            # process already holds the lock on that byte.
             file.seek(0)
             msvcrt.locking(file.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
         else:

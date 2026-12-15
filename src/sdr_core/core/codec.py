@@ -41,7 +41,10 @@ def encode(value: object) -> JsonValue:
         kind = getattr(value, "KIND", None)
         tag: JsonObject = {"kind": kind} if kind is not None else {}
         return tag | {
-            camel(f.name): encode(getattr(value, f.name)) for f in dataclasses.fields(value)
+            camel(f.name): encode(getattr(value, f.name))
+            for f in dataclasses.fields(value)
+            # New optional observations must preserve earlier archive and draft digests.
+            if not (f.metadata.get("omit_empty") and not getattr(value, f.name))
         }
     if isinstance(value, Mapping):
         return {str(key): encode(item) for key, item in value.items()}

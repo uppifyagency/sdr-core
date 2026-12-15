@@ -2,11 +2,12 @@
 
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sdr_core.core import (
     activity,
     deals,
+    evidence,
     experiments,
     inbound,
     owner,
@@ -27,6 +28,7 @@ from sdr_core.core.model import (
     Direction,
     OutreachStatus,
     Reply,
+    ReviewOutcome,
     SendingPolicy,
     SequenceStep,
     Stage,
@@ -271,6 +273,8 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     follows.sort(key=lambda r: (r["due"], r["prospectId"], r["email"]))
     ready, research_rows = defaultdict(deque), defaultdict(deque)
     running = experiments.active(crm)
+    reviews = []
+    policy_evidence = rules.dossier.evidence if crm.operations else None
     stale = set(research.to_research(rules.dossier, crm, now))
     for p in sorted(crm.prospects.values(), key=lambda p: (p.created_at, p.id)):
         pid, to = p.id, p.contacts[0].email
@@ -292,9 +296,49 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         if work.requalify_pending(crm, pid):
             defer("firstContact", research.Hold.REQUALIFY, pid)
             continue
-        if parked and day < parked.until:
+        paused = bool(parked and day < parked.until)
+        full_review = False
+        if p.dossier and (policy_evidence or p.current_review):
+            last = p.current_review
+            if last:
+                if paused:
+                    continue
+                outcome = last.review.outcome
+                if (
+                    outcome != ReviewOutcome.OPPORTUNITY
+                    and now.astimezone(UTC) - last.at.astimezone(UTC) < rules.dossier.max_age
+                ):
+                    defer("firstContact", outcome, pid)
+                    continue
+                full_review = True
+            elif not evidence.supported(policy_evidence, p):
+                rating = research.score(rules.dossier, rules.registry, p, p.dossier)
+                if (
+                    rating.tier == research.Tier.C
+                    and not rating.unchecked
+                    and p.dossier.research.notes
+                ):
+                    if evidence.reviewable(crm, rules, p, owners, now):
+                        reviews.append(
+                            dict(
+                                prospectId=pid,
+                                name=p.name,
+                                website=p.website,
+                                dossierAt=p.dossier.at,
+                                previousVersion=len(p.dossier_reviews),
+                                parked=paused,
+                            )
+                        )
+                    continue
+                full_review = True
+        if paused:
             continue
         row = dict(prospectId=pid, email=to, name=p.name, segment=p.segment)
+        if full_review:
+            research_rows[p.segment].append(
+                dict(prospectId=pid, name=p.name, segment=p.segment, fullReview=True)
+            )
+            continue
         if pid in stale:
             research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
             continue
@@ -360,6 +404,12 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         min(20, 60 - studied) if window and sum(counts.values()) < remaining + cap else 0
     )
     todo = _rotate(research_rows, rules.registry, counts, cap, research_limit, lambda _: True)
+    review_slots = 0
+    if policy_evidence and window:
+        remaining_reviews = policy_evidence.reviews_per_day - evidence.reviews_today(
+            crm, calendar, day
+        )
+        review_slots = max(0, min(5, remaining_reviews))
     markets = {m.name: m for m in profile.markets}
     blocks = [
         dict(
@@ -390,6 +440,8 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             newContacts=new,
             followUpsPaused=bool(crm.follow_up_pause),
             toResearch=todo,
+            toReview=reviews[:review_slots],
+            reviewCount=len(reviews),
             prospectingDue=blocks,
             needProspects=window and added < 40 and sum(counts.values()) < 3 * cap,
             contactChecks=prospecting.pending_contact_checks(crm),

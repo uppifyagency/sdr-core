@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
-from sdr_core.core import activity, work
+from sdr_core.core import activity, evidence, work
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.inbound import IngestMessage
@@ -262,6 +262,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "update_deal": Handler(work.UpdateDeal, work.update_deal),
     "declare_experiment": Handler(DeclareExperiment, work.declare_experiment),
     "edit_prospect": Handler(EditProspect, edit_prospect, admit_edit),
+    "review_dossier": Handler(evidence.ReviewDossier, evidence.review_dossier),
     "record_dossier": Handler(RecordDossier, work.record_dossier),
     "record_prospecting": Handler(RecordProspecting, work.record_prospecting),
     "close_contact_check": Handler(CloseContactCheck, close_contact_check),

@@ -162,3 +162,46 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
 The offline conversation replays in `tests/test_statechart.py` exercise S1 through S11
 with invented records and no provider. Run them with `PYTHONPATH=src python3 -m pytest -q
 tests/test_statechart.py tests/test_queue.py`.
+
+## Decision evidence and internal reviews
+
+To require evidence across an adopted profile, add a table like this to
+`dossier.toml` and adopt the new snapshot. Choose names and levels from your own policy.
+
+```toml
+[decision_evidence]
+reviews_per_day = 60
+
+[decision_evidence.checks]
+authority = { access = ["decision_maker"] }
+occasion = { timing = ["now", "later"] }
+```
+
+Define 2 to 30 checks. For each one, supply a fact under the matching key in
+`record_dossier.evidence`. A fact contains a distinct `query` (8–600 characters)
+naming the company or its site domain, a distinct `finding` (20–2000 characters),
+a `source` URL from the research and a boolean `confirmed`. Use the original page.
+A match on any axis and level listed for the check requires confirmation. An empty
+table requires a fact while allowing either confirmation value. The CRM validates
+the submitted data locally. The researcher must read and verify the source.
+
+The research lane receives up to five internal tasks in `toReview` during the
+send window. `reviewCount` includes the whole eligible backlog, even outside the
+window. The daily limit (1–1000, default 60) counts every accepted review version
+on the profile's local date, independently of dossier work. Only complete tier C
+records missing valid evidence enter this backlog. For an internal review use
+`review_dossier` with these fields from the row and your findings.
+
+- Copy `prospectId`, `name`, `dossierAt` and `previousVersion` exactly.
+- Supply `facts` with the same keys and format as evidence. These public sources
+  may be new. Give a distinct `nextAction` of 10–4000 characters.
+- Choose `opportunity` to request full research or `revisit` or `exclude` to
+  defer it for `max_age_days` from the review. All three require a new dossier
+  before first contact. The queue marks that work with `fullReview`.
+
+For a correction read the latest snapshot. Use the number of entries in the
+prospect's `dossierReviews` as the previous version, including older dossiers.
+Retry an unchanged command with its original command ID. A date parking allows
+internal review but delays full research until expiry. A requalification hold,
+a suppression, a conversation stop or owner control prevents internal review.
+A review leaves the dossier, stage, parking and send permissions unchanged.

@@ -36,13 +36,26 @@ COMMON = {"date", "configured", "cap", "remaining", "inWindow", "mailboxFresh", 
                 "nextSendAt",
             },
         ),
-        ("research", {"toResearch", "prospectingDue", "needProspects", "segments", "deferred"}),
+        (
+            "research",
+            {
+                "toResearch",
+                "toReview",
+                "reviewCount",
+                "prospectingDue",
+                "needProspects",
+                "segments",
+                "deferred",
+            },
+        ),
     ],
 )
 def test_lane_cli_preserves_only_its_rows(tmp_path, monkeypatch, capsys, lane, fields):
     queue = snapshot(draft())
     for key in ("followUps", "newContacts", "toResearch", "replies"):
         queue.details[key] = [{"id": str(i), "state": "agent"} for i in reversed(range(45))]
+    queue.details["toReview"] = [{"prospectId": "p1", "previousVersion": 0, "parked": True}]
+    queue.details["reviewCount"] = 67
     monkeypatch.setattr("sdr_core.core.queue.build_queue", lambda *_: queue)
     args = ["queue", "--profile", str(PROFILE), "--data-dir", str(tmp_path)]
     assert main(args) == 0

@@ -8,6 +8,7 @@ import socket
 import ssl
 import threading
 from collections.abc import Iterator
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from email.message import EmailMessage
 
@@ -60,19 +61,20 @@ class FakeSmtp:
                 continue
             conn.settimeout(5)
             try:
-                self._session(conn)
+                with ExitStack() as session:
+                    self._session(conn, session)
             except (OSError, ssl.SSLError):
                 self.log.append("DROPPED")
             finally:
                 conn.close()
 
-    def _session(self, conn: socket.socket) -> None:
+    def _session(self, conn: socket.socket, session: ExitStack) -> None:
         tls = False
         if self.security == "ssl":
-            conn = self.context.wrap_socket(conn, server_side=True)
+            conn = session.enter_context(self.context.wrap_socket(conn, server_side=True))
             tls = True
             self.log.append("TLS")
-        reader = conn.makefile("rb")
+        reader = session.enter_context(conn.makefile("rb"))
 
         def reply(line: str) -> None:
             conn.sendall(line.encode() + b"\r\n")
@@ -98,8 +100,8 @@ class FakeSmtp:
                 reply(f"250 {extensions[-1]}")
             elif verb == "STARTTLS":
                 reply("220 2.0.0 Ready to start TLS")
-                conn = self.context.wrap_socket(conn, server_side=True)
-                reader = conn.makefile("rb")
+                conn = session.enter_context(self.context.wrap_socket(conn, server_side=True))
+                reader = session.enter_context(conn.makefile("rb"))
                 tls = True
                 self.log.append("TLS")
             elif verb == "AUTH" and arg.upper().startswith("PLAIN"):

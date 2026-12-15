@@ -3,12 +3,15 @@
 import hashlib
 import json
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 
 from sdr_core.adapters.mail.base import (
     MESSAGE_ID,
+    Cursor,
     MailboxId,
     Message,
     PreparedMessage,
@@ -30,6 +33,10 @@ from sdr_core.core.model import (
     SequenceStep,
     ThreadId,
 )
+
+
+class IncompleteMail(ValueError):
+    """The adapter returned a message without the fields the CRM needs to judge it."""
 
 
 def _digest(*parts: str) -> str:
@@ -54,7 +61,7 @@ def ingest(message: Message, direction: Direction, thread: ThreadId | None = Non
         or message.body_truncated
         or not message.message_id
     ):
-        raise ValueError("incomplete mail cannot certify a fresh mailbox")
+        raise IncompleteMail("incomplete mail cannot certify a fresh mailbox")
     return IngestMessage(
         id=copy_id(message.message_id),
         direction=direction,
@@ -69,6 +76,16 @@ def ingest(message: Message, direction: Direction, thread: ThreadId | None = Non
         references=tuple(map(copy_id, message.references)),
         headers=message.auto_headers,
     )
+
+
+class Hold(StrEnum):
+    """Why a scanned message is not in the CRM. A fixed code, never text from the message."""
+
+    INCOMPLETE = "incomplete"  # the adapter could not read the whole message
+    REJECTED = "rejected"  # the CRM refused the complete message
+
+
+Held = tuple[MailboxId, str, int, int, Hold]  # mailbox, folder, UIDVALIDITY, UID, reason
 
 
 def _key(row: Outreach) -> str:
@@ -105,6 +122,65 @@ class Receipts:
                 "CREATE TABLE IF NOT EXISTS inbound (id TEXT PRIMARY KEY, "
                 "wire TEXT UNIQUE, thread TEXT)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS quarantine (mailbox TEXT, folder TEXT, "
+                "validity INTEGER, uid INTEGER, reason TEXT, "
+                "PRIMARY KEY (mailbox, folder, validity, uid))"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS cursors (mailbox TEXT, folder TEXT, "
+                "validity INTEGER, uid INTEGER, revision INTEGER, "
+                "PRIMARY KEY (mailbox, folder))"
+            )
+
+    def cursor(self, mailbox: MailboxId, folder: str, revision: int) -> Cursor | None:
+        """The saved position, unless the CRM is older than the scan that saved it."""
+        with closing(sqlite3.connect(self.path)) as db:
+            entry = db.execute(
+                "SELECT validity, uid, revision FROM cursors WHERE mailbox=? AND folder=?",
+                (mailbox, folder),
+            ).fetchone()
+        # A restored state.json no longer holds what that scan ingested.
+        return Cursor(entry[0], entry[1]) if entry and entry[2] <= revision else None
+
+    def advance(
+        self,
+        mailbox: MailboxId,
+        folder: str,
+        cursor: Cursor,
+        revision: int,
+        held: Iterable[tuple[int, Hold]],
+    ) -> None:
+        """Move past a saved page. Its unsaved messages enter quarantine in the same commit."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executemany(
+                "INSERT OR REPLACE INTO quarantine VALUES (?, ?, ?, ?, ?)",
+                [(mailbox, folder, cursor.uid_validity, uid, reason) for uid, reason in held],
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO cursors VALUES (?, ?, ?, ?, ?)",
+                (mailbox, folder, cursor.uid_validity, cursor.after_uid, revision),
+            )
+
+    def restart(self, mailbox: MailboxId, folder: str) -> None:
+        """Forget a folder so the next page starts at its first message."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            for table in ("cursors", "quarantine"):
+                db.execute(f"DELETE FROM {table} WHERE mailbox=? AND folder=?", (mailbox, folder))
+
+    def release(self, held: Held) -> None:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute(
+                "DELETE FROM quarantine WHERE mailbox=? AND folder=? AND validity=? AND uid=?",
+                held[:4],
+            )
+
+    def quarantined(self) -> tuple[Held, ...]:
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute(
+                "SELECT * FROM quarantine ORDER BY mailbox, folder, validity, uid"
+            ).fetchall()
+        return tuple((MailboxId(m), f, v, u, Hold(r)) for m, f, v, u, r in rows)
 
     def conversation(self, message: Message) -> str | None:
         """Resolve only unambiguous references to observed messages."""

@@ -44,7 +44,7 @@ The scheduler switches take `--state-dir DIR` pointing to that same directory.
 | --- | --- |
 | `configure` | Bind or update the trusted administrative profile. A rule change stops ready drafts. |
 | `activate` / `suspend` | Allow or prevent dispatch. |
-| `ingest` | Scan the simulated sender's Sent folder and all monitored inboxes. Only a complete scan certifies freshness. |
+| `ingest` | Scan the simulated sender's Sent folder and all monitored inboxes. Prints `ingested` and `quarantined`. Only a complete scan with an empty quarantine certifies freshness. |
 | `queue` | Show eligible targets and existing prepared IDs using the current host clock. |
 | `prepare --payload JSON` | Apply a local prepare_step payload. Add `--reply` for prepare_reply. See [field definitions](operations.md). |
 | `reserve --outreach-id ID` | Recheck the queue, reserve and dispatch one ready draft to FakeMailbox, then record its outcome. |
@@ -57,6 +57,33 @@ FakeMailbox with its Python `deliver` method before calling `Delivery.cycle`. Ea
 CLI process starts with empty folders. The snapshot-only scheduler command `run` does
 not dispatch mail.
 
+## Mailbox scans and quarantine
+
+A scan reads each folder from its saved cursor, one page at a time. The cursor
+moves only after the page is in the ledger. A message that cannot be saved does
+not stop the scan. Its mailbox, folder and UID go into the `quarantine` table of
+`receipts.sqlite3` with a fixed reason and no message text. The reason is
+`incomplete` when the sender, date, Message-ID or full body is missing. It is
+`rejected` when the CRM refuses the message.
+
+Every scan starts by clearing the recorded sync time. It records a new one only
+after it reads every folder to the end and leaves nothing in quarantine. Until
+then `reserve` is refused, including a reserve sent directly to the store inside
+the freshness window of an earlier scan. A scan that fails or loses its process
+therefore blocks sending until a later scan completes.
+
+Each scan retries the quarantined messages first. A message that now reads
+correctly is ingested and released. A message that is no longer in the folder is
+released as well. To release a message that stays unreadable, review it by hand
+and move it out of the scanned folder.
+
+Only one scan runs at a time per data directory. A second scan fails at once
+with `mailbox sync already running` and changes nothing. A scan that finds no
+new mail adds no messages. A changed UIDVALIDITY restarts that folder from its
+first message, and the ledger ignores the copies it already holds. The Sent
+folder is also read from the start while an attempt has no receipt. A page that
+repeats, reorders or skips UIDs stops the scan.
+
 ## Recovery and trust
 
 The host supplies the recipient, step, command ID, clock and attempt ID. Only the
@@ -66,6 +93,10 @@ The writer lock covers the final authorization check, transport and receipt save
 Provider latency therefore delays other writers. The model runs outside this lock.
 
 Keep `state.json`, backups and `receipts.sqlite3` together in the private directory.
+The journal also holds the scan cursors. A cursor saved at a later revision than the
+current `state.json` is ignored, so restoring an older backup rescans the folders.
+If you restore a backup and write other commands before the next scan, delete the
+`cursors` rows first.
 After a crash run the cycle again. A journaled receipt can complete a pending outcome.
 A unique, matching Sent copy also needs confirmation from the adapter. Missing evidence
 leaves the attempt unknown, including loss of an in-memory mailbox before journaling.

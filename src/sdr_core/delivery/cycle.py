@@ -67,15 +67,23 @@ class Delivery:
         return current
 
     def sync(self) -> int:
-        self.checked()
-        start = self.clock()
-        count = read_mail(self.store, self.mail, start)
-        snap = self.checked()
-        self.store.execute(
-            snap.revision,
-            Command(uid(), "record_mailbox_sync", self.clock(), {"syncedAt": start.isoformat()}),
-        )
-        return count
+        """Scan as the only reader. Freshness returns only with nothing left in quarantine."""
+        with (self.store.directory / "sync.lock").open("a+b") as lock:
+            if not _try_lock(lock):
+                raise CommandRejected("mailbox sync already running")
+            snap = self.checked()
+            start = self.clock()
+            if snap.crm.mailbox_synced_at:
+                # A reserve sent straight to the store must not trust the scan before this one.
+                self.store.execute(snap.revision, Command(uid(), "begin_mailbox_sync", start, {}))
+            count = read_mail(self.store, self.mail, start)
+            snap = self.checked()
+            if not Receipts(self.store.directory).quarantined():
+                done = Command(
+                    uid(), "record_mailbox_sync", self.clock(), {"syncedAt": start.isoformat()}
+                )
+                self.store.execute(snap.revision, done)
+            return count
 
     def reconcile(self, key: str) -> str:
         # Acceptance remains a fact even after a profile change.
@@ -99,6 +107,8 @@ class Delivery:
             raise CommandRejected("delivery suspended")
         self.sync()
         snap = self.checked()
+        if not snap.crm.mailbox_synced_at:
+            raise CommandRejected("mailbox scan left messages in quarantine")
         row = snap.crm.outbox.get(key)
         if not row or row.status != OutreachStatus.READY:
             raise CommandRejected("only a ready draft can be dispatched")

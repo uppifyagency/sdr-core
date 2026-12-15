@@ -41,9 +41,9 @@ def test_read_only_inbox_stops_outreach_and_replays(tmp_path):
         is_suppressed(snapshot.crm, EmailAddress("pat+web@buyer.test")) == SuppressionReason.OPT_OUT
     )
     fake.deliver(recipient, "INBOX", body="Stop")
-    with pytest.raises(ValueError, match="incomplete"):
-        read_mail(store, mail, NOW)
+    assert read_mail(store, mail, NOW) == 0
     assert store.read() == snapshot
+    assert Receipts(tmp_path).quarantined() == ((recipient, "INBOX", 1, 2, "incomplete"),)
 
 
 def _open(tmp_path):

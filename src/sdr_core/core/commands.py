@@ -27,7 +27,13 @@ from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.prospecting import RecordProspecting
 from sdr_core.core.prospects import AddProspect, EditProspect, add_prospect, edit_prospect
 from sdr_core.core.research import RecordDossier
-from sdr_core.core.send_policy import MailboxSync, configure_sending, record_mailbox_sync
+from sdr_core.core.send_policy import (
+    MailboxScan,
+    MailboxSync,
+    begin_mailbox_sync,
+    configure_sending,
+    record_mailbox_sync,
+)
 from sdr_core.core.sequence import (
     PauseFollowUps,
     PrepareReply,
@@ -73,6 +79,7 @@ class Command:
             "configure_operations",
             "configure_sending",
             "resume_history",
+            "begin_mailbox_sync",
             "record_mailbox_sync",
             "ingest_message",
             "outcome",
@@ -224,6 +231,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "prepare_reply": Handler(PrepareReply, prepare_reply),
     "resume_history": Handler(ResumeHistory, resume_history),
     "configure_sending": Handler(SendingPolicy, configure_sending),
+    "begin_mailbox_sync": Handler(MailboxScan, begin_mailbox_sync),
     "record_mailbox_sync": Handler(MailboxSync, record_mailbox_sync),
     "prepare_step": Handler(PrepareStep, prepare_step),
     "reserve": Handler(Reserve, reserve),

@@ -19,6 +19,7 @@ from . import demo
 from .binding import MailBinding
 from .cycle import Delivery, configure, uid
 from .mail import Receipts
+from .report import ReportMode
 
 COMMANDS = {
     "demo": "run the fictional first contact with FakeMailbox",
@@ -38,6 +39,8 @@ def add_parsers(commands):
         parser.add_argument("--profile", type=Path, required=True)
         if name == "demo":
             parser.add_argument("--runtime", choices=("fake", "codex"), default="fake")
+        if name == "cycle":
+            parser.add_argument("--report", type=ReportMode, choices=list(ReportMode))
         if name == "prepare":
             parser.add_argument("--payload", required=True, help="JSON object")
             parser.add_argument("--reply", action="store_true")
@@ -67,7 +70,13 @@ def _run(args: argparse.Namespace):
         return demo.NOW if name == "demo" else datetime.now(UTC)
 
     box = FakeMailbox(clock)
-    delivery = Delivery(store, args.profile, MailBinding(rules.profile, box), clock)
+    delivery = Delivery(
+        store,
+        args.profile,
+        MailBinding(rules.profile, box),
+        clock,
+        report_mode=getattr(args, "report", None),
+    )
     if name == "outcome":
         return {"status": delivery.reconcile(args.outreach_id)}
     snap = delivery.checked()

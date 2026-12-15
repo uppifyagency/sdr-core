@@ -62,6 +62,11 @@ class Message:
     body: str  # text/plain parts, truncated to the adapter's limit
     body_truncated: bool
     auto_headers: Mapping[str, str]  # Auto-Submitted, X-Autoreply, Precedence when present
+    bcc: tuple[str, ...] = ()
+    ambiguous_headers: bool = False
+    incomplete_headers: bool = False
+    extra_subjects: tuple[str, ...] = ()
+    extra_message_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

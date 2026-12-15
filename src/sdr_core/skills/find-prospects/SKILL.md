@@ -31,7 +31,7 @@ adds the admitted companies and records the block: do not run `sdr add-prospect`
 
 ## Start from a segment and a signal
 
-`sdr queue` shows each open segment with its quota and the companies ready to contact
+`sdr queue --lane research` shows each open segment with its quota and the companies ready to contact
 (`ready`). Start where `ready` is lowest against the quota. A prospecting block names its
 market, a region and a suggested segment. Search the suggested region first.
 

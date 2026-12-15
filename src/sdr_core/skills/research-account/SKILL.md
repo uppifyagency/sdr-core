@@ -45,7 +45,7 @@ level under `first_contact.require`. A level under `first_contact.monitor` means
 Save the dossier in every case, including tier C.
 
 A missing or expired dossier comes back in `toResearch`. A fresh dossier that does not
-qualify goes to `deferred.firstContact` in `sdr queue`. Leave it there until you find a new
+qualify goes to `deferred.firstContact` in `sdr queue --lane research`. Leave it there until you find a new
 fact. Do not research it again only because it is listed.
 
 Save the research and the notes with `sdr research`. The CRM checks lengths and required

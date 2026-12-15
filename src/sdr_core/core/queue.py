@@ -444,6 +444,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             reviewCount=len(reviews),
             prospectingDue=blocks,
             needProspects=window and added < 40 and sum(counts.values()) < 3 * cap,
+            contactChecks=prospecting.pending_contact_checks(crm),
             segments=[
                 dict(
                     id=k,

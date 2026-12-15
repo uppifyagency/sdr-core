@@ -250,3 +250,41 @@ def anonymous_metrics(crm: CrmState, now: datetime) -> JsonObject:
         "suppressions": dict(Counter(s.reason.value for s in crm.suppressions.values())),
         "deals": dict(Counter(d.stage.value for d in crm.deals.values())),
     }
+
+
+def report_text(data: JsonObject, *, fresh: bool) -> str:
+    """Render the owner's snapshot without consulting a clock, mailbox or model."""
+
+    def counts(values):
+        if values is None:
+            return "unknown"
+        return ", ".join(f"{key}: {value}" for key, value in sorted(values.items())) or "none"
+
+    activity = data["dailyActivity"]
+    positive = activity["positiveReplies"]
+    status = "current" if fresh and data["inboundKnown"] else "incomplete"
+    lines = [
+        f"Daily report for {data['date']}",
+        f"Mail: {status} (last sync: {data['mailboxSyncedAt'] or 'never'})",
+        "",
+        f"Daily capacity used: {data['used']} of {data['cap']}",
+        f"Accepted by step: {counts(data['stepsSent'])}",
+        f"Uncertain steps: {data['stepsUncertain']}",
+        f"Contacted by segment: {counts(activity['contactedBySegment'])}",
+        f"Replies sent: {activity['emailReplies']}",
+        f"Positive replies received: {positive if positive is not None else 'unknown'}",
+        f"Received today: {counts(data['byMessageDate'])}",
+        f"Prospecting by market: {counts(data['marketProspecting'])}",
+        "",
+        f"Deals by stage: {counts(data['deals']['byStage'])}",
+        f"Overdue: {counts(data['deals']['overdue'])}",
+        "Pending owner actions:",
+    ]
+    for item in data["ownerPending"]:
+        name = item["company"] or item["prospectId"]
+        lines.append(f"- {item['due']} | {name} | {item['action']}")
+    if not data["ownerPending"]:
+        lines.append("None")
+    for segment, progress in sorted(data["commercialProgress"].items()):
+        lines.append(f"{segment}: {counts(progress)}")
+    return "\n".join(lines) + "\n"

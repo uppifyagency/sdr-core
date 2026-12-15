@@ -142,6 +142,92 @@ uses those defaults with `auto`. Set `workdir` explicitly and use absolute
 executable paths. Keep secrets out of the stored arguments. Check `status()`
 after installation and call `uninstall()` on the same backend to remove the job.
 
+## Connect an external prospect source
+
+A source is any collector that searches for companies outside the CRM: a browser
+extension, a directory export or a paid API. Write a class with the three methods of
+`ProspectSource` in [base.py](../src/sdr_core/adapters/prospect_source/base.py). The
+provider, its transport and its installation stay in your adapter.
+
+1. Build a `SourceRequest` for a due block: the day, market, region, segment, query,
+   language and attempt. Its `id` comes from those values. After a timeout, submit the
+   same request again. A source must answer with the run it already has.
+2. Translate the provider's answer into a `SourceState`. `UNAVAILABLE` means ask again
+   later. `PAUSED` allows one `resume(source, request, approval)` with a `ResumeApproval`
+   that names the same request. `BLOCKED` carries the provider's reason and is final. To
+   search again, the operator raises `attempt`, which makes a new request. The guard
+   trusts your adapter: keep reporting a blocked request as blocked and count each
+   resume in `resumes`.
+3. Give each company a stable `key` and report the name, site, city, two-letter country
+   code, the addresses the company published and a `ContactStatus`. Leave unknown
+   fields empty. The CRM treats all of it as untrusted text.
+
+The example screens a finished request against an empty CRM. Only `TO_JUDGE` candidates
+go to a model or a person.
+
+```python
+from datetime import date
+from sdr_core.adapters.prospect_source import Candidate, FakeSource, SourceRequest, SourceStatus
+from sdr_core.core.candidates import Screen, ScreenPolicy, screen
+from sdr_core.core.model import ContactStatus, CrmState, SegmentId, SourceKey
+
+found = ContactStatus.FOUND
+source = FakeSource(
+    [
+        Candidate(
+            SourceKey("a1"),
+            "Osteria Uno",
+            "https://uno.example",
+            "Parma",
+            "IT",
+            ("info@uno.example",),
+            found,
+        ),
+        Candidate(SourceKey("a2"), "Osteria Due", "https://due.example", "Parma", "IT"),
+        Candidate(
+            SourceKey("a3"),
+            "Bistro Trois",
+            "https://trois.example",
+            "Lyon",
+            "FR",
+            ("salut@trois.example",),
+            found,
+        ),
+    ]
+)
+request = SourceRequest(
+    date(2026, 12, 14), "italy", "Emilia-Romagna", SegmentId("restaurants"), "osteria", "it"
+)
+state = source.submit(request)
+assert state.status is SourceStatus.DONE and source.submit(request) == state
+assert len(source.runs) == 1
+outcome = screen(state.candidates, CrmState(), ScreenPolicy(countries=frozenset({"IT"})))
+assert outcome == {"a1": Screen.TO_JUDGE, "a2": Screen.VERIFY_CONTACT, "a3": Screen.VERIFY_DATA}
+```
+
+In an integration, wrap the finished request in a `Lot` and use
+[intake.py](../src/sdr_core/adapters/prospect_source/intake.py) with the configured
+`OperationsProfile`:
+
+- `survivors(store, rules, lot)` returns the candidates to judge. Screening uses the
+  profile's optional `[screening]` table, the countries the market and the segment share,
+  and `caps.shared_domains`.
+- `settle(store, rules, lot, verdicts, now)` takes one verdict per survivor, keyed by
+  source key: `{"decision": "admit", "email": ..., "source": ..., "evidence": ...}`,
+  `{"decision": "discard"}` or `{"decision": "verify"}`. An admission needs one of the
+  listed addresses, a page on the candidate's own site and evidence. A partial or invalid
+  set raises and writes nothing.
+- `settle` screens the lot again on the current CRM, so an opt-out recorded after the
+  review removes its candidate. It writes one command that adds the admitted companies
+  and records the block with its counts per outcome. The command ID comes from the
+  request. After a lost answer, call `settle` again: a closed request returns its
+  recorded result.
+
+A block may close with no admitted company. Candidates without a usable address become
+contact checks that outlive the block. List them with `sdr contact-checks` and close each
+with `sdr close-contact-check` as `recovered`, `unreachable` or `excluded`. Closing never
+adds a prospect. Add a recovered company yourself, with its source key.
+
 ## Accept a signed form submission
 
 1. Build [SiteConfig](../src/sdr_core/adapters/site_intake.py) with at least

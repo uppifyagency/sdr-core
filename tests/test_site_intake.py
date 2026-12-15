@@ -154,6 +154,22 @@ def test_invalid_wire_format():
             decode(CONFIG, block, sign(block))
 
 
+def test_six_site_languages_are_configuration(tmp_path):
+    languages = ("it", "en", "de", "es", "nl", "fr")
+    config = replace(CONFIG, languages=frozenset(languages))
+    for index, language in enumerate(languages):
+        block, signature = signed(
+            id=f"09deca92-1827-40e3-b227-9a7cae780b{index:02d}",
+            language=language,
+            email=f"sky{index}@studio.example",
+        )
+        assert decode(config, block, signature).language == language
+        intake(Store(tmp_path), config, block, signature, is_suppressed=clear)
+    assert len(Store(tmp_path).read().crm.prospects) == 6
+    with pytest.raises(ValueError, match="invalid site submission"):
+        decode(config, *signed(language="pt"))
+
+
 def test_external_config():
     assert CONFIG.secret.decode() not in repr(CONFIG)
     with pytest.raises(ValueError):

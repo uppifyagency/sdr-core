@@ -1,6 +1,6 @@
 ---
 name: find-prospects
-description: Use when the queue shows a prospecting block (prospectingDue) or needProspects. Says how to find companies from public signals, qualify them in two minutes and add them to the CRM.
+description: Use when the queue shows a prospecting block (prospectingDue) or needProspects. Says how to find companies from public signals, how to judge the candidates a source already collected, how to qualify them in two minutes and add them to the CRM.
 ---
 
 # Finding new companies
@@ -8,6 +8,26 @@ description: Use when the queue shows a prospecting block (prospectingDue) or ne
 Look for companies in an open segment (active or pilot) that have a reason, now, to want what
 {{profile.company.name}} sells. The segments are in the profile's `segments/` folder. The
 companies you must not contact are in `context.md`, under the excluded companies.
+
+## When a source already collected the companies
+
+A prospecting block may come with candidates that an external source collected. The CRM has
+already screened them: duplicates, excluded companies, incomplete or doubtful records and
+companies without a published address never reach you. Judge only the candidates you are
+given. Do not search for the ones that are missing, and do not add companies of your own
+to the same block.
+
+Give one verdict for every candidate, keyed by its source key:
+
+- `admit`: all four answers below are yes. Add `email` (one of the addresses listed for
+  the candidate), `source` (the page of the candidate's own site that shows that address)
+  and `evidence` (the signal and its date, in your words).
+- `discard`: it does not fit the segment, or a disqualifier applies.
+- `verify`: you cannot decide from the public pages. A person will look.
+
+The CRM takes the verdicts only when every candidate has one and every admission is
+complete. If it refuses them, read the reason, correct the file and give it again. The CRM
+adds the admitted companies and records the block: do not run `sdr add-prospect` for them.
 
 ## Start from a segment and a signal
 

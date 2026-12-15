@@ -10,6 +10,7 @@ from sdr_core.core.deals import DealStage
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.model import CommandRejected, CrmState, MessageId, Parked, ProspectId
 from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.core.prospects import AddProspect, add_prospect, admit_prospect
 
 
 def rules_of(crm: CrmState) -> OperationsProfile:
@@ -146,6 +147,34 @@ def record_prospecting(crm: CrmState, payload: prospecting.RecordProspecting, at
         if errors:
             raise CommandRejected("; ".join(errors))
     return prospecting.record_prospecting(crm, payload, at)
+
+
+@dataclass(frozen=True)
+class RecordSourceLot:
+    """Everything one source request adds to the CRM: its admitted companies and its block."""
+
+    admissions: tuple[AddProspect, ...]
+    block: prospecting.RecordProspecting
+
+
+def admit_source_lot(crm: CrmState, payload: RecordSourceLot) -> None:
+    for admission in payload.admissions:
+        admit_prospect(crm, admission)
+
+
+def record_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime):
+    """One command for the whole lot: a refused admission or block leaves nothing behind."""
+    if payload.block.request_id is None:
+        raise CommandRejected("a source lot names its request")
+    added = []
+    for admission in payload.admissions:
+        if admission.source_key is None:
+            raise CommandRejected("every admission of a source lot carries its source key")
+        crm, result = add_prospect(crm, admission, at)
+        added.append(result["prospectId"])
+    if sorted(added) != sorted(payload.block.prospect_ids):
+        raise CommandRejected("the block must list exactly the prospects the lot admits")
+    return record_prospecting(crm, payload.block, at)
 
 
 @dataclass(frozen=True)

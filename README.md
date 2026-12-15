@@ -17,7 +17,8 @@ has the old draft.
 
 Inspect the queue for [Corvino Labs](profiles/corvino-labs/context.md), a fictional
 acoustic design studio. Start in the root of a fresh clone with Python 3.11 or
-later, venv, pip and a POSIX shell. The package has no runtime dependencies.
+later, venv, pip and a POSIX shell. The package has no runtime dependencies
+(on Windows it adds `tzdata` for time zones).
 Installation may download build tools.
 
 ```sh

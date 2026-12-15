@@ -47,6 +47,8 @@ def _answer(result: RunResult) -> RunResult:
 
 
 class RehearsalRuntime(Diagnostics):
+    model: str | None = MODEL
+
     def run(
         self, prompt: str, workdir: Path, timeout: timedelta, effort: str | None = None
     ) -> RunResult:

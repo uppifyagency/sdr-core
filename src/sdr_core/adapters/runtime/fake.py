@@ -5,6 +5,8 @@ from .base import Diagnostics, RunResult
 
 
 class FakeRuntime(Diagnostics):
+    model: str | None = None
+
     def __init__(self, result: RunResult | None = None):
         self.calls: list[tuple[str, Path, timedelta, str | None]] = []
         self.result = result or RunResult(0)

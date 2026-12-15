@@ -11,6 +11,7 @@ from sdr_core.core.model import (
     Attempt,
     AttemptId,
     AttemptOutcome,
+    Category,
     Contact,
     CrmState,
     Direction,
@@ -192,15 +193,70 @@ def test_metrics_counts_distinct_prospects_and_excludes_all_private_text():
     crm = _conversation()
     other = _accepted("private-second", SequenceStep(2), NOW - timedelta(minutes=10))
     crm = replace(crm, outbox={other.id: other, **crm.outbox})
-    data = anonymous_metrics(crm)
+    data = anonymous_metrics(crm, NOW)
     assert data["firstContacts"] == data["positiveProspects"] == 1
     assert data["positivePer100"] == 100
     assert data["bySegment"] == {"S001": {"firstContacts": 1, "positiveProspects": 1}}
     assert data["acceptedByStep"] == {"1": 1, "2": 1, "reply": 1}
-    assert data["responseMinutes"] == {"count": 1, "min": 25, "max": 25, "median": 25}
+    assert data["responseMinutes"] == {
+        "count": 1,
+        "pending": 0,
+        "min": 25,
+        "max": 25,
+        "median": 25,
+    }
     output = json.dumps(data).lower()
     assert all(value not in output for value in ("private", "inbox.test", "@", "friday"))
-    assert anonymous_metrics(CrmState())["positivePer100"] is None
+    assert anonymous_metrics(CrmState(), NOW)["positivePer100"] is None
+
+
+def _reply_at(crm, key, at):
+    message = IngestMessage(
+        MessageId(key),
+        Direction.INBOUND,
+        TO,
+        (EmailAddress(PROFILE.mailboxes.send),),
+        "Re: Private subject",
+        at,
+        thread_id=THREAD,
+        in_reply_to="private-first",
+        body="Could we also see the price list?",
+    )
+    return ingest_message(crm, message, at)[0]
+
+
+def test_response_minutes_count_working_time_and_open_replies_accrue():
+    # Friday 18:50 local, answered Monday 09:20: 10 + 20 working minutes, not 3750 on the clock.
+    friday = datetime(2026, 6, 12, 16, 50, tzinfo=UTC)
+    monday = datetime(2026, 6, 15, 7, 20, tzinfo=UTC)
+    first = _accepted("private-first", SequenceStep(1), friday - timedelta(days=1))
+    answer = _accepted("private-answer", Reply(REPLY), monday)
+    crm = CrmState(
+        outbox={first.id: first, answer.id: answer}, policy=SendingPolicy.from_profile(PROFILE)
+    )
+    crm = _reply_at(crm, "private-inbound", friday)
+    assert Category.REPLY in {c.category for c in crm.classifications.values()}
+    measured = anonymous_metrics(crm, monday)["responseMinutes"]
+    assert measured == {"count": 1, "pending": 0, "median": 30, "min": 30, "max": 30}
+
+    crm = _reply_at(crm, "private-open", monday + timedelta(minutes=40))
+    observed = monday + timedelta(minutes=55)
+    assert anonymous_metrics(crm, observed)["responseMinutes"] == {
+        "count": 2,
+        "pending": 1,
+        "median": 22.5,
+        "min": 15,
+        "max": 30,
+    }
+    later = anonymous_metrics(crm, observed + timedelta(days=1))["responseMinutes"]
+    assert (later["pending"], later["max"]) == (1, 15 + 600)
+    again = _reply_at(crm, "private-again", observed - timedelta(minutes=5))
+    twice = anonymous_metrics(again, observed)["responseMinutes"]
+    assert (twice["count"], twice["pending"], twice["min"]) == (2, 1, 5)
+    reviewed = replace(crm, reviewed=(MessageId("private-open"),))
+    assert anonymous_metrics(reviewed, observed)["responseMinutes"]["count"] == 1
+    without_rules = replace(crm, policy=None)
+    assert anonymous_metrics(without_rules, observed)["responseMinutes"]["count"] == 0
 
 
 def test_report_and_anonymous_cli_read_only(tmp_path, capsys):

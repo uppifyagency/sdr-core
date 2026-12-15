@@ -1,7 +1,7 @@
 """The business calendar: which days are workdays and when mail may go out. Pure, no I/O."""
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cache
 from zoneinfo import ZoneInfo
 
@@ -67,6 +67,25 @@ class BusinessCalendar:
         local = self._local(instant)
         window = self.send_window(local.date())
         return window is not None and window[0] <= local.time() < window[1]
+
+    def working_minutes(self, start: datetime, end: datetime) -> float:
+        """Minutes of [start, end) inside the window on workdays. Holidays count for nothing.
+
+        A window edge inside a skipped or repeated local hour is taken at its first reading.
+        """
+        first, last = self._local(start), self._local(end)
+        # Compare instants in UTC: two local times in one zone compare as wall clock time.
+        begin, finish = start.astimezone(UTC), end.astimezone(UTC)
+        if finish < begin:
+            raise ValueError("end precedes start")
+        total = timedelta()
+        for offset in range((last.date() - first.date()).days + 1):
+            day = first.date() + timedelta(days=offset)
+            if self.is_workday(day):
+                opening = datetime.combine(day, self.window.start, self.tz).astimezone(UTC)
+                closing = datetime.combine(day, self.window.end, self.tz).astimezone(UTC)
+                total += max(min(finish, closing) - max(begin, opening), timedelta())
+        return total.total_seconds() / 60
 
     def _local(self, instant: datetime) -> datetime:
         if instant.tzinfo is None:

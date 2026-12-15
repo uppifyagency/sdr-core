@@ -17,7 +17,8 @@ has the old draft.
 
 Inspect the queue for [Corvino Labs](profiles/corvino-labs/context.md), a fictional
 acoustic design studio. Start in the root of a fresh clone with Python 3.11 or
-later, venv, pip and a POSIX shell. The package has no runtime dependencies.
+later, venv, pip and a POSIX shell. The package has no runtime dependencies
+(on Windows it adds `tzdata` for time zones).
 Installation may download build tools.
 
 ```sh
@@ -30,8 +31,9 @@ sdr queue --profile profiles/corvino-labs --data-dir .venv/first-queue
 **Expect an unconfigured queue and zero sends.** Look for `restaurants` and
 `workspaces` in the JSON under `segments`. They show that the profile loaded.
 The command reads the profile without binding it to the CRM, so `configured` is
-`false`. There are no tasks (`hasWork: false`) and no available sends
-(`sendableNow: 0`), even if the daily budget shows capacity remaining.
+`false`. There are no available sends (`sendableNow: 0`), even if the daily
+budget shows capacity remaining. On a workday `hasWork` can be `true`, because
+market prospecting is due.
 
 This example needs no credentials, mailbox or model. The data directory is
 disposable. Keep real CRM data private and outside the checkout.

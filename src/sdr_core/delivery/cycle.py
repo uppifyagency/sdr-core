@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from sdr_core.adapters.runtime.base import ModelRuntime, RunResult
+from sdr_core.adapters.runtime.base import ModelRuntime, RunResult, Usage
 from sdr_core.adapters.scheduler.locked import _try_lock
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command
@@ -144,6 +144,14 @@ class Delivery:
                     self.reconcile(row.id)
             return build_queue(self.checked().crm, self.rules, self.clock())
 
+        calls: list[RunResult] = []
+
+        def metered(lane: Lane, workdir: Path) -> RunResult:
+            # A run that never reached the model spent nothing. That is known, not missing.
+            result = perform(lane, workdir)
+            spent = calls[-1] if calls else RunResult(0, usage=Usage(0, 0, 0))
+            return replace(result, usage=spent.usage, model=spent.model, effort=spent.effort)
+
         def perform(lane: Lane, workdir: Path) -> RunResult:
             snap = self.checked()
             queue = build_queue(snap.crm, self.rules, self.clock())
@@ -171,6 +179,7 @@ class Delivery:
                     labels,
                 )
                 result = runtime.run(brief.prompt(), workdir, LANES[lane][0], None)
+                calls.append(result)
                 if result.returncode or result.blocked:
                     return result
                 draft = proposal(result.stdout)
@@ -197,5 +206,5 @@ class Delivery:
             return RunResult(0)
 
         return run_once(
-            self.store.directory, self.profile, scan, runtime, self.clock, perform=perform
+            self.store.directory, self.profile, scan, runtime, self.clock, perform=metered
         )

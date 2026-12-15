@@ -242,3 +242,34 @@ def test_codex_failure_is_classified_from_the_event_not_the_client_log(monkeypat
     assert runtime.classify_failure(result.diagnostics) == FailureClass.USAGE_LIMIT
     now = datetime(2026, 12, 7, tzinfo=UTC)
     assert runtime.resume_at(result.diagnostics, now) == now.replace(day=8, hour=9, minute=15)
+
+
+def test_codex_answer_keeps_unicode_line_breaks(monkeypatch, tmp_path):
+    def capture(argv, **kwargs):
+        lines = [message("Working on it"), message("BLOCKED\u2028no approved\x85draft")]
+        text = "\n".join(json.dumps(e, ensure_ascii=False) for e in lines)
+        return subprocess.CompletedProcess(argv, 0, text + '\n{"type":"turn.completed"}\n', "")
+
+    monkeypatch.setattr(subprocess, "run", capture)
+    result = CodexExec("alias").run("test", tmp_path, TIMEOUT)
+    assert result.blocked and result.stdout.endswith("draft")
+
+
+def test_codex_later_event_without_a_message_keeps_the_terminal_error(monkeypatch, tmp_path):
+    events = [
+        {"type": "turn.failed", "error": {"message": "429 quota"}},
+        {"type": "error", "message": "Reconnecting... 1/5"},
+        {"type": "error"},
+        "[" * 100_000,
+    ]
+    runtime = CodexExec("alias")
+    result = codex(monkeypatch, tmp_path, events, 1, "client log")
+    assert result.stderr == "ERROR: 429 quota"
+    assert runtime.classify_failure(result.diagnostics) == FailureClass.USAGE_LIMIT
+    assert codex(monkeypatch, tmp_path, [{"type": "error"}], 1, "client log").stderr == "client log"
+
+
+def test_absurd_counter_is_not_a_count(monkeypatch, tmp_path):
+    usage = {"input_tokens": 10**16, "cached_input_tokens": 1.5, "output_tokens": 2}
+    result = codex(monkeypatch, tmp_path, [{"type": "turn.completed", "usage": usage}])
+    assert result.usage == Usage(None, None, 2)

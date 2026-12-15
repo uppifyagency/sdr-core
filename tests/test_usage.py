@@ -5,11 +5,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from test_delivery_cycle import ready, setup, start
 
-from sdr_core.adapters.runtime import FakeRuntime, RunResult, Usage
+from sdr_core.adapters.runtime import FailureClass, FakeRuntime, RunResult, Usage
+from sdr_core.adapters.runtime.base import Diagnostics
 from sdr_core.cli import main
-from sdr_core.delivery import demo
+from sdr_core.lanes import cycle
 from sdr_core.lanes.cycle import run_once
 from sdr_core.lanes.queue import Lane, Snapshot
 from sdr_core.lanes.usage import LEDGER, RunRecord, RunStatus, append, read_usage
@@ -144,25 +144,6 @@ def test_no_run_no_row(tmp_path):
     }
 
 
-def test_delivery_run_without_a_model_call_spent_zero_not_unknown(tmp_path):
-    ready(tmp_path)
-    service, _ = setup(tmp_path)
-    runtime = demo.offline()
-    assert service.cycle(runtime).status == "completed" and not runtime.calls
-    total = read_usage(tmp_path)["total"]
-    assert (total["input"], total["output"], total["missing"]["input"]) == (0, 0, 0)
-
-
-def test_delivery_run_reports_what_the_draft_call_spent(tmp_path):
-    start(tmp_path)
-    service, _ = setup(tmp_path)
-    runtime = demo.offline()
-    runtime.result = RunResult(0, runtime.result.stdout, usage=Usage(50, 10, 5), model="model-b")
-    assert service.cycle(runtime).status == "completed" and len(runtime.calls) == 1
-    (run,) = read_usage(tmp_path)["runs"]
-    assert (run["netInput"], run["output"], run["effectiveModel"]) == (40, 5, "model-b")
-
-
 def test_interval_is_half_open_and_needs_an_offset(tmp_path):
     directory = ledger(
         tmp_path, BASE, dict(BASE, id="c", startedAt="2026-12-11T09:01:00+01:00", finishedAt=None)
@@ -282,3 +263,145 @@ def test_cli_reads_one_state_directory(tmp_path, capsys):
     assert main(["usage", "--state-dir", str(tmp_path / "empty")]) == 0
     assert json.loads(capsys.readouterr().out)["runs"] == []
     assert not (tmp_path / "empty").exists()
+
+
+def test_text_from_a_runtime_never_reaches_the_ledger(tmp_path):
+    (tmp_path / "active").touch()
+    spent = Usage("private count", -1, 3)
+    runtime = FakeRuntime(RunResult(0, "ok", "", spent, "private model\ntext", "buyer@inbox.test"))
+    runtime.model = "private requested model"
+    run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), runtime)
+    final = rows(tmp_path)[-1]
+    assert "private" not in (tmp_path / LEDGER).read_text()
+    assert final["usage"] == {"input": None, "cached": None, "output": 3}
+    assert final["requestedModel"] is final["effectiveModel"] is final["effectiveEffort"] is None
+
+    runtime.result = RunResult(0, usage={"note": "private"})
+    assert run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), runtime).status
+    assert rows(tmp_path)[-1]["usage"] is None
+
+
+def test_runtime_without_a_model_attribute_still_runs(tmp_path):
+    class Bare(Diagnostics):
+        def run(self, prompt, workdir, timeout, effort=None):
+            return RunResult(0)
+
+    (tmp_path / "active").touch()
+    outcome = run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), Bare())
+    assert outcome.status == "completed" and rows(tmp_path)[-1]["requestedModel"] is None
+
+
+def refuse(*args):
+    raise PermissionError("ledger")
+
+
+def test_unwritable_ledger_stops_before_the_start_is_counted_or_a_model_is_called(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "active").touch()
+    runtime = FakeRuntime()
+    monkeypatch.setattr(cycle, "append", refuse)
+    for _ in range(4):
+        with pytest.raises(PermissionError):
+            run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), runtime)
+    assert not runtime.calls and not (tmp_path / "cycle.json").exists()
+    monkeypatch.undo()
+    assert run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), runtime).lane
+
+
+@pytest.mark.parametrize("message", ["429 quota", "401 Unauthorized"])
+def test_ledger_failure_after_the_run_keeps_pause_suspension_and_heartbeat(
+    tmp_path, monkeypatch, message
+):
+    (tmp_path / "active").touch()
+    writes = []
+
+    def second_fails(directory, record):
+        writes.append(record)
+        if len(writes) == 2:
+            refuse()
+
+    monkeypatch.setattr(cycle, "append", second_fails)
+    runtime = FakeRuntime(RunResult(1, stderr=message))
+    with pytest.raises(PermissionError):
+        run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), runtime, lambda: NOW)
+    beat = json.loads((tmp_path / "heartbeat.json").read_text())["outcome"]
+    assert beat["status"] == "failed"
+    monkeypatch.undo()
+    again = run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), runtime, lambda: NOW)
+    assert again.status == ("paused" if "429" in message else "suspended")
+    assert len(runtime.calls) == 1
+
+
+def test_ledger_failure_does_not_hide_the_crash_of_the_run(tmp_path, monkeypatch):
+    (tmp_path / "active").touch()
+    writes = []
+
+    def second_fails(directory, record):
+        writes.append(record)
+        if len(writes) == 2:
+            refuse()
+
+    def crash(lane, workdir):
+        raise RuntimeError("original")
+
+    monkeypatch.setattr(cycle, "append", second_fails)
+    with pytest.raises(RuntimeError, match="original"):
+        run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), FakeRuntime(), perform=crash)
+    assert writes[1].failure == FailureClass.OTHER
+
+
+def test_row_cut_short_does_not_swallow_the_next_one(tmp_path):
+    (tmp_path / LEDGER).write_bytes(b'{"id":"torn","la')
+    append(tmp_path, RunRecord("next", Lane.REPLIES, NOW, RunStatus.RUNNING))
+    append(tmp_path, RunRecord("last", Lane.REPLIES, NOW, RunStatus.RUNNING))
+    report = read_usage(tmp_path)
+    assert [run["id"] for run in report["runs"]] == ["last", "next"]
+    assert report["anomalies"] == [{"type": "unreadable", "line": 1}]
+    assert (tmp_path / LEDGER).read_bytes().count(b"\n") == 3
+
+
+def test_conflict_winner_ignores_unknown_keys_and_invalid_values(tmp_path):
+    junk = dict(BASE, usage=None, a=1, b=2, c=3, d=4, e=5, f=6)
+    invalid = dict(BASE, usage=None, status="zzz", finishedAt="garbage", requestedModel="x y")
+    unfinished = dict(BASE, finishedAt=None, usage={"input": 999, "cached": 0, "output": 0})
+    started = dict(BASE, status="running", finishedAt=None, usage=None)
+    for other in (junk, invalid):
+        for copies in ((BASE, other), (other, BASE)):
+            (run,) = read_usage(ledger(tmp_path, *copies))["runs"]
+            assert (run["status"], run["netInput"]) == ("completed", 25)
+    report = read_usage(ledger(tmp_path, started, unfinished))
+    assert [a["type"] for a in report["anomalies"]] == ["conflict"]
+
+
+def test_hostile_lines_are_anomalies_not_crashes(tmp_path):
+    huge = '{"id":"h","lane":"replies","startedAt":"2026-12-11T08:00:00Z","usage":{"input":%s}}'
+    directory = ledger(tmp_path, "[" * 200_000, huge % ("9" * 5000), huge % ("9" * 20), BASE)
+    (directory / LEDGER).write_bytes(
+        b"\xef\xbb\xbf" + (directory / LEDGER).read_bytes().replace(b"\n", b"\r\n") + b"\xff\n"
+    )
+    report = read_usage(directory)
+    json.dumps(report)
+    # Both started at the same instant, so the ID orders them.
+    assert [run["id"] for run in report["runs"]] == ["a", "h"]
+    assert report["runs"][1]["input"] is None and report["total"]["netInput"] == 25
+    assert report["anomalies"] == [
+        {"type": "unreadable", "line": 1},
+        {"type": "unreadable", "line": 2},
+        {"type": "unreadable", "line": 5},
+        {"type": "invalidTokens", "id": "h"},
+    ]
+
+
+def test_address_shaped_labels_do_not_pass_the_allowlist(tmp_path):
+    directory = ledger(
+        tmp_path,
+        dict(BASE, requestedModel="buyer@inbox.test", effectiveEffort="x" * 65),
+        dict(BASE, id="call:+39/333/1234567"),
+        dict(BASE, id="b", effectiveModel="provider/model-b[1m]"),
+    )
+    report = read_usage(directory)
+    assert "inbox.test" not in json.dumps(report) and "333" not in json.dumps(report)
+    assert [run["id"] for run in report["runs"]] == ["a", "b"]
+    assert report["runs"][1]["effectiveModel"] == "provider/model-b[1m]"
+    assert {a["type"] for a in report["anomalies"]} == {"invalidField", "missingId"}

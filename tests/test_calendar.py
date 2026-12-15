@@ -173,3 +173,23 @@ def test_working_minutes_reject_reversed_or_naive_instants():
         ITALY.working_minutes(at("2026-12-10T10:00+01:00"), at("2026-12-10T09:00+01:00"))
     with pytest.raises(ValueError):
         ITALY.working_minutes(datetime(2026, 12, 10, 9), at("2026-12-10T10:00+01:00"))
+
+
+def test_working_minutes_order_instants_not_wall_clocks_in_the_repeated_hour():
+    # 02:50 summer time comes before 02:10 standard time on 25 October 2026.
+    start, end = at("2026-10-25T00:50:00+00:00"), at("2026-10-25T01:10:00+00:00")
+    assert ITALY.working_minutes(start, end) == 0
+    rome = ZoneInfo("Europe/Rome")
+    assert ITALY.working_minutes(start.astimezone(rome), end.astimezone(rome)) == 0
+    night = BusinessCalendar(
+        tz=rome,
+        workdays=frozenset({6}),
+        national=(),
+        closures_yearly=frozenset(),
+        closures_once=frozenset(),
+        window=SendWindow(time(0), time(4)),
+    )
+    assert night.working_minutes(start.astimezone(rome), end.astimezone(rome)) == 20
+    assert night.working_minutes(at("2026-10-24T22:00+00:00"), at("2026-10-25T12:00+00:00")) == 300
+    with pytest.raises(ValueError):
+        ITALY.working_minutes(end.astimezone(rome), start.astimezone(rome))

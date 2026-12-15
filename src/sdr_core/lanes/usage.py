@@ -17,7 +17,9 @@ from .queue import Lane
 LEDGER = "runs.jsonl"
 UNKNOWN = "(unknown)"
 COUNTERS = ("input", "cached", "output", "netInput")
-_LABEL = re.compile(r"[\w.:/\[\]@+-]{1,120}", re.ASCII)
+# Identifiers only: no spaces and no address characters, so free text cannot pass.
+_LABEL = re.compile(r"[\w.:/\[\]-]{1,64}", re.ASCII)
+LABELS = ("requestedModel", "effectiveModel", "effectiveEffort")
 
 
 class RunStatus(StrEnum):
@@ -43,11 +45,31 @@ class RunRecord:
     usage: Usage | None = None
 
 
+def label(value: object) -> str | None:
+    """A model or effort name as an identifier, otherwise None."""
+    return value if isinstance(value, str) and _LABEL.fullmatch(value) else None
+
+
+def reported(value: object) -> Usage | None:
+    """Counters a runtime reported, with anything that is not a count dropped."""
+    if not isinstance(value, Usage):
+        return None
+    return Usage(count(value.input), count(value.cached), count(value.output))
+
+
 def append(directory: Path, record: RunRecord) -> None:
     """The caller holds the cycle lock, so rows never interleave."""
-    handle = os.open(directory / LEDGER, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with open(handle, "a", encoding="utf-8") as out:
-        out.write(json.dumps(encode(record)) + "\n")
+    path = directory / LEDGER
+    line = json.dumps(encode(record)).encode() + b"\n"
+    torn = False
+    if path.exists() and path.stat().st_size:
+        with path.open("rb") as existing:
+            existing.seek(-1, os.SEEK_END)
+            torn = existing.read(1) != b"\n"
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    with open(os.open(path, flags, 0o600), "ab") as out:
+        # A row cut short by a crash must not swallow the next one.
+        out.write(b"\n" + line if torn else line)
 
 
 def instant(value: object) -> datetime | None:
@@ -61,11 +83,25 @@ def instant(value: object) -> datetime | None:
     return stamp if stamp.utcoffset() is not None else None
 
 
-def _weight(row: dict) -> tuple[bool, bool, int]:
+def _concluded(row: dict) -> bool:
+    status = row.get("status")
+    final = isinstance(status, str) and status in set(RunStatus) - {RunStatus.RUNNING}
+    return final and instant(row.get("finishedAt")) is not None
+
+
+def _weight(row: dict) -> tuple[bool, int]:
+    """Concluded first, then the number of valid known fields. Anything else weighs nothing."""
     usage = row.get("usage")
-    counters = usage.values() if isinstance(usage, dict) else ()
-    known = sum(value is not None for value in (*row.values(), *counters))
-    return row.get("status") != RunStatus.RUNNING, row.get("finishedAt") is not None, known
+    counters = [count(usage.get(name)) for name in COUNTERS[:3]] if isinstance(usage, dict) else []
+    known = [
+        *(instant(row.get(key)) for key in ("startedAt", "finishedAt")),
+        *(
+            (isinstance(row.get(key), str) and row[key] in set(kind)) or None
+            for key, kind in (("lane", Lane), ("status", RunStatus), ("failure", FailureClass))
+        ),
+        *(label(row.get(key)) for key in LABELS),
+    ]
+    return _concluded(row), sum(value is not None for value in (*known, *counters))
 
 
 def _concludes(first: dict, second: dict) -> bool:
@@ -73,7 +109,8 @@ def _concludes(first: dict, second: dict) -> bool:
     return (
         first.get("status") == RunStatus.RUNNING
         and first.get("finishedAt") is None
-        and second.get("status") != RunStatus.RUNNING
+        and first.get("usage") is None
+        and _concluded(second)
         and all(first.get(k) == second.get(k) for k in ("lane", "startedAt", "requestedModel"))
     )
 
@@ -105,9 +142,7 @@ def _public(row: dict, started: datetime, anomalies: list[JsonObject]) -> JsonOb
         value = row.get(key)
         if value is None:
             return None
-        if isinstance(value, str) and (
-            value in set(allowed) if allowed else _LABEL.fullmatch(value)
-        ):
+        if isinstance(value, str) and (value in set(allowed) if allowed else label(value)):
             return value
         anomalies.append({"type": "invalidField", "id": run_id, "field": key})
         return None
@@ -162,21 +197,22 @@ def read_usage(
     if start is not None and end is not None and start >= end:
         raise ValueError("--to must be later than --from")
     path = directory / LEDGER
-    text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    text = path.read_text(encoding="utf-8-sig", errors="replace") if path.exists() else ""
     anomalies: list[JsonObject] = []
     chosen: dict[str, tuple[dict, int]] = {}
-    for number, line in enumerate(text.splitlines(), 1):
+    # Split on the row delimiter only, so line numbers match the file.
+    for number, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             row = None
         if not isinstance(row, dict):
             anomalies.append({"type": "unreadable", "line": number})
             continue
         run_id = row.get("id")
-        if not isinstance(run_id, str) or not _LABEL.fullmatch(run_id):
+        if label(run_id) is None:
             anomalies.append({"type": "missingId", "line": number})
             continue
         if run_id not in chosen:

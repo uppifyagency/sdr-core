@@ -107,8 +107,9 @@ proposed command against the lane's allowlist before applying it.
 
 A result also carries `usage` (input, cached and output tokens) and the
 `model` and `effort` that served the call, each `None` when the runtime does
-not report it. A custom runtime exposes the requested `model` as an attribute
-and returns `usage` with `input` including `cached`.
+not report it. A custom runtime may expose the requested `model` as an
+attribute and returns `usage` with `input` including `cached`. The run ledger
+keeps counts and identifier-shaped names only, and drops anything else.
 
 ## Inspect a schedule before registering it
 

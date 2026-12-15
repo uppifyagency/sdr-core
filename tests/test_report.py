@@ -190,6 +190,9 @@ def test_response_minutes_count_working_time_and_open_replies_accrue():
     }
     later = anonymous_metrics(crm, observed + timedelta(days=1))["responseMinutes"]
     assert (later["pending"], later["max"]) == (1, 15 + 600)
+    again = _reply_at(crm, "private-again", observed - timedelta(minutes=5))
+    twice = anonymous_metrics(again, observed)["responseMinutes"]
+    assert (twice["count"], twice["pending"], twice["min"]) == (2, 1, 5)
     reviewed = replace(crm, reviewed=(MessageId("private-open"),))
     assert anonymous_metrics(reviewed, observed)["responseMinutes"]["count"] == 1
     without_rules = replace(crm, policy=None)

@@ -22,8 +22,8 @@ class FailureClass(StrEnum):
 
 
 def count(value: object) -> int | None:
-    """A token counter as reported, or None. Booleans and negatives are not counts."""
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    """A token counter as reported, or None. Booleans, negatives and absurd sizes are not counts."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 10**15:
         return None
     return value
 
@@ -57,8 +57,6 @@ class RunResult:
 
 
 class ModelRuntime(Protocol):
-    model: str | None  # as requested by the operator
-
     def run(
         self, prompt: str, workdir: Path, timeout: timedelta, effort: str | None
     ) -> RunResult: ...

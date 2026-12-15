@@ -13,10 +13,12 @@ def _parse(result: RunResult) -> RunResult:
     The events name neither the model nor the reasoning effort that served the call.
     """
     answer, failure, usage, done = "", None, None, False
-    for line in result.stdout.splitlines():
+    terminal = None
+    # Split on the JSONL delimiter only. An answer may hold other Unicode line breaks.
+    for line in result.stdout.split("\n"):
         try:
             event = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(event, dict):
             continue
@@ -34,9 +36,11 @@ def _parse(result: RunResult) -> RunResult:
                     count(counts.get("output_tokens")),
                 )
         elif kind == "turn.failed" and isinstance(event.get("error"), dict):
-            failure = event["error"].get("message")
-        elif kind == "error":
-            failure = event.get("message")
+            terminal = event["error"].get("message")
+        elif kind == "error" and isinstance(event.get("message"), str):
+            failure = event["message"]
+    if isinstance(terminal, str) and terminal.strip():
+        failure = terminal
     if not result.returncode and done:
         return RunResult(0, answer, result.stderr, usage)
     # With --json the terminal error is an event. Standard error only carries client logs.

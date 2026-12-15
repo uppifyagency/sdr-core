@@ -184,6 +184,11 @@ def anonymous_metrics(crm: CrmState, now: datetime) -> JsonObject:
     minutes = []
     pending = 0
     inbound = Counter()
+    latest: dict[ProspectId, datetime] = {}
+    for message, category in _inbound(crm):
+        if category == Category.REPLY and len(message.prospect_ids) == 1:
+            pid = message.prospect_ids[0]
+            latest[pid] = max(latest.get(pid, message.at), message.at)
     for message, category in _inbound(crm):
         inbound[category.value] += 1
         if category != Category.REPLY or len(message.prospect_ids) != 1:
@@ -201,6 +206,7 @@ def anonymous_metrics(crm: CrmState, now: datetime) -> JsonObject:
             minutes.append(round(calendar.working_minutes(at, history[index])))
         elif (
             message.id not in crm.reviewed
+            and message.at == latest[pid]
             and at <= now
             and (deal is None or (deal.reply_to == message.id and deal.next_action is not None))
         ):

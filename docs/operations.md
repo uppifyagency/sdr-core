@@ -44,6 +44,12 @@ Identical copies of a row count once. The start row and the final row of one run
 normal history. Any other pair of different rows with one ID is a `conflict`: the concluded
 row with more known fields wins, and the anomaly names both lines. The reader copies an
 allowlist of fields and drops everything else, so appended or merged files cannot leak text.
+Model and effort names must look like identifiers (letters, digits and `._:/[]-`, at most 64
+characters). Anything else becomes `null` with an `invalidField` anomaly.
+
+The ledger is written last. If the final row cannot be written, `sdr run` exits with an
+error after the quota pause, the suspension and the heartbeat are already saved. If the
+start row cannot be written, the run stops before it calls a model.
 
 | Runtime | Tokens | Effective model | Effective effort |
 | --- | --- | --- | --- |

@@ -230,8 +230,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     deferred = {"firstContact": defaultdict(list), "followUp": defaultdict(list)}
 
     def defer(kind, reason, pid):
-        if pid not in deferred[kind][reason.value]:
-            deferred[kind][reason.value].append(pid)
+        deferred[kind][reason.value].append(pid)
 
     follows = []
     for to, view in sequence.sequences(crm).items():
@@ -244,6 +243,13 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             or to in busy
             or to not in {c.email for c in crm.prospects[pid].contacts}
         ):
+            continue
+        try:
+            activity.check_recipient(crm, owners, pid, to)
+        except CommandRejected:
+            continue
+        if work.requalify_pending(crm, pid):
+            defer("followUp", research.Hold.REQUALIFY, pid)
             continue
         try:
             activity.check_step(crm, rules, owners, pid, to, view.next_step, now)

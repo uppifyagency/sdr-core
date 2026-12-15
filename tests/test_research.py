@@ -161,6 +161,18 @@ def test_record_dossier_preserves_prior_state_and_separates_policy_from_replay()
         ('hold_after = ["failed_attempt"]', 'hold_after = ["requalify"]', "hold_after"),
         ('hold_after = ["failed_attempt"]', "hold_after = 1", "hold_after"),
         ("[follow_up]", "[follow_up]\nthreshold = 5", "follow_up.threshold"),
+        ('rooms = ["seen"]', 'rooms = ["seen", "seen"]', "first_contact.require.rooms"),
+        ('["failed_attempt"]', '["failed_attempt", "failed_attempt"]', "hold_after"),
+        (
+            'timing = ["unknown", "later"] }\n\n# Steps',
+            'timing = ["unknown", "later", "now"] }\n\n# Steps',
+            "first_contact.timing",
+        ),
+        (
+            'require = { access = ["decision_maker"] }',
+            'require = { access = ["generic"] }',
+            "follow_up.access",
+        ),
     ],
 )
 def test_invalid_policy(tmp_path, original, invalid, field):

@@ -160,6 +160,33 @@ def _gate(axes: Mapping[str, Axis], data: object, path: str, extra: frozenset[st
     return require, monitor
 
 
+def _open(axis: Axis, *gates: tuple[Levels, Levels]) -> set[str]:
+    """Levels of the axis that every given gate lets through."""
+    levels = set(axis.points) - axis.exclude.keys()
+    for require, monitor in gates:
+        levels &= set(require.get(axis.name, axis.points))
+        levels -= set(monitor.get(axis.name, ()))
+    return levels
+
+
+def _check_reachable(policy: DossierPolicy) -> None:
+    """Refuse rules under which no dossier could open a step."""
+    first = (policy.first_contact.require, policy.first_contact.monitor)
+    best = 0
+    for axis in policy.axes:
+        levels = _open(axis, first)
+        if not levels:
+            raise _invalid(f"first_contact.{axis.name}", "no level can open a first contact")
+        best += max(axis.points[level] for level in levels)
+        rule = policy.follow_up
+        if rule and not _open(axis, first, (rule.require, rule.monitor)):
+            raise _invalid(
+                f"follow_up.{axis.name}", "no level opens a first contact and its follow-ups"
+            )
+    if best < policy.b_from:
+        raise _invalid("first_contact.require", f"the best total is {best}, below b_from")
+
+
 def _follow_up(axes: Mapping[str, Axis], data: object) -> FollowUpRule:
     require, monitor = _gate(axes, data, "follow_up", frozenset({"hold_after"}))
     assert isinstance(data, dict)
@@ -199,7 +226,9 @@ def parse_dossier_policy(data: dict) -> DossierPolicy:
     named = {axis.name: axis for axis in axes}
     first = FirstContactRule(*_gate(named, data.get("first_contact", {}), "first_contact"))
     follow = _follow_up(named, data["follow_up"]) if "follow_up" in data else None
-    return DossierPolicy(timedelta(days=days), a, b, axes, first, follow)
+    policy = DossierPolicy(timedelta(days=days), a, b, axes, first, follow)
+    _check_reachable(policy)
+    return policy
 
 
 @dataclass(frozen=True)

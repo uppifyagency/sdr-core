@@ -146,6 +146,20 @@ def test_segment_progress_counts_each_prospect_once_without_addresses():
         idle_id: replace(lead, id=idle_id),
         other_id: replace(lead, id=other_id, segment=None),
     }
+    silent = replace(lead, id=ProspectId("private-silent"))
+    people[silent.id] = silent
+    unsent = MessageId("private-unsent")
+    crm = replace(
+        crm,
+        messages={
+            **crm.messages,
+            unsent: replace(crm.messages[REPLY], id=unsent, prospect_ids=(silent.id,)),
+        },
+        classifications={
+            **crm.classifications,
+            unsent: replace(crm.classifications[REPLY], message_id=unsent),
+        },
+    )
     lost = Deal.inbound(REPLY, NOW, PROFILE.calendar).close(
         NOW, DealStage.LOST, reason="budget", evidence="note"
     )
@@ -158,7 +172,7 @@ def test_segment_progress_counts_each_prospect_once_without_addresses():
     progress = report(crm, PROFILE, NOW)["commercialProgress"]
     assert progress == {
         "private-segment": {
-            "records": 3,
+            "records": 4,
             "contacted": 1,
             "conversations": 1,
             "deals": 2,

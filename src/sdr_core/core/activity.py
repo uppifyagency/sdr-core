@@ -166,26 +166,21 @@ def check_target(
 
 
 def _auto_replied(crm: CrmState, pid: ProspectId, to: EmailAddress) -> bool:
-    """An unreviewed automatic reply from this prospect, address or thread since step 1."""
+    """An unreviewed automatic reply linked to this prospect or from this address since step 1."""
     firsts = [
         o for o in crm.outbox.values() if o.to == to and o.purpose == SequenceStep(1) and o.receipt
     ]
     if not firsts:
         return False
     since = min(o.receipt.accepted_at for o in firsts)
-    threads = {o.thread_id for o in firsts} - {None}
     mailbox = suppression._mailbox(to)
     return any(
         msg.direction == Direction.INBOUND
         and msg.at >= since
         and msg.id in crm.classifications
         and crm.classifications[msg.id].category == Category.AUTO_REPLY
-        and (
-            pid in msg.prospect_ids
-            or suppression._mailbox(msg.sender) == mailbox
-            or msg.thread_id in threads
-        )
-        and not work.reviewed_after(crm, pid, msg.at)
+        and (pid in msg.prospect_ids or suppression._mailbox(msg.sender) == mailbox)
+        and not work.reviewed_after(crm, pid, max(msg.at, msg.received_at or msg.at))
         for msg in crm.messages.values()
     )
 

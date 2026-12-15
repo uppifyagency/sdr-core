@@ -23,6 +23,7 @@ from sdr_core.core.research import (
     FollowUp,
     Hold,
     Tier,
+    archive,
     first_contact,
     follow_up,
     parse_dossier_policy,
@@ -30,6 +31,7 @@ from sdr_core.core.research import (
 )
 from sdr_core.core.store import Store
 from sdr_core.lanes.queue import Lane, choose_lane, fingerprint, load_queue, summarize
+from sdr_core.profile import ProfileError
 
 AUTO = {"Auto-Submitted": "auto-replied"}
 LATER = "2027-02-05 10:05"
@@ -99,7 +101,7 @@ def test_wait_comes_before_missing_levels_and_after_exclusions(timing):
     assert follow_up(POLICY, excluded) == FollowUp.REVIEW
 
 
-def test_a_check_nobody_made_is_not_a_check_that_found_nothing():
+def test_a_check_nobody_made_is_not_a_check_that_found_nothing(tmp_path):
     extra = dict(description="Is the building listed?", points={"no": 0, "yes": 0})
     extra["exclude"] = {"yes": "the building is listed"}
     data = json.loads(RULES.document)["dossier"]
@@ -107,6 +109,8 @@ def test_a_check_nobody_made_is_not_a_check_that_found_nothing():
     policy = parse_dossier_policy(data)
     rating = score(policy, REGISTRY, BISTRO, BISTRO.dossier)
     assert rating.exclusions == () and rating.unchecked == ("axis 'listed': no valid choice",)
+    (stored,) = (archive(tmp_path, [(BISTRO, rating)]).parent / BISTRO.id).glob("*.json")
+    assert json.loads(stored.read_text())["exclusions"] == ["axis 'listed': no valid choice"]
     assert rating.tier == Tier.C
     assert outcome(BISTRO, policy) == FirstContact.RESEARCH
     assert follow_up(policy, BISTRO) == FollowUp.REVIEW
@@ -147,6 +151,14 @@ def test_a_profile_without_the_new_sections_keeps_its_earlier_decisions():
     assert outcome(lead(access="generic", timing="later"), plain) == FirstContact.REVIEW
     assert follow_up(plain, replace(BISTRO, dossier=None)) == FollowUp.CONTINUE
     assert POLICY.follow_up.hold_after == (Hold.FAILED_ATTEMPT,)
+
+
+def test_rules_that_no_dossier_could_satisfy_are_refused():
+    data = json.loads(RULES.document)["dossier"]
+    data["first_contact"]["require"] |= {"rooms": ["unclear"], "need": ["partial"]}
+    assert parse_dossier_policy(data | {"a_from": 9, "b_from": 8})
+    with pytest.raises(ProfileError, match="best total is 8, below b_from"):
+        parse_dossier_policy(data | {"a_from": 10, "b_from": 9})
 
 
 @pytest.mark.parametrize(
@@ -210,15 +222,21 @@ def fail_second(flow):
 
 
 def test_failed_attempt_holds_follow_ups_until_a_later_dossier():
-    flow = begun()
+    flow = Flow()
+    flow.buyer, other = flow.prospect(BUYER), flow.prospect("staff@other.example")
+    flow.send("first", flow.buyer, BUYER, 1, START)
+    flow.send("other", other, "staff@other.example", 1, "2027-02-01 10:30")
+    flow.sync(DUE)
     fail_second(flow)
     with pytest.raises(StepDeferred, match="failed_attempt"):
         flow.prepare("retry", flow.buyer, BUYER, 2, DUE)
-    assert queue(flow)["deferred"]["followUp"]["counts"] == {"failed_attempt": 1}
+    data = queue(flow)
+    assert data["deferred"]["followUp"]["counts"] == {"failed_attempt": 1}
+    assert [row["prospectId"] for row in data["followUps"]] == [other]
     study(flow, flow.buyer, DUE)  # same instant as the failure: not a later review
-    assert queue(flow)["followUps"] == []
+    assert [row["prospectId"] for row in queue(flow)["followUps"]] == [other]
     study(flow, flow.buyer, LATER)
-    assert queue(flow, LATER)["followUps"][0]["prospectId"] == flow.buyer
+    assert {row["prospectId"] for row in queue(flow, LATER)["followUps"]} == {flow.buyer, other}
     flow.prepare("retry", flow.buyer, BUYER, 2, LATER)
     assert flow.reserve("retry", LATER)["status"] == "sending"
 
@@ -231,19 +249,36 @@ def test_profile_without_the_hold_keeps_retrying_after_a_failure():
     assert queue(flow)["deferred"]["followUp"] == {"counts": {}, "sample": []}
 
 
-def test_automatic_reply_hold_is_opt_in_and_needs_a_related_later_message():
-    profile = rules(lambda dossier: dossier["follow_up"].update(hold_after=["auto_reply"]))
+AUTO_RULES = rules(lambda dossier: dossier["follow_up"].update(hold_after=["auto_reply"]))
+
+
+def answered_automatically(**message):
     flow = Flow()
-    flow.run("configure_operations", encode(profile), "2027-01-04 08:00")
+    flow.run("configure_operations", encode(AUTO_RULES), "2027-01-04 08:00")
     flow.buyer = flow.prospect(BUYER)
+    flow.research(flow.buyer, "2027-01-28 10:00")
     ingest(flow, "early", headers=AUTO, when="2027-01-29 10:00", threadId="older")
     flow.send("first", flow.buyer, BUYER, 1, START)
     ingest(flow, "elsewhere", "desk@else.example", headers=AUTO, threadId="other", inReplyTo=None)
     flow.sync(DUE)
     flow.prepare("second", flow.buyer, BUYER, 2, DUE)
     assert queue(flow)["followUps"][0]["preparedId"] == "second"
-    assert ingest(flow, "away", headers=AUTO, threadId=THREAD)["category"] == "auto_reply"
+    assert ingest(flow, "away", headers=AUTO, **message)["category"] == "auto_reply"
     flow.sync(DUE)
+    return flow
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        pytest.param(dict(threadId=THREAD), id="same thread"),
+        pytest.param(dict(sender="buyer+away@acme.example", inReplyTo=None), id="alias"),
+        pytest.param(dict(sender="desk@acme-group.example", threadId=THREAD), id="thread only"),
+    ],
+)
+def test_automatic_reply_hold_is_opt_in_and_needs_a_related_later_message(message):
+    """An automatic mail before the first send, or from elsewhere after it, holds nothing."""
+    flow = answered_automatically(**message)
     with pytest.raises(StepDeferred, match="auto_reply"):
         flow.reserve("second", DUE)
     assert queue(flow)["deferred"]["followUp"]["counts"] == {"auto_reply": 1}
@@ -251,6 +286,20 @@ def test_automatic_reply_hold_is_opt_in_and_needs_a_related_later_message():
     flow.sync(LATER)
     flow.prepare("third", flow.buyer, BUYER, 2, LATER)
     assert flow.reserve("third", LATER)["status"] == "sending"
+
+
+def test_a_dossier_older_than_the_ingestion_does_not_lift_the_automatic_reply_hold():
+    flow = Flow()
+    flow.run("configure_operations", encode(AUTO_RULES), "2027-01-04 08:00")
+    flow.buyer = flow.prospect(BUYER)
+    flow.send("first", flow.buyer, BUYER, 1, START)
+    study(flow, flow.buyer, "2027-02-03 10:00")
+    ingest(flow, "away", headers=AUTO, threadId=THREAD, at=local("2027-02-02 10:00").isoformat())
+    flow.sync(DUE)
+    assert flow.crm.messages["away"].received_at == local(DUE)
+    assert queue(flow)["deferred"]["followUp"]["counts"] == {"auto_reply": 1}
+    with pytest.raises(StepDeferred, match="auto_reply"):
+        flow.prepare("second", flow.buyer, BUYER, 2, DUE)
 
 
 def test_a_held_prospect_can_still_be_answered():
@@ -297,6 +346,40 @@ def test_expiry_alone_does_not_reopen_a_requalification_parking():
     study(flow, flow.buyer, months)
     assert queue(flow, months)["newContacts"][0]["prospectId"] == flow.buyer
     assert flow.prepare("draft", flow.buyer, BUYER, 1, months)["status"] == "ready"
+
+
+def test_requalification_stays_visible_while_its_date_still_runs():
+    flow = begun()
+    new = flow.prospect("new@fresh.example")
+    flow.research(new, DUE)
+    parks = [
+        dict(prospectId=pid, reason="Imported", until="2027-03-01", requalify=True)
+        for pid in (flow.buyer, new)
+    ]
+    flow.run("park_batch", dict(parks=parks), LATER)
+    data = queue(flow, LATER)
+    assert data["followUps"] == [] and data["newContacts"] == [] and data["toResearch"] == []
+    assert data["deferred"]["followUp"]["counts"] == {"requalify": 1}
+    assert data["deferred"]["firstContact"]["counts"] == {"requalify": 1}
+    plain = [park | {"requalify": False, "reason": "On leave"} for park in parks]
+    study(flow, flow.buyer, "2027-02-05 10:06")
+    study(flow, new, "2027-02-05 10:06")
+    flow.run("park_batch", dict(parks=plain), "2027-02-05 10:07")
+    data = queue(flow, "2027-02-05 10:07")
+    assert data["followUps"] == [] and data["newContacts"] == []
+    assert data["deferred"]["followUp"]["counts"] == {}
+    assert data["deferred"]["firstContact"]["counts"] == {}
+
+
+def test_requalification_hides_an_unimported_first_send_from_the_history_review():
+    flow = Flow()
+    pid = flow.prospect(BUYER)
+    sent = dict(direction="outbound", to=[BUYER], threadId=THREAD, when=START, inReplyTo=None)
+    ingest(flow, "manual", RULES.profile.mailboxes.send, **sent)
+    assert [row["prospectId"] for row in queue(flow)["historicalFollowUps"]] == [pid]
+    day = local(DUE).date().isoformat()
+    flow.run("park", dict(prospectId=pid, reason="Imported", until=day, requalify=True), DUE)
+    assert queue(flow)["historicalFollowUps"] == []
 
 
 def test_requalification_needs_a_complete_dossier_strictly_after_the_parking():

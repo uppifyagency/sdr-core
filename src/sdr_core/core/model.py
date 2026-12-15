@@ -215,6 +215,8 @@ class Message:
     cc: tuple[EmailAddress, ...] = ()
     thread_id: ThreadId | None = None
     prospect_ids: tuple[ProspectId, ...] = ()
+    # When the CRM learned of it. `at` is the mail date, which can be days earlier.
+    received_at: datetime | None = None
 
 
 @dataclass(frozen=True)

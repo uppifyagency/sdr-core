@@ -1,4 +1,5 @@
 import dataclasses
+import hashlib
 import json
 from datetime import date, datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ from sdr_core.core.model import (
     Message,
     MessageId,
     SendingPolicy,
+    SourceKey,
     Stage,
     ThreadId,
 )
@@ -223,6 +225,49 @@ def test_prepare_is_idempotent_on_the_outreach_id(flow):
     assert flow.prepare("O-2", flow.buyer, BUYER, 2, "2027-02-05 11:00") == first
     with pytest.raises(CommandRejected, match="different content"):
         flow.prepare("O-2", flow.buyer, BUYER, 2, "2027-02-05 11:00", body="Other body")
+
+
+@pytest.mark.parametrize("with_null_keys", [False, True])
+def test_ready_draft_keeps_its_approved_context_across_prospect_formats(flow, with_null_keys):
+    when = "2027-02-05 10:00"
+    pid = flow.buyer
+    flow.sync(when)
+    first = flow.prepare("O-2", pid, BUYER, 2, when)
+    record = encode(flow.crm.prospects[pid])
+    if not with_null_keys:
+        del record["city"], record["sourceKey"]
+    data = json.dumps([record, encode(flow.crm.deals.get(pid))], sort_keys=True)
+    approved = hashlib.sha256(data.encode()).hexdigest()
+    item = flow.crm.outbox["O-2"]
+    if with_null_keys:
+        item = dataclasses.replace(item, context_digest=approved)
+        flow.crm = dataclasses.replace(flow.crm, outbox={**flow.crm.outbox, item.id: item})
+    assert item.context_digest == approved
+    assert flow.prepare("O-2", pid, BUYER, 2, when) == first
+    assert flow.reserve("O-2", when)["status"] == "sending"
+    assert flow.crm.outbox["O-2"].context_digest == approved
+
+
+@pytest.mark.parametrize(
+    "field, before, after",
+    [
+        ("city", None, "Rome"),
+        ("city", "Rome", "Paris"),
+        ("source_key", None, SourceKey("source-1")),
+        ("source_key", SourceKey("source-1"), SourceKey("source-2")),
+    ],
+)
+def test_new_source_details_invalidate_a_ready_draft(flow, field, before, after):
+    when = "2027-02-05 10:00"
+    pid = flow.buyer
+    initial = dataclasses.replace(flow.crm.prospects[pid], **{field: before})
+    flow.crm = dataclasses.replace(flow.crm, prospects={pid: initial})
+    flow.sync(when)
+    flow.prepare("O-2", pid, BUYER, 2, when)
+    changed = dataclasses.replace(initial, **{field: after})
+    flow.crm = dataclasses.replace(flow.crm, prospects={pid: changed})
+    with pytest.raises(CommandRejected, match="changed since preparation"):
+        flow.reserve("O-2", when)
 
 
 def test_a_reply_stops_the_sequence(flow):

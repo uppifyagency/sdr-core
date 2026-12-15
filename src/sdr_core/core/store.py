@@ -6,7 +6,7 @@ import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO
@@ -24,6 +24,24 @@ class Snapshot:
     updated_at: datetime | None = None
     crm: CrmState = field(default_factory=CrmState)
     ledger: Ledger = field(default_factory=dict)
+
+
+def _restore_received_at(snapshot: Snapshot) -> Snapshot:
+    """Older snapshots lack the time the CRM first saw each message."""
+    if all(message.received_at is not None for message in snapshot.crm.messages.values()):
+        return snapshot
+
+    messages = dict(snapshot.crm.messages)
+    # As in rebuild, the first accepted ingest wins even if a duplicate has an earlier clock.
+    for entry in sorted(snapshot.ledger.values(), key=lambda entry: entry.revision):
+        command = entry.command
+        if command.type != "ingest_message":
+            continue
+        key = command.payload.get("id")
+        message = messages.get(key) if isinstance(key, str) else None
+        if message is not None and message.received_at is None:
+            messages[message.id] = replace(message, received_at=command.at)
+    return replace(snapshot, crm=replace(snapshot.crm, messages=messages))
 
 
 @dataclass(frozen=True)
@@ -87,7 +105,7 @@ class Store:
             document = json.loads(raw)
             if not isinstance(document, dict) or document.pop("schemaVersion", None) != 1:
                 raise ValueError(f"schemaVersion must be {SCHEMA_VERSION}")
-            return decode(Snapshot, document)
+            return _restore_received_at(decode(Snapshot, document))
         except ValueError as error:
             raise StoreCorrupt(f"{self.path} is unreadable: {error}") from None
 

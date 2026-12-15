@@ -29,7 +29,7 @@ from sdr_core.core.research import (
     parse_dossier_policy,
     score,
 )
-from sdr_core.core.store import Store
+from sdr_core.core.store import Snapshot, Store
 from sdr_core.lanes.queue import Lane, choose_lane, fingerprint, load_queue, summarize
 from sdr_core.profile import ProfileError
 
@@ -288,7 +288,10 @@ def test_automatic_reply_hold_is_opt_in_and_needs_a_related_later_message(messag
     assert flow.reserve("third", LATER)["status"] == "sending"
 
 
-def test_a_dossier_older_than_the_ingestion_does_not_lift_the_automatic_reply_hold():
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_dossier_older_than_the_ingestion_does_not_lift_the_automatic_reply_hold(
+    tmp_path, legacy
+):
     flow = Flow()
     flow.run("configure_operations", encode(AUTO_RULES), "2027-01-04 08:00")
     flow.buyer = flow.prospect(BUYER)
@@ -296,10 +299,46 @@ def test_a_dossier_older_than_the_ingestion_does_not_lift_the_automatic_reply_ho
     study(flow, flow.buyer, "2027-02-03 10:00")
     ingest(flow, "away", headers=AUTO, threadId=THREAD, at=local("2027-02-02 10:00").isoformat())
     flow.sync(DUE)
+    if legacy:
+        # A later observation under a new command ID must not replace the first ingest.
+        ingest(flow, "away", headers=AUTO, threadId=THREAD, when="2027-02-02 10:00")
+        snapshot = Snapshot(flow.revision, crm=flow.crm, ledger=dict(reversed(flow.ledger.items())))
+        document = encode(snapshot) | {"schemaVersion": 1}
+        del document["crm"]["messages"]["away"]["receivedAt"]
+        store = Store(tmp_path)
+        store.path.write_text(json.dumps(document))
+        loaded = store.read()
+        assert loaded.ledger == flow.ledger
+        assert json.loads(store.path.read_text()) == document
+        flow.crm = loaded.crm
     assert flow.crm.messages["away"].received_at == local(DUE)
     assert queue(flow)["deferred"]["followUp"]["counts"] == {"auto_reply": 1}
     with pytest.raises(StepDeferred, match="auto_reply"):
         flow.prepare("second", flow.buyer, BUYER, 2, DUE)
+    study(flow, flow.buyer, LATER)
+    flow.sync(LATER)
+    flow.prepare("reviewed", flow.buyer, BUYER, 2, LATER)
+    assert queue(flow, LATER)["followUps"][0]["preparedId"] == "reviewed"
+    assert flow.reserve("reviewed", LATER)["status"] == "sending"
+
+
+def test_legacy_recovery_preserves_known_times_and_needs_a_matching_ingest(tmp_path):
+    flow = Flow()
+    ingest(flow, "known")
+    ingest(flow, "missing")
+    ingest(flow, "unmatched")
+    document = encode(Snapshot(flow.revision, crm=flow.crm, ledger=flow.ledger))
+    messages = document["crm"]["messages"]
+    messages["known"]["receivedAt"] = local(LATER).isoformat()
+    messages["missing"]["receivedAt"] = None
+    del messages["unmatched"]["receivedAt"]
+    document["ledger"].popitem()  # No evidence for the last message.
+    store = Store(tmp_path)
+    store.path.write_text(json.dumps(document | {"schemaVersion": 1}))
+    loaded = store.read().crm.messages
+    assert loaded["known"].received_at == local(LATER)
+    assert loaded["missing"].received_at == local(DUE)
+    assert loaded["unmatched"].received_at is None
 
 
 def test_a_held_prospect_can_still_be_answered():

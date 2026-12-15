@@ -17,6 +17,7 @@ from sdr_core.core.codec import JsonObject, encode
 from sdr_core.core.model import (
     CommandRejected,
     CrmState,
+    DecisionFact,
     Dossier,
     Prospect,
     ProspectId,
@@ -84,6 +85,12 @@ class FollowUpRule:
 
 
 @dataclass(frozen=True)
+class EvidencePolicy:
+    checks: Mapping[str, Levels]
+    reviews_per_day: int
+
+
+@dataclass(frozen=True)
 class DossierPolicy:
     max_age: timedelta
     a_from: int
@@ -92,6 +99,7 @@ class DossierPolicy:
     first_contact: FirstContactRule = FirstContactRule()
     # None keeps follow-ups ungated, as every profile adopted before this section existed.
     follow_up: FollowUpRule | None = None
+    evidence: EvidencePolicy | None = None
 
 
 def _invalid(field: str, message: str) -> ProfileError:
@@ -211,7 +219,19 @@ def load_dossier_policy(profile_dir: Path) -> DossierPolicy:
 
 
 def parse_dossier_policy(data: dict) -> DossierPolicy:
-    _keys(data, "", {"max_age_days", "a_from", "b_from", "axes", "first_contact", "follow_up"})
+    _keys(
+        data,
+        "",
+        {
+            "max_age_days",
+            "a_from",
+            "b_from",
+            "axes",
+            "first_contact",
+            "follow_up",
+            "decision_evidence",
+        },
+    )
     days, a, b = (data.get(key) for key in ("max_age_days", "a_from", "b_from"))
     if type(days) is not int or not 1 <= days <= 365:
         raise _invalid("max_age_days", "expected an integer from 1 to 365")
@@ -226,7 +246,30 @@ def parse_dossier_policy(data: dict) -> DossierPolicy:
     named = {axis.name: axis for axis in axes}
     first = FirstContactRule(*_gate(named, data.get("first_contact", {}), "first_contact"))
     follow = _follow_up(named, data["follow_up"]) if "follow_up" in data else None
-    policy = DossierPolicy(timedelta(days=days), a, b, axes, first, follow)
+    evidence = None
+    if "decision_evidence" in data:
+        table = data["decision_evidence"]
+        if not isinstance(table, dict):
+            raise _invalid("decision_evidence", "expected a table")
+        _keys(table, "decision_evidence.", {"checks", "reviews_per_day"})
+        limit = table.get("reviews_per_day", 60)
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise _invalid("decision_evidence.reviews_per_day", "expected 1 to 1000")
+        checks = table.get("checks")
+        if (
+            not isinstance(checks, dict)
+            or not 2 <= len(checks) <= 30
+            or any(not k.strip() for k in checks)
+        ):
+            raise _invalid("decision_evidence.checks", "expected 2 to 30 named checks")
+        evidence = EvidencePolicy(
+            {
+                key: _levels(named, value, f"decision_evidence.checks.{key}")
+                for key, value in checks.items()
+            },
+            limit,
+        )
+    policy = DossierPolicy(timedelta(days=days), a, b, axes, first, follow, evidence)
     _check_reachable(policy)
     return policy
 
@@ -236,6 +279,7 @@ class RecordDossier:
     prospect_id: ProspectId
     research: Research
     choices: Mapping[str, str]
+    evidence: Mapping[str, DecisionFact] = field(default_factory=dict)
 
 
 def _choice_errors(policy: DossierPolicy, choices: Mapping[str, str]) -> list[str]:
@@ -260,7 +304,16 @@ def record_dossier(
         raise CommandRejected(f"unknown prospect {payload.prospect_id!r}")
     if payload.research.notes is None:
         raise CommandRejected("research notes are required")
-    dossier = Dossier(payload.research, dict(payload.choices), at)
+    from sdr_core.core import evidence
+
+    dossier = Dossier(payload.research, dict(payload.choices), at, dict(payload.evidence))
+    if prospect.dossier_reviews and at <= prospect.dossier_reviews[-1].at:
+        raise CommandRejected("dossier must follow the latest review")
+    if crm.operations and crm.operations.dossier.evidence:
+        dossier = replace(dossier, identity=evidence.identity(prospect))
+        evidence.check_replacement(crm, prospect, dossier)
+    elif payload.evidence:
+        raise CommandRejected("decision evidence requires a configured policy")
     prospects = {**crm.prospects, prospect.id: replace(prospect, dossier=dossier)}
     return replace(crm, prospects=prospects), {
         "prospectId": str(prospect.id),
@@ -364,6 +417,12 @@ def first_contact(
     if reason := _research_needed(policy, prospect.dossier, now):
         return FirstContactDecision(FirstContact.RESEARCH, reason)
     assert prospect.dossier is not None
+    from sdr_core.core import evidence
+
+    if prospect.current_review:
+        return FirstContactDecision(FirstContact.RESEARCH, "a review requires a new dossier")
+    if policy.evidence and not evidence.supported(policy.evidence, prospect):
+        return FirstContactDecision(FirstContact.RESEARCH, "decision evidence required")
     choices = prospect.dossier.choices
     result = score(policy, registry, prospect, prospect.dossier)
     if result.exclusions:

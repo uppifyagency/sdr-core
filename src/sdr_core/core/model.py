@@ -186,12 +186,47 @@ class Research:
 
 
 @dataclass(frozen=True)
+class DecisionFact:
+    query: str
+    finding: str
+    source: str
+    confirmed: bool
+
+
+class ReviewOutcome(StrEnum):
+    REVISIT = "revisit"
+    EXCLUDE = "exclude"
+    OPPORTUNITY = "opportunity"
+
+
+@dataclass(frozen=True)
+class ReviewDossier:
+    prospect_id: ProspectId
+    name: str
+    dossier_at: datetime
+    previous_version: int
+    outcome: ReviewOutcome
+    facts: Mapping[str, DecisionFact]
+    next_action: str
+
+
+@dataclass(frozen=True)
+class DossierReview:
+    at: datetime
+    review: ReviewDossier
+
+
+@dataclass(frozen=True)
 class Dossier:
     """Observations only: the score is recomputed from the current policy whenever needed."""
 
     research: Research
     choices: Mapping[str, str]  # axis -> chosen level
     at: datetime
+    evidence: Mapping[str, DecisionFact] = field(
+        default_factory=dict, metadata={"omit_empty": True}
+    )
+    identity: str | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass(frozen=True)
@@ -207,6 +242,17 @@ class Prospect:
     dossier: Dossier | None = None
     city: str | None = None
     source_key: SourceKey | None = None
+    dossier_reviews: tuple[DossierReview, ...] = field(default=(), metadata={"omit_empty": True})
+
+    @property
+    def current_review(self) -> DossierReview | None:
+        if (
+            self.dossier_reviews
+            and self.dossier
+            and self.dossier_reviews[-1].review.dossier_at == self.dossier.at
+        ):
+            return self.dossier_reviews[-1]
+        return None
 
     def __post_init__(self) -> None:
         if not self.name.strip():

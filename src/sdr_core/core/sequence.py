@@ -327,15 +327,30 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
     return _save_ready(crm, outreach, at)
 
 
-def _context(crm: CrmState, pid: ProspectId) -> str:
+def _context(crm: CrmState, pid: ProspectId, approved: str | None = None) -> str:
     """Bind the copy to the record and the particular action that prompted it."""
-    data = encode((crm.prospects[pid], crm.deals.get(pid)))
-    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    prospect = crm.prospects[pid]
+    record = encode(prospect)
+    deal = encode(crm.deals.get(pid))
+
+    def digest() -> str:
+        return hashlib.sha256(json.dumps([record, deal], sort_keys=True).encode()).hexdigest()
+
+    if prospect.city is None and prospect.source_key is None:
+        # Some drafts were approved with both null keys. Keep that exact digest if it
+        # still matches the complete record, otherwise use the original wire format.
+        if approved is not None and approved == digest():
+            return approved
+        del record["city"], record["sourceKey"]
+    return digest()
 
 
 def _save_ready(crm: CrmState, outreach: Outreach, at: datetime):
-    outreach = dataclasses.replace(outreach, context_digest=_context(crm, outreach.prospect_id))
     existing = crm.outbox.get(outreach.id)
+    approved = existing.context_digest if existing else None
+    outreach = dataclasses.replace(
+        outreach, context_digest=_context(crm, outreach.prospect_id, approved)
+    )
     if existing is not None:
         if existing.status != OutreachStatus.READY:
             raise CommandRejected(f"outreach {existing.id} is {existing.status}, not ready")
@@ -534,7 +549,7 @@ def check_ready(crm: CrmState, item: Outreach, at: datetime, owners=None) -> Non
             raise CommandRejected("conversation changed since preparation")
     if (at - item.created_at).days > 7:
         raise CommandRejected("draft expired: review the conversation and prepare again")
-    if item.context_digest != _context(crm, pid):
+    if item.context_digest != _context(crm, pid, item.context_digest):
         raise CommandRejected("prospect or next action changed since preparation")
     content_policy.check_content(rules.profile, prospect, item, tuple(crm.outbox.values()))
 

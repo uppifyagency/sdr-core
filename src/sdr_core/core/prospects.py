@@ -64,9 +64,12 @@ def prospect_id_for(first: str) -> ProspectId:
     return ProspectId("P-" + hashlib.sha256(first.encode()).hexdigest()[:12].upper())
 
 
-def _check_market(crm: CrmState, payload: AddProspect) -> None:
+def admit_prospect(crm: CrmState, payload: AddProspect) -> None:
     """A new prospect of a segment must be in a country that segment serves. Countries are
-    ISO 3166-1 alpha-2 codes: a country name is refused, never translated."""
+    ISO 3166-1 alpha-2 codes: a country name is refused, never translated.
+
+    This runs when a command is first accepted, never on replay: a ledger written before
+    the rule, or under other rules, still rebuilds."""
     if crm.operations is None or payload.segment is None:
         return
     segment = crm.operations.registry.segments.get(payload.segment)
@@ -82,7 +85,6 @@ def _check_market(crm: CrmState, payload: AddProspect) -> None:
 def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[CrmState, JsonObject]:
     if not payload.contacts:
         raise CommandRejected("a prospect needs at least one contact")
-    _check_market(crm, payload)
     first = payload.contacts[0].email
     prospect_id = prospect_id_for(first)
     # An edit can release the original email without releasing the prospect's identity.
@@ -102,6 +104,14 @@ def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[Crm
     return _save(crm, prospect)
 
 
+def admit_edit(crm: CrmState, payload: EditProspect) -> None:
+    """An edit that changes segment or country meets the same rule as a new prospect.
+    Corrections to a record that predates the rule stay possible."""
+    current = crm.prospects.get(payload.prospect_id)
+    if current and (payload.segment, payload.country) != (current.segment, current.country):
+        admit_prospect(crm, payload)
+
+
 def edit_prospect(
     crm: CrmState, payload: EditProspect, at: datetime
 ) -> tuple[CrmState, JsonObject]:
@@ -110,9 +120,6 @@ def edit_prospect(
         raise CommandRejected(f"unknown prospect {payload.prospect_id}")
     if payload.source_key not in (None, current.source_key):
         raise CommandRejected("the source key of a prospect cannot change")
-    # Corrections to a record that predates the rule stay possible.
-    if (payload.segment, payload.country) != (current.segment, current.country):
-        _check_market(crm, payload)
     updated = replace(
         current,
         name=payload.name.strip(),

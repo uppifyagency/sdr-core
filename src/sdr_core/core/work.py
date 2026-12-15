@@ -10,7 +10,7 @@ from sdr_core.core.deals import DealStage
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.model import CommandRejected, CrmState, MessageId, Parked, ProspectId
 from sdr_core.core.operations_profile import OperationsProfile
-from sdr_core.core.prospects import AddProspect, add_prospect
+from sdr_core.core.prospects import AddProspect, add_prospect, admit_prospect
 
 
 def rules_of(crm: CrmState) -> OperationsProfile:
@@ -137,6 +137,11 @@ class RecordSourceLot:
 
     admissions: tuple[AddProspect, ...]
     block: prospecting.RecordProspecting
+
+
+def admit_source_lot(crm: CrmState, payload: RecordSourceLot) -> None:
+    for admission in payload.admissions:
+        admit_prospect(crm, admission)
 
 
 def record_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime):

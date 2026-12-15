@@ -9,9 +9,10 @@ import pytest
 
 from sdr_core.cli import main
 from sdr_core.core.codec import decode, encode
-from sdr_core.core.commands import Command, apply, rebuild
+from sdr_core.core.commands import HANDLERS, Command, apply, rebuild
 from sdr_core.core.model import CommandRejected, CrmState
 from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.core.prospects import prospect_id_for
 from sdr_core.core.store import Store
 from sdr_core.profile import ProfileError, parse_profile
 
@@ -77,6 +78,60 @@ def test_an_edit_may_still_correct_a_record_that_predates_the_rule():
     edit = {"prospectId": pid, "contacts": [{"email": "a@cafe.example"}]}
     flow.run("edit_prospect", **edit, name="Cafe Nouveau", segment="restaurants", country="FR")
     assert flow.crm.prospects[pid].name == "Cafe Nouveau"
+
+
+def test_commands_accepted_before_the_market_rule_still_rebuild(monkeypatch):
+    """A ledger holds what was accepted. A rule that arrives later refuses only new commands."""
+    cafe = {"name": "Cafe", "contacts": [{"email": "a@cafe.example"}]}
+    outside = {"segment": "restaurants", "country": "FR"}
+    block = {
+        "market": "italy",
+        "day": "2026-12-14",
+        "region": "Emilia-Romagna",
+        "prospectIds": ["P-4B4AB8C5E84A"],
+        "evidence": "Source request",
+        "requestId": "R-1",
+        "screening": {"admitted": 1},
+    }
+    lot = {
+        "admissions": [
+            {"name": "Bar", "contacts": [{"email": "b@bar.example"}], "sourceKey": "k1"} | outside
+        ],
+        "block": block,
+    }
+    old = Flow(CrmState())
+    old.run("configure_operations", **encode(RULES))
+    with monkeypatch.context() as before_the_rule:
+        for kind in ("add_prospect", "edit_prospect", "record_source_lot"):
+            handler = replace(HANDLERS[kind], admit=None)
+            before_the_rule.setitem(HANDLERS, kind, handler)
+        pid = old.add("a@cafe.example", **outside)["prospectId"]
+        moved = old.add("c@cafe.example", segment="restaurants", country="IT")["prospectId"]
+        old.run(
+            "edit_prospect",
+            prospectId=moved,
+            **cafe | {"contacts": [{"email": "c@cafe.example"}]},
+            **outside,
+        )
+        lot["block"]["prospectIds"] = [prospect_id_for("b@bar.example")]
+        old.run("record_source_lot", **lot)
+    assert [p.country for p in old.crm.prospects.values()] == ["FR", "FR", "FR"]
+    assert rebuild(old.ledger.values()) == old.crm
+
+    now = Flow(old.crm)
+    now.ledger = dict(old.ledger)
+    for kind, payload in [
+        ("add_prospect", {"name": "Cafe", "contacts": [{"email": "new@cafe.example"}]} | outside),
+        ("edit_prospect", {"prospectId": pid} | cafe | {"segment": "restaurants", "country": "ES"}),
+        ("record_source_lot", lot | {"block": block | {"requestId": "R-2"}}),
+    ]:
+        with pytest.raises(CommandRejected, match="outside the markets"):
+            now.run(kind, **payload)
+    assert now.crm == old.crm == rebuild(now.ledger.values())
+    # The accepted commands themselves replay with their recorded results.
+    for entry in old.ledger.values():
+        replayed = apply(now.crm, now.ledger, entry.command, 99)
+        assert replayed.replayed and replayed.result == entry.result and replayed.crm == old.crm
 
 
 def test_market_check_needs_the_configured_rules():

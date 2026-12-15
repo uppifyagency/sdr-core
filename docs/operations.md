@@ -4,6 +4,7 @@ Use a private data directory per installation. The examples below only read loca
 
 ```sh
 sdr queue --profile profiles/corvino-labs --data-dir .sdr-demo
+sdr queue --lane outreach --profile profiles/corvino-labs --data-dir .sdr-demo
 sdr report --profile profiles/corvino-labs --data-dir .sdr-demo
 sdr metrics --data-dir .sdr-demo
 ```
@@ -17,6 +18,31 @@ inside the send window, holidays excluded. A reply that waits over a weekend doe
 two days. `pending` counts customer replies that still wait for an answer. Each of them
 accrues until the moment of the readout. Without adopted rules there is no calendar, so no
 reply is measured.
+
+## Read one lane
+
+Use the full queue for scheduler input. A lane view keeps the same date, configuration,
+limits, window and mailbox freshness. Rows keep their original order and contents.
+
+- `--lane replies` includes replies, deal reminders and `uncertain`, the IDs of sends
+  still sending or with unknown outcomes. Reconcile these before retrying.
+- `--lane outreach` includes follow-ups, their history and pause flag, new contacts,
+  labels and the next send time.
+- `--lane research` includes research, prospecting blocks, demand, segments and
+  `deferred`. Those counts and samples are context only.
+
+Outreach and research see `repliesPending` instead of message and reminder rows.
+An agent reply or a due reminder sets it. Owner and closed rows do not.
+If a required field is missing, stop and inspect the producer.
+
+## During a model usage pause
+
+The heartbeat keeps `outcome.status` at `paused` and preserves `resumeAt`.
+Each cycle waits up to five seconds for a local queue read. Delivery uses stored
+data without syncing mail or reconciling sends. New mail will only appear after sync.
+A top-level `warning` of `work_pending` calls for checking agent replies, reminders
+and uncertain sends. `queue_unavailable` means the read failed or timed out.
+A successful read with none of these tasks omits the warning. No model runs.
 
 ## What did the runs spend?
 

@@ -145,14 +145,15 @@ class Delivery:
         return self.reconcile(key)
 
     def cycle(self, runtime: ModelRuntime) -> Outcome:
-        self.checked()
+        def local_queue():
+            return build_queue(self.checked().crm, self.rules, self.clock())
 
         def scan():
             self.sync()
             for row in self.checked().crm.outbox.values():
                 if row.status in OPEN:
                     self.reconcile(row.id)
-            return build_queue(self.checked().crm, self.rules, self.clock())
+            return local_queue()
 
         calls: list[RunResult] = []
 
@@ -216,5 +217,11 @@ class Delivery:
             return RunResult(0)
 
         return run_once(
-            self.store.directory, self.profile, scan, runtime, self.clock, perform=metered
+            self.store.directory,
+            self.profile,
+            scan,
+            runtime,
+            self.clock,
+            read_paused=local_queue,
+            perform=metered,
         )

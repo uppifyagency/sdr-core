@@ -61,7 +61,7 @@ These commands default to `--data-dir ~/.sdr` and, except for `metrics`,
 
 | Command | Result or required payload |
 | --- | --- |
-| `queue` | JSON snapshot of available work and sending limits. |
+| `queue [--lane LANE]` | Full JSON snapshot by default. Choose `replies`, `outreach` or `research` for one view. Missing required fields fail the command. |
 | `report` | Private daily report. Reading it does not mark it delivered. |
 | `metrics` | Aggregate metrics without a profile argument. |
 | `experiment` | Experiment ID, dimension and variants. |
@@ -82,6 +82,8 @@ ID for each change. See [daily operations](operations.md) for retry rules.
 `activate` and `suspend` take `--state-dir DIR` (default `~/.sdr`). Use the
 same directory as the manual simulation. Activation respects quota pauses.
 Suspension prevents future runs and cannot interrupt a running task.
+During a usage pause, check the top-level `warning` in `STATE_DIR/heartbeat.json`
+for pending work or a failed queue read. See [daily operations](operations.md).
 
 `run` selects at most one lane from a snapshot without dispatching mail.
 It accepts `--state-dir DIR`, `--queue FILE` (default `STATE_DIR/queue.json`)

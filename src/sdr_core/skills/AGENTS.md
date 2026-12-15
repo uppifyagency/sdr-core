@@ -58,8 +58,7 @@ Use the installation's data directory and profile. For `park`, `park-batch`, `up
 `resolve-non-commercial`, `experiment` and `record-report`, pass `--command-id` and a JSON
 object in `--payload`. Reuse the same id only when retrying the same action.
 
-1. **Read the queue** with `sdr queue`. It lists the work and says how many steps you may
-   send now (`sendableNow`).
+1. **Read the queue** with the command for your lane below. Check `sendableNow` before sending.
 2. **Replies** (`replies`) and deal reminders (`deals.reminders`) first, with the
    `handle-replies` skill. Work only on rows whose `state` is `agent`. Leave `owner`
    and `closed` rows alone. A suppression requires review before any reply.
@@ -81,19 +80,18 @@ Before you write to a prospect, read `context.md` and the `voice` skill.
 
 A scheduled run may give you one lane. Do only the steps of your lane:
 
-- `replies`: steps 1, 2 and 3.
-- `contacts` (scheduler name `outreach`): steps 1, 5 and 6. If any reply has state
-  `agent`, send nothing and end the run. The replies lane runs next.
-- `research`: steps 1, 4, 7 and 8. Send nothing.
+- `replies`: use `sdr queue --lane replies` for steps 1, 2 and 3.
+- `contacts` (scheduler name `outreach`): use `sdr queue --lane outreach` for steps 1, 5 and 6.
+  If `repliesPending` is true, send nothing and end the run. The replies lane runs next.
+- `research`: use `sdr queue --lane research` for steps 1, 4, 7 and 8. Send nothing.
 
-A run without a lane does every step.
+Only a run without a lane reads the full queue with `sdr queue` and does every step.
 
 ### Every send
 
 Prepare one step with `sdr prepare` and reserve it with `sdr reserve`. The CRM sends it and
 records the receipt. Then prepare the next one. A follow-up or a reply is never a new
-email: the CRM sends it in the thread of the message it answers. If `sdr queue` shows a
-send with an unknown outcome, leave it: the CRM checks the sent mail before it retries.
+email: the CRM sends it in the thread of the message it answers. If a send appears in `uncertain`, leave it: the CRM checks the sent mail before it retries.
 
 ## What goes to the owner
 

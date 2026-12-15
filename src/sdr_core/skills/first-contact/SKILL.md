@@ -8,8 +8,7 @@ description: Use to write a step of the sequence, from the first contact (step 1
 Read `context.md` and the `voice` skill first. For step 1, read only the research notes.
 
 Write only for the entries of `newContacts` and `followUps`. The CRM judges the dossier
-again when you prepare and when you reserve, so an older draft can be refused. Skip the
-prospects under `deferred`: they wait for new research, not for an email.
+again when you prepare and when you reserve, so an older draft can be refused. Deferred prospects stay in the research view until they qualify.
 
 ## Step 1
 
@@ -51,7 +50,7 @@ sequence with `sdr close-sequence` and the reason.
 ## Labels and experiments
 
 Each step 1 carries labels that describe the email you wrote. The allowed values are in
-`sdr queue` under `labels`. Choose them after you reread the email. If the entry has
+`sdr queue --lane outreach` under `labels`. Choose them after you reread the email. If the entry has
 `arms`, follow each arm's `rule` and pass its label. See
 [the experiments guide](references/experiments.md).
 

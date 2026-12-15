@@ -59,6 +59,9 @@ class QueueSummary(Protocol):
     def to_research(self) -> tuple[ProspectId, ...]: ...
 
     @property
+    def to_review(self) -> tuple[ProspectId, ...]: ...
+
+    @property
     def prospecting_due(self) -> bool: ...
 
     @property
@@ -78,6 +81,7 @@ class Snapshot:
     to_research: tuple[ProspectId, ...] = ()
     prospecting_due: bool = False
     need_prospects: bool = False
+    to_review: tuple[ProspectId, ...] = ()
 
     def __post_init__(self) -> None:
         if self.sendable_now < 0:
@@ -108,6 +112,7 @@ def summarize(data: dict) -> Snapshot:
             "followUps": [r["prospectId"] for r in data["followUps"]],
             "newContacts": [r["prospectId"] for r in data["newContacts"]],
             "toResearch": [r["prospectId"] for r in data["toResearch"]],
+            "toReview": [r["prospectId"] for r in data.get("toReview", [])],
             "prospectingDue": bool(slots),
             "needProspects": data["needProspects"],
         },
@@ -142,7 +147,7 @@ def choose_lane(queue: QueueSummary, excluded: Set[Lane] = frozenset()) -> Lane 
     ):
         return Lane.OUTREACH
     if Lane.RESEARCH not in excluded and (
-        queue.to_research or queue.prospecting_due or queue.need_prospects
+        queue.to_research or queue.to_review or queue.prospecting_due or queue.need_prospects
     ):
         return Lane.RESEARCH
     return None
@@ -157,4 +162,6 @@ def fingerprint(queue: QueueSummary, lane: Lane) -> str:
         work = (sorted(queue.follow_ups), sorted(queue.new_contacts))
     else:
         work = (sorted(queue.to_research), queue.prospecting_due, queue.need_prospects)
+        if queue.to_review:
+            work += (sorted(queue.to_review),)
     return hashlib.sha256(json.dumps((lane, work)).encode()).hexdigest()

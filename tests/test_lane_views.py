@@ -39,6 +39,7 @@ COMMON = {"date", "configured", "cap", "remaining", "inWindow", "mailboxFresh", 
         (
             "research",
             {
+                "toClassify",
                 "toResearch",
                 "toReview",
                 "reviewCount",

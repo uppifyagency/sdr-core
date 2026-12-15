@@ -62,6 +62,12 @@ class QueueSummary(Protocol):
     def to_research(self) -> tuple[ProspectId, ...]: ...
 
     @property
+    def source_reviews(self) -> tuple[str, ...]: ...
+
+    @property
+    def to_classify(self) -> tuple[ProspectId, ...]: ...
+
+    @property
     def to_review(self) -> tuple[ProspectId, ...]: ...
 
     @property
@@ -86,6 +92,8 @@ class Snapshot:
     need_prospects: bool = False
     uncertain: tuple[OutreachId, ...] = ()
     to_review: tuple[ProspectId, ...] = ()
+    to_classify: tuple[ProspectId, ...] = ()
+    source_reviews: tuple[str, ...] = ()
 
     def for_lanes(self, *, automatic_report: bool) -> Self:
         """Exclude host-owned work from both selection and progress tracking."""
@@ -121,6 +129,7 @@ def summarize(data: dict) -> Snapshot:
             "followUps": [r["prospectId"] for r in data["followUps"]],
             "newContacts": [r["prospectId"] for r in data["newContacts"]],
             "toResearch": [r["prospectId"] for r in data["toResearch"]],
+            "toClassify": [r["prospectId"] for r in data.get("toClassify", [])],
             "toReview": [r["prospectId"] for r in data.get("toReview", [])],
             "prospectingDue": bool(slots),
             "needProspects": data["needProspects"],
@@ -140,6 +149,7 @@ _FIELDS = {
         "nextSendAt",
     ),
     Lane.RESEARCH: (
+        "toClassify",
         "toResearch",
         "toReview",
         "reviewCount",
@@ -195,7 +205,12 @@ def choose_lane(queue: QueueSummary, excluded: Set[Lane] = frozenset()) -> Lane 
     ):
         return Lane.OUTREACH
     if Lane.RESEARCH not in excluded and (
-        queue.to_research or queue.to_review or queue.prospecting_due or queue.need_prospects
+        queue.source_reviews
+        or queue.to_classify
+        or queue.to_research
+        or queue.to_review
+        or queue.prospecting_due
+        or queue.need_prospects
     ):
         return Lane.RESEARCH
     return None
@@ -212,4 +227,8 @@ def fingerprint(queue: QueueSummary, lane: Lane, *, follow_ups_only: bool = Fals
         work = (sorted(queue.to_research), queue.prospecting_due, queue.need_prospects)
         if queue.to_review:
             work += (sorted(queue.to_review),)
+        if queue.source_reviews:
+            work += ("source", sorted(queue.source_reviews))
+        if queue.to_classify:
+            work += ("classify", sorted(queue.to_classify))
     return hashlib.sha256(json.dumps((lane, work)).encode()).hexdigest()

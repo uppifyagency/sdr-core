@@ -15,6 +15,7 @@ from sdr_core.adapters.scheduler.locked import _try_lock
 from sdr_core.core.codec import decode, encode
 from sdr_core.profile import load_profile
 
+from . import batches
 from .capacity import Band, excluded
 from .prompt import LANES, instructions
 from .queue import Lane, QueueSummary, ReplyState, choose_lane, fingerprint
@@ -74,6 +75,8 @@ def _select(
         and record.digest == fingerprint(queue, lane, follow_ups_only=band == Band.PRIORITY)
     }
     restricted = excluded(band, queue, now)
+    if quota and batches.priority(queue):
+        restricted.add(Lane.RESEARCH)
     lane = choose_lane(queue, stalled | restricted)
     if lane:
         return Outcome("running", lane, band=band, quota=quota)
@@ -172,6 +175,13 @@ def run_once(
         prompt = instructions(load_profile(profile), lane) if perform is None else ""
         if lane == Lane.OUTREACH and band == Band.PRIORITY:
             prompt += "Only due followUps. Skip first contacts and historical follow-ups.\n"
+        if lane == Lane.RESEARCH and quota and perform is None:
+            batch = batches.assign(directory, queue, batches.size(quota), {})
+            prompt += (
+                "\nRead-only research. No writes or new collection. Only this assignment: "
+                + json.dumps(encode(batch))
+                + ". If empty return BLOCKED."
+            )
         digest = fingerprint(queue, lane, follow_ups_only=band == Band.PRIORITY)
         previous = state.history.get(lane)
         count = previous.count if previous and previous.digest == digest else 0
@@ -190,8 +200,8 @@ def run_once(
                 with _heartbeat(lambda: beat(selected)):
                     if perform is None:
                         timeout = LANES[lane][0]
-                        if lane == Lane.RESEARCH and quota and band == Band.REDUCED:
-                            timeout = timedelta(minutes=5)
+                        if lane == Lane.RESEARCH and quota:
+                            timeout = batches.timeout(quota)
                         result = runtime.run(prompt, Path(workdir), timeout, None)
                     else:
                         result = perform(selected, Path(workdir))

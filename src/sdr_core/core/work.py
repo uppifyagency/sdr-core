@@ -157,6 +157,11 @@ class RecordSourceLot:
     block: prospecting.RecordProspecting
 
 
+@dataclass(frozen=True)
+class FinishSourceLot(RecordSourceLot):
+    opened_at: datetime
+
+
 def admit_source_lot(crm: CrmState, payload: RecordSourceLot) -> None:
     for admission in payload.admissions:
         admit_prospect(crm, admission)
@@ -174,6 +179,18 @@ def record_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime):
         added.append(result["prospectId"])
     if sorted(added) != sorted(payload.block.prospect_ids):
         raise CommandRejected("the block must list exactly the prospects the lot admits")
+    if isinstance(payload, FinishSourceLot):
+        rules = rules_of(crm)
+        if payload.block.day >= rules.profile.calendar.local_date(at):
+            raise CommandRejected("expected an earlier source day")
+        # A later market slot may already have changed the suggested region.
+        prior = [b for b in crm.prospecting if b.at <= payload.opened_at]
+        errors = prospecting.admit_prospecting(
+            rules.profile, prior, payload.block, payload.opened_at
+        )
+        if errors:
+            raise CommandRejected("; ".join(errors))
+        return prospecting.record_prospecting(crm, payload.block, at)
     return record_prospecting(crm, payload.block, at)
 
 

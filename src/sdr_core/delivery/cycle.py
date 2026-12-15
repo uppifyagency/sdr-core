@@ -20,6 +20,7 @@ from sdr_core.lanes.cycle import Outcome, run_once
 from sdr_core.lanes.prompt import LANES
 from sdr_core.lanes.queue import Lane, choose_lane
 
+from . import research
 from .binding import MailBinding
 from .draft import Brief, proposal
 from .inbox import read_mail
@@ -167,7 +168,10 @@ class Delivery:
             for row in self.checked().crm.outbox.values():
                 if row.status in OPEN:
                     self.reconcile(row.id)
-            return local_queue()
+            snap = self.checked()
+            now = self.clock()
+            queue = self._lane_queue(snap, now)
+            return research.with_sources(self.store, snap, now, queue)
 
         calls: list[RunResult] = []
 
@@ -179,6 +183,8 @@ class Delivery:
 
         def perform(selected: Outcome, workdir: Path) -> RunResult:
             lane = selected.lane
+            if lane == Lane.RESEARCH and selected.quota:
+                return research.run(self, runtime, workdir, selected.quota, calls)
             snap = self.checked()
             queue = self._lane_queue(snap, self.clock())
             rows = _rows(queue, lane)

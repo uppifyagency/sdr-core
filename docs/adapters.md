@@ -246,3 +246,27 @@ adds a prospect. Add a recovered company yourself, with its source key.
 
 The adapter adds the name and contact address. It does not save the request
 text on the prospect. Reusing an accepted ID with changed content is rejected.
+
+### Resumable source reviews
+
+A trusted host can pass a finished response to
+`sdr_core.adapters.prospect_source.stage(store, request, state, now)` while the
+original market slot is due. Supply the same optional `region_reason` as for
+`settle`. The host must associate the response with the request. The adapter
+accepts only DONE and never starts, polls or resumes a search in this path.
+Use ordinary settlement for a complete manual review.
+
+The private `source-reviews` directory holds candidate data and partial verdicts.
+Protect it like the CRM and include it in backups. Keep a single delivery cycle
+writer per directory. The host screens the whole lot again on each turn, sends
+only assigned survivors and validates their verdicts using the ordinary source
+rules. The last checkpoint precedes the atomic ledger command. After a crash
+a complete checkpoint can close without another model call. A closed request
+is ignored even if cleanup failed. The block uses the original market day and
+the prospects use their actual admission time. A later day keeps its own slot.
+
+An altered response cannot replace a staged request. A different adopted
+profile, unreadable checkpoint or already covered market day leaves the file
+aside for operator review. Check these files after recovery or a profile change.
+Restoring the original adopted profile permits its pending reviews again.
+No live collector, provider unblock or automatic migration is included.

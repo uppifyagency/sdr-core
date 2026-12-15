@@ -458,3 +458,112 @@ def test_block_counts_must_match_its_prospects_and_checks(store, now):
     with pytest.raises(ValueError, match="screening"):
         execute(store, "record_prospecting", now, **block, screening={"to_judge": 1})
     assert store.read() == before
+
+
+def test_staged_partial_survives_restart_and_charges_original_day(store, rules, now):
+    from sdr_core.adapters.prospect_source import stage
+    from sdr_core.adapters.prospect_source.checkpoint import accept, pending
+    from sdr_core.core.prospecting import due_blocks
+
+    req = request()
+    done = SourceState(SourceStatus.DONE, candidates=(candidate(1), candidate(2)))
+    for state in (SourceState(SourceStatus.PAUSED), SourceState(SourceStatus.BLOCKED, "limit")):
+        with pytest.raises(CommandRejected):
+            stage(store, req, state, now)
+    stage(store, req, done, now)
+    snap = store.read()
+    (item,) = pending(store, snap, now)
+    with pytest.raises(CommandRejected):
+        accept(store, snap, item, {"k3": admit(3)}, now)
+    accept(store, snap, item, {"k1": admit(1)}, now)
+    assert store.read() == snap
+    tomorrow = now + timedelta(days=1)
+    store = Store(store.directory)
+    stage(store, req, done, tomorrow)
+    with pytest.raises(CommandRejected):
+        stage(store, req, replace(done, candidates=(candidate(2),)), tomorrow)
+    (again,) = pending(store, snap, tomorrow)
+    assert again.remaining(snap) == (candidate(2),)
+    with pytest.raises(CommandRejected):
+        accept(store, snap, again, {"k1": admit(1)}, tomorrow)
+    accept(store, snap, again, {"k2": admit(2)}, tomorrow)
+    closed = store.read()
+    assert len(closed.crm.prospects) == 2
+    assert {p.created_at for p in closed.crm.prospects.values()} == {tomorrow}
+    (block,) = closed.crm.prospecting
+    assert block.day == req.day
+    assert any(b.market == req.market for b in due_blocks(rules.profile, (block,), tomorrow))
+    assert rebuild(closed.ledger.values()) == closed.crm
+    stage(store, req, done, tomorrow)
+    assert not pending(store, closed, tomorrow)
+    assert settle(store, rules, item.lot, {}, tomorrow).replayed
+    assert store.read() == closed
+
+
+def test_stale_partial_and_crash_before_commit(store, rules, now, monkeypatch):
+    from sdr_core.adapters.prospect_source import checkpoint
+
+    state = SourceState(SourceStatus.DONE, candidates=(candidate(1), candidate(2)))
+    checkpoint.stage(store, request(), state, now)
+    snap = store.read()
+    (item,) = checkpoint.pending(store, snap, now)
+    checkpoint.accept(store, snap, item, {"k1": admit(1)}, now)
+    execute(
+        store,
+        "suppress_recipient",
+        now,
+        address=candidate(1).emails[0],
+        reason="opt_out",
+        evidence="Asked by phone",
+    )
+    snap = store.read()
+    (item,) = checkpoint.pending(store, snap, now)
+    assert item.remaining(snap) == (candidate(2),)
+
+    def crash(*args):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoint, "_settle", crash)
+        with pytest.raises(OSError, match="interrupted"):
+            checkpoint.accept(store, snap, item, {"k2": admit(2)}, now)
+    assert store.read() == snap
+    tomorrow = now + timedelta(days=1)
+    (item,) = checkpoint.pending(store, snap, tomorrow)
+    assert not item.remaining(snap)
+    checkpoint.accept(store, snap, item, {}, tomorrow)
+    closed = store.read()
+    assert [p.source_key for p in closed.crm.prospects.values()] == ["k2"]
+    assert closed.crm.prospecting[0].screening == {Outcome.DUPLICATE: 1, Outcome.ADMITTED: 1}
+    assert not checkpoint.pending(store, closed, tomorrow)
+
+
+def test_profile_change_withholds_partial(store, rules, now):
+    from sdr_core.adapters.prospect_source import checkpoint
+
+    state = SourceState(SourceStatus.DONE, candidates=(candidate(1), candidate(2)))
+    checkpoint.stage(store, request(), state, now)
+    snap = store.read()
+    (item,) = checkpoint.pending(store, snap, now)
+    checkpoint.accept(store, snap, item, {"k1": admit(1)}, now)
+    execute(store, "configure_operations", now, **encode(OperationsProfile.load(EXAMPLE)))
+    assert not checkpoint.pending(store, store.read(), now)
+    with pytest.raises(CommandRejected):
+        checkpoint.stage(store, request(), state, now)
+    assert not store.read().crm.prospects
+
+
+def test_later_market_slot_can_close_first(store, rules, now):
+    from sdr_core.adapters.prospect_source import checkpoint
+
+    state = SourceState(SourceStatus.DONE, candidates=(candidate(1),))
+    checkpoint.stage(store, request(), state, now)
+    tomorrow = now + timedelta(days=1)
+    later = Lot(request(day=tomorrow.date()), ())
+    settle(store, rules, later, {}, tomorrow)
+    snap = store.read()
+    (item,) = checkpoint.pending(store, snap, tomorrow)
+    checkpoint.accept(store, snap, item, {"k1": admit(1)}, tomorrow)
+    snap = store.read()
+    assert [b.day for b in snap.crm.prospecting] == [tomorrow.date(), now.date()]
+    assert rebuild(snap.ledger.values()) == snap.crm

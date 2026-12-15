@@ -273,6 +273,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     follows.sort(key=lambda r: (r["due"], r["prospectId"], r["email"]))
     ready, research_rows = defaultdict(deque), defaultdict(deque)
     running = experiments.active(crm)
+    classifications = []
     reviews = []
     policy_evidence = rules.dossier.evidence if crm.operations else None
     stale = set(research.to_research(rules.dossier, crm, now))
@@ -282,7 +283,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             p.stage != Stage.TO_CONTACT
             or pid in crm.deals
             or to in busy
-            or rules.registry.closed_reason(p.segment)
+            or (p.segment is not None and rules.registry.closed_reason(p.segment))
             or inbound.sequence_halt(crm, pid)
         ):
             continue
@@ -297,6 +298,25 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             defer("firstContact", research.Hold.REQUALIFY, pid)
             continue
         paused = bool(parked and day < parked.until)
+        if p.segment is None:
+            if (
+                not paused
+                and p.source_key
+                and any(
+                    p.country in rules.registry.segments[k].countries
+                    for k in rules.registry.open_ids()
+                )
+            ):
+                classifications.append(
+                    dict(
+                        prospectId=pid,
+                        name=p.name,
+                        website=p.website,
+                        city=p.city,
+                        country=p.country,
+                    )
+                )
+            continue
         full_review = False
         if p.dossier and (policy_evidence or p.current_review):
             last = p.current_review
@@ -439,6 +459,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             historicalFollowUps=_history(crm, rules, owners, now),
             newContacts=new,
             followUpsPaused=bool(crm.follow_up_pause),
+            toClassify=classifications[: max(0, research_limit)],
             toResearch=todo,
             toReview=reviews[:review_slots],
             reviewCount=len(reviews),

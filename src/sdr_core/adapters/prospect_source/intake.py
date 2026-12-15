@@ -22,7 +22,7 @@ from sdr_core.core.commands import Command
 from sdr_core.core.model import CommandId, CrmState, Outcome, SourceKey
 from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.prospects import prospect_id_for
-from sdr_core.core.store import Executed, RevisionConflict, Store
+from sdr_core.core.store import Executed, RevisionConflict, Snapshot, Store
 
 from .base import SourceRequest
 
@@ -72,10 +72,10 @@ def settle(
     """
     for _ in range(ATTEMPTS - 1):
         try:
-            return _settle(store, rules, lot, verdicts, now, region_reason)
+            return _settle(store, rules, lot, verdicts, now, region_reason, store.read())
         except RevisionConflict:
             continue
-    return _settle(store, rules, lot, verdicts, now, region_reason)
+    return _settle(store, rules, lot, verdicts, now, region_reason, store.read())
 
 
 def _settle(
@@ -85,8 +85,9 @@ def _settle(
     verdicts: object,
     now: datetime,
     region_reason: str | None,
+    snapshot: Snapshot,
+    opened_at: datetime | None = None,
 ) -> Executed:
-    snapshot = store.read()
     request = lot.request
     if snapshot.crm.operations != rules:
         raise ValueError("profile differs from the configured CRM")
@@ -134,7 +135,10 @@ def _settle(
             encode(c) for c in lot.candidates if outcomes[c.key] is Outcome.VERIFY_CONTACT
         ],
     }
-    command = Command(
-        lot.close_id, "record_source_lot", now, {"admissions": admissions, "block": block}
-    )
+    payload = {"admissions": admissions, "block": block}
+    kind = "record_source_lot"
+    if opened_at and request.day < rules.profile.calendar.local_date(now):
+        kind = "finish_source_lot"
+        payload["openedAt"] = opened_at.isoformat()
+    command = Command(lot.close_id, kind, now, payload)
     return store.execute(snapshot.revision, command)

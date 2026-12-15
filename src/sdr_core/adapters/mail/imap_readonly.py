@@ -13,6 +13,7 @@ import imaplib
 import logging
 import re
 import ssl
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from email import policy
@@ -105,8 +106,9 @@ class ReadOnlyIMAP4(imaplib.IMAP4_SSL):
         try:
             self._check_issuer(host)
         except TlsCheckFailed:
-            self.file.close()
-            self.sock.close()
+            # Preserve the issuer failure even if the peer already disconnected.
+            with suppress(OSError):
+                self.shutdown()
             raise
 
     def _check_issuer(self, host: str) -> None:

@@ -27,10 +27,12 @@ from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.prospecting import CloseContactCheck, RecordProspecting, close_contact_check
 from sdr_core.core.prospects import (
     AddProspect,
+    ClassifyProspect,
     EditProspect,
     add_prospect,
     admit_edit,
     admit_prospect,
+    classify_prospect,
     edit_prospect,
 )
 from sdr_core.core.research import RecordDossier
@@ -83,6 +85,8 @@ class Command:
     def parse_untrusted(cls, data: object) -> "Command":
         """Use for HTTP and model inputs. Only the local administrator binds a profile."""
         if isinstance(data, dict) and data.get("type") in (
+            "classify_prospect",
+            "finish_source_lot",
             "configure_operations",
             "configure_sending",
             "resume_history",
@@ -261,11 +265,15 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "record_report": Handler(work.RecordReport, work.record_report),
     "update_deal": Handler(work.UpdateDeal, work.update_deal),
     "declare_experiment": Handler(DeclareExperiment, work.declare_experiment),
+    "classify_prospect": Handler(ClassifyProspect, classify_prospect),
     "edit_prospect": Handler(EditProspect, edit_prospect, admit_edit),
     "review_dossier": Handler(evidence.ReviewDossier, evidence.review_dossier),
     "record_dossier": Handler(RecordDossier, work.record_dossier),
     "record_prospecting": Handler(RecordProspecting, work.record_prospecting),
     "close_contact_check": Handler(CloseContactCheck, close_contact_check),
+    "finish_source_lot": Handler(
+        work.FinishSourceLot, work.record_source_lot, work.admit_source_lot
+    ),
     "record_source_lot": Handler(
         work.RecordSourceLot, work.record_source_lot, work.admit_source_lot
     ),

@@ -8,6 +8,7 @@ from .base import (
     SourceStatus,
     resume,
 )
+from .checkpoint import stage
 from .fake import FakeSource
 from .intake import Lot, settle, survivors
 
@@ -23,5 +24,6 @@ __all__ = [
     "SourceStatus",
     "resume",
     "settle",
+    "stage",
     "survivors",
 ]

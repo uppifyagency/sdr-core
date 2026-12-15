@@ -537,7 +537,7 @@ class ContactCheck:
 @dataclass(frozen=True)
 class ProspectingBlock:
     market: str
-    day: date  # local date at admission, independent of later profile changes
+    day: date  # local market slot, even when review finishes on a later day
     region: str
     prospect_ids: tuple[ProspectId, ...]
     evidence: str

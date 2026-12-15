@@ -295,3 +295,39 @@ Retry an unchanged command with its original command ID. A date parking allows
 internal review but delays full research until expiry. A requalification hold,
 a suppression, a conversation stop or owner control prevents internal review.
 A review leaves the dossier, stage, parking and send permissions unchanged.
+
+### Bounded research in delivery
+
+Enabling observed quota also enables research proposals in the delivery cycle.
+Use a read-only runtime with no CRM or mail credentials. The host checks a fresh
+sample before each write, so continue publishing samples during model calls.
+A missing or stale sample stops further writes. The heartbeat is diagnostic only.
+
+After the quota and scheduling gates admit research, the smaller remaining
+percentage sets the batch size. At 70 or above the limit is four companies,
+at 50 through 69 it is two, and in the reduced band it is one. Reduced turns
+expire after five minutes and normal turns after twenty. The host also stops
+at a local date change, suspension, closed window, uncertain send, stale mailbox,
+pending agent reply or due reminder. It checks the current CRM between writes.
+An incoming message must have reached the CRM for this check to see it.
+
+One turn covers one category. The cursor in the private state directory rotates
+through internal reviews, [finished source requests](adapters.md#resumable-source-reviews),
+dossiers and classifications. It advances on assignment, including when a model
+omits a company. The usual stall guard still applies. The snapshot runner only
+offers read-only assignments and has no access to the source review files.
+
+The model returns one JSON object keyed by assigned ID. An omitted ID stays
+pending. A CRM value has a type and payload. The host supplies the prospect ID,
+command ID and time. Only these actions are available.
+
+| Queue | Actions |
+| --- | --- |
+| toReview | review_dossier with the current version and dossier time |
+| toResearch | record_dossier or park with a reason |
+| toClassify | classify_prospect with an open segment and evidence, or park with a reason |
+
+Classification covers unsegmented source records in a country served by an open
+segment. It leaves contacts unchanged. The ordinary queue and command rules
+still apply. Each accepted CRM command stands if a later command fails. A blocked
+turn can therefore have saved work. Check the current queue before retrying.

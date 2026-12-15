@@ -130,3 +130,23 @@ def edit_prospect(
         city=payload.city if payload.city is not None else current.city,
     )
     return _save(crm, updated)
+
+
+@dataclass(frozen=True)
+class ClassifyProspect:
+    prospect_id: ProspectId
+    segment: SegmentId
+    evidence: str
+
+
+def classify_prospect(crm: CrmState, payload: ClassifyProspect, at: datetime):
+    prospect = crm.prospects.get(payload.prospect_id)
+    if not prospect or not prospect.source_key or prospect.segment is not None:
+        raise CommandRejected("expected an unclassified source prospect")
+    if not 1 <= len(payload.evidence.strip()) <= 1500:
+        raise CommandRejected("classification requires evidence")
+    if not crm.operations or crm.operations.registry.closed_reason(payload.segment):
+        raise CommandRejected("classification requires an open segment")
+    if prospect.country not in crm.operations.registry.segments[payload.segment].countries:
+        raise CommandRejected("country outside segment")
+    return _save(crm, replace(prospect, segment=payload.segment))

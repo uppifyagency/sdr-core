@@ -274,6 +274,7 @@ def test_changed_uidvalidity_raises_before_reading(imap, server):
     assert "UID FETCH" not in after[after.index("EXAMINE") :]
 
 
+@pytest.mark.filterwarnings("error:IMAP4.file:RuntimeWarning")
 def test_intercepting_antivirus_is_named_and_no_login_is_sent(intercepting_cert, password):
     fake = FakeImap(intercepting_cert.server_context(), {3: PLAIN})
     try:
@@ -287,6 +288,7 @@ def test_intercepting_antivirus_is_named_and_no_login_is_sent(intercepting_cert,
         fake.close()
 
 
+@pytest.mark.filterwarnings("error:IMAP4.file:RuntimeWarning")
 def test_unexpected_issuer_fails_before_login(imap, server, password, tls_cert):
     strict = source(server.port, password, cafile=tls_cert.cert, expected_issuers=("Other CA",))
     with pytest.raises(TlsCheckFailed, match="unexpected issuer"):
@@ -295,6 +297,24 @@ def test_unexpected_issuer_fails_before_login(imap, server, password, tls_cert):
 
     matching = source(server.port, password, cafile=tls_cert.cert, expected_issuers=("Example",))
     assert len(matching.fetch(MAILBOX, "INBOX", None, 5).messages) == 4
+
+
+@pytest.mark.filterwarnings("error")
+def test_shutdown_error_preserves_issuer_failure(server, password, tls_cert, monkeypatch):
+    shutdown = ReadOnlyIMAP4.shutdown
+    closed = []
+
+    def interrupted(connection):
+        shutdown(connection)
+        closed.append(connection.sock.fileno())
+        raise OSError("peer disconnected")
+
+    monkeypatch.setattr(ReadOnlyIMAP4, "shutdown", interrupted)
+    strict = source(server.port, password, cafile=tls_cert.cert, expected_issuers=("Other CA",))
+    with pytest.raises(TlsCheckFailed, match="unexpected issuer"):
+        strict.fetch(MAILBOX, "INBOX", None, 5)
+    assert closed == [-1]
+    assert "LOGIN" not in server.verbs()
 
 
 def test_untrusted_certificate_fails_before_login(server, password):

@@ -215,6 +215,8 @@ class Message:
     cc: tuple[EmailAddress, ...] = ()
     thread_id: ThreadId | None = None
     prospect_ids: tuple[ProspectId, ...] = ()
+    # When the CRM learned of it. `at` is the mail date, which can be days earlier.
+    received_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -570,6 +572,8 @@ class Parked:
     reason: str
     until: date
     at: datetime
+    # The date alone does not reopen the contact: it needs a complete dossier dated after `at`.
+    requalify: bool = False
 
 
 @dataclass(frozen=True)

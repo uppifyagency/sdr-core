@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sdr_core.core.deals import Deal
+from sdr_core.core.deals import Deal, DealStage
 from sdr_core.core.inbound import IngestMessage, ingest_message
 from sdr_core.core.model import (
     Attempt,
@@ -119,7 +119,15 @@ def test_owner_report_counts_accepted_not_prepared_and_repeats_open_actions():
     }
     assert data["byMessageDate"]["humanReplies"] == 1
     assert data["commercialProgress"] == {
-        "private-segment": {"contacted": 1, "conversations": 1, "won": 0}
+        "private-segment": {
+            "records": 1,
+            "contacted": 1,
+            "conversations": 1,
+            "deals": 1,
+            "contactedWithDeal": 1,
+            "won": 0,
+            "lost": 0,
+        }
     }
     later = report(crm, PROFILE, NOW + timedelta(days=9))
     assert later["ownerPending"] == data["ownerPending"]
@@ -127,6 +135,58 @@ def test_owner_report_counts_accepted_not_prepared_and_repeats_open_actions():
     assert not later["inboundKnown"]
     assert later["dailyActivity"]["positiveReplies"] is None
     assert later["byMessageDate"] is None and later["total"]["humanReplies"] == 1
+
+
+def test_segment_progress_counts_each_prospect_once_without_addresses():
+    crm = _conversation()
+    again = _accepted("private-second", SequenceStep(2), NOW - timedelta(minutes=10))
+    lead = crm.prospects[PID]
+    lost_id, idle_id, other_id = (ProspectId(f"private-{key}") for key in ("lost", "idle", "other"))
+    people = {
+        lost_id: replace(lead, id=lost_id),
+        idle_id: replace(lead, id=idle_id),
+        other_id: replace(lead, id=other_id, segment=None),
+    }
+    silent = replace(lead, id=ProspectId("private-silent"))
+    people[silent.id] = silent
+    unsent = MessageId("private-unsent")
+    crm = replace(
+        crm,
+        messages={
+            **crm.messages,
+            unsent: replace(crm.messages[REPLY], id=unsent, prospect_ids=(silent.id,)),
+        },
+        classifications={
+            **crm.classifications,
+            unsent: replace(crm.classifications[REPLY], message_id=unsent),
+        },
+    )
+    lost = Deal.inbound(REPLY, NOW, PROFILE.calendar).close(
+        NOW, DealStage.LOST, reason="budget", evidence="note"
+    )
+    crm = replace(
+        crm,
+        prospects={**crm.prospects, **people},
+        outbox={again.id: again, **crm.outbox},
+        deals={**crm.deals, lost_id: lost},
+    )
+    progress = report(crm, PROFILE, NOW)["commercialProgress"]
+    assert progress == {
+        "private-segment": {
+            "records": 4,
+            "contacted": 1,
+            "conversations": 1,
+            "deals": 2,
+            "contactedWithDeal": 1,
+            "won": 0,
+            "lost": 1,
+        },
+        "unclassified": dict.fromkeys(
+            ("contacted", "conversations", "deals", "contactedWithDeal", "won", "lost"), 0
+        )
+        | {"records": 1},
+    }
+    assert "@" not in json.dumps(progress) and "inbox.test" not in json.dumps(progress)
 
 
 def test_metrics_counts_distinct_prospects_and_excludes_all_private_text():

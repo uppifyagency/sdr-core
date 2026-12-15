@@ -16,6 +16,7 @@ from sdr_core.core import (
 )
 from sdr_core.core.deals import Assignee, Deal, DealStage
 from sdr_core.core.model import (
+    AttemptOutcome,
     Category,
     CommandRejected,
     CrmState,
@@ -33,6 +34,24 @@ from sdr_core.core.model import (
 from sdr_core.core.operations_profile import OperationsProfile
 
 REVIEW = (Category.NEEDS_REVIEW, Category.NON_COMMERCIAL, Category.ADMIN)
+
+Deferral = research.FirstContact | research.FollowUp | research.Hold
+WAITING = {
+    research.Hold.REQUALIFY: "record a complete dossier dated after the parking",
+    research.Hold.FAILED_ATTEMPT: "an attempt to this prospect failed",
+    research.Hold.AUTO_REPLY: "an automatic reply followed the first send",
+    research.FollowUp.REVIEW: "the dossier is incomplete or carries an exclusion",
+    research.FollowUp.TIMING: "the dossier says to wait",
+    research.FollowUp.CONTACT: "the dossier lacks a level that follow-ups require",
+}
+
+
+class StepDeferred(CommandRejected):
+    """The step waits for a review, not for a date. The queue counts these by reason."""
+
+    def __init__(self, reason: Deferral, detail: str) -> None:
+        super().__init__(f"deferred ({reason.value}): {detail}")
+        self.reason = reason
 
 
 def bound(crm: CrmState) -> OperationsProfile:
@@ -124,6 +143,15 @@ def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: dat
     return replace(crm, reviewed=(*crm.reviewed, key)), {"reviewed": key}
 
 
+def check_recipient(
+    crm: CrmState, owners: owner.OwnerIndex, pid: ProspectId, to: EmailAddress
+) -> None:
+    if reason := suppression.is_suppressed(crm, to):
+        raise CommandRejected(f"{to} is suppressed ({reason})")
+    if owner.owner_holds(owners, pid, to):
+        raise CommandRejected("owner holds this conversation")
+
+
 def check_target(
     crm: CrmState,
     rules: OperationsProfile,
@@ -132,12 +160,50 @@ def check_target(
     to: EmailAddress,
     at: datetime,
 ) -> None:
-    if reason := suppression.is_suppressed(crm, to):
-        raise CommandRejected(f"{to} is suppressed ({reason})")
-    if owner.owner_holds(owners, pid, to):
-        raise CommandRejected("owner holds this conversation")
+    check_recipient(crm, owners, pid, to)
     if pid in crm.parked and rules.profile.calendar.local_date(at) < crm.parked[pid].until:
         raise CommandRejected("prospect is parked")
+
+
+def _auto_replied(crm: CrmState, pid: ProspectId, to: EmailAddress) -> bool:
+    """An unreviewed automatic reply linked to this prospect or from this address since step 1."""
+    firsts = [
+        o for o in crm.outbox.values() if o.to == to and o.purpose == SequenceStep(1) and o.receipt
+    ]
+    if not firsts:
+        return False
+    since = min(o.receipt.accepted_at for o in firsts)
+    mailbox = suppression._mailbox(to)
+    return any(
+        msg.direction == Direction.INBOUND
+        and msg.at >= since
+        and msg.id in crm.classifications
+        and crm.classifications[msg.id].category == Category.AUTO_REPLY
+        and (pid in msg.prospect_ids or suppression._mailbox(msg.sender) == mailbox)
+        and not work.reviewed_after(crm, pid, max(msg.at, msg.received_at or msg.at))
+        for msg in crm.messages.values()
+    )
+
+
+def follow_up_deferral(
+    crm: CrmState, rules: OperationsProfile, pid: ProspectId, to: EmailAddress
+) -> Deferral | None:
+    """Why the next step after the first waits for a review. Replies never pass through here."""
+    rule = rules.dossier.follow_up
+    if rule is None:
+        return None
+    if research.Hold.FAILED_ATTEMPT in rule.hold_after and any(
+        attempt.outcome == AttemptOutcome.FAILED
+        and not work.reviewed_after(crm, pid, attempt.outcome_at or attempt.reserved_at)
+        for item in crm.outbox.values()
+        if item.prospect_id == pid
+        for attempt in item.attempts
+    ):
+        return research.Hold.FAILED_ATTEMPT
+    if research.Hold.AUTO_REPLY in rule.hold_after and _auto_replied(crm, pid, to):
+        return research.Hold.AUTO_REPLY
+    outcome = research.follow_up(rules.dossier, crm.prospects[pid])
+    return None if outcome == research.FollowUp.CONTINUE else outcome
 
 
 def check_step(
@@ -152,12 +218,18 @@ def check_step(
     check_target(crm, rules, owners, pid, to, at)
     if pid in crm.deals:
         raise CommandRejected("deal already exists: use a reply")
-    if step == 1:
+    if work.requalify_pending(crm, pid):
+        raise StepDeferred(research.Hold.REQUALIFY, WAITING[research.Hold.REQUALIFY])
+    if step > 1:
+        if reason := follow_up_deferral(crm, rules, pid, to):
+            raise StepDeferred(reason, WAITING[reason])
+    else:
         prospect = crm.prospects[pid]
         if prospect.stage != Stage.TO_CONTACT or inbound.sequence_halt(crm, pid):
             raise CommandRejected("prospect is not eligible for a first step")
-        if reason := research.first_step_refusal(rules.dossier, rules.registry, prospect, at):
-            raise CommandRejected(reason)
+        decision = research.first_contact(rules.dossier, rules.registry, prospect, at)
+        if decision.reason:
+            raise StepDeferred(decision.outcome, decision.reason)
         segment = rules.registry.segments[prospect.segment]
         if segment.status == segments.SegmentStatus.PILOT:
             day = rules.profile.calendar.local_date(at)

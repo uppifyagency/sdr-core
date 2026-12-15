@@ -19,6 +19,7 @@ from sdr_core.core.model import (
     Stage,
 )
 from sdr_core.core.research import (
+    FirstContactRule,
     RecordDossier,
     Tier,
     admit_dossier,
@@ -68,10 +69,13 @@ def refusal(prospect, now=AT):
     ],
 )
 def test_first_step_thresholds(changes, points, tier):
+    """A profile without a first_contact section keeps the thresholds as the whole gate."""
+    plain = replace(POLICY, first_contact=FirstContactRule())
     prospect = replace(BISTRO, dossier=Dossier(research(), BEST | changes, AT))
-    rating = score(POLICY, REGISTRY, prospect, prospect.dossier)
+    rating = score(plain, REGISTRY, prospect, prospect.dossier)
     assert (rating.score, rating.tier) == (points, tier)
-    assert refusal(prospect) == ("tier C: score 4 below B" if tier == Tier.C else None)
+    expected = "tier C: score 4 below B" if tier == Tier.C else None
+    assert first_step_refusal(plain, REGISTRY, prospect, AT) == expected
 
 
 @pytest.mark.parametrize(
@@ -148,6 +152,27 @@ def test_record_dossier_preserves_prior_state_and_separates_policy_from_replay()
         ("none = 0", "none = -1", "rooms.points.none"),
         ("exclude = { none", "exclude = { typo", "rooms.exclude.typo"),
         ("[axes.rooms]", "[axes.rooms]\nextra = 1", "rooms.extra"),
+        ('rooms = ["seen"]', 'lobby = ["seen"]', "first_contact.require.lobby"),
+        ('rooms = ["seen"]', 'rooms = ["spotless"]', "first_contact.require.rooms"),
+        ('rooms = ["seen"]', "rooms = []", "first_contact.require.rooms"),
+        ('rooms = ["seen"]', 'rooms = ["none"]', "also an exclusion"),
+        ('need = ["partial", "uncovered"]', 'timing = ["later"]', "or a monitor"),
+        ("[first_contact]", "[first_contact]\nextra = 1", "first_contact.extra"),
+        ('hold_after = ["failed_attempt"]', 'hold_after = ["requalify"]', "hold_after"),
+        ('hold_after = ["failed_attempt"]', "hold_after = 1", "hold_after"),
+        ("[follow_up]", "[follow_up]\nthreshold = 5", "follow_up.threshold"),
+        ('rooms = ["seen"]', 'rooms = ["seen", "seen"]', "first_contact.require.rooms"),
+        ('["failed_attempt"]', '["failed_attempt", "failed_attempt"]', "hold_after"),
+        (
+            'timing = ["unknown", "later"] }\n\n# Steps',
+            'timing = ["unknown", "later", "now"] }\n\n# Steps',
+            "first_contact.timing",
+        ),
+        (
+            'require = { access = ["decision_maker"] }',
+            'require = { access = ["generic"] }',
+            "follow_up.access",
+        ),
     ],
 )
 def test_invalid_policy(tmp_path, original, invalid, field):

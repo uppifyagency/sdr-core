@@ -65,7 +65,7 @@ These commands default to `--data-dir ~/.sdr` and, except for `metrics`,
 | `report` | Private daily report. Reading it does not mark it delivered. |
 | `metrics` | Aggregate metrics without a profile argument. |
 | `experiment` | Experiment ID, dimension and variants. |
-| `park` | Prospect ID, reason and optional end time. |
+| `park` | Prospect ID, reason and optional end date. `requalify: true` also asks for a complete dossier recorded after the parking before any step. |
 | `park-batch` | A `parks` array applied atomically. |
 | `update-deal` | Prospect ID and deal transition. |
 | `resolve-non-commercial` | Message ID and evidence for dismissing unrelated mail. |

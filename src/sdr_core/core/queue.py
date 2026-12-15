@@ -17,6 +17,7 @@ from sdr_core.core import (
     send_policy,
     sequence,
     suppression,
+    work,
 )
 from sdr_core.core.codec import JsonObject, encode
 from sdr_core.core.model import (
@@ -136,6 +137,25 @@ def _rotate(groups, registry, served, cap, limit, admit):
     return rows
 
 
+SAMPLE = 8
+
+
+def _deferred(groups, day):
+    """Every count is complete. The examples are capped per reason and move on each day."""
+    view = {}
+    for kind, reasons in groups.items():
+        sample = []
+        for reason, ids in sorted(reasons.items()):
+            start = day.toordinal() * SAMPLE % len(ids) if len(ids) > SAMPLE else 0
+            sample.extend(
+                dict(prospectId=ids[(start + i) % len(ids)], reason=reason)
+                for i in range(min(SAMPLE, len(ids)))
+            )
+        counts = {reason: len(ids) for reason, ids in sorted(reasons.items())}
+        view[kind] = dict(counts=counts, sample=sample)
+    return view
+
+
 def _history(crm, rules, owners, now):
     """Unimported first sends for internal review only. Never allocate a send slot."""
     day = rules.profile.calendar.local_date(now)
@@ -162,6 +182,8 @@ def _history(crm, rules, owners, now):
         try:
             activity.check_target(crm, rules, owners, pid, msg.to[0], now)
         except CommandRejected:
+            continue
+        if work.requalify_pending(crm, pid):
             continue
         rows.append(dict(prospectId=pid, messageId=msg.id, due=due))
     return sorted(rows, key=lambda row: (row["due"], row["messageId"]))
@@ -204,6 +226,12 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             continue
         prepared[draft.prospect_id, draft.to, draft.purpose] = draft.id
     replies, reminders = _conversations(crm, rules, owners, now, busy, prepared)
+    # Deferrals leave before quotas, burst and domain limits, so they never take a slot.
+    deferred = {"firstContact": defaultdict(list), "followUp": defaultdict(list)}
+
+    def defer(kind, reason, pid):
+        deferred[kind][reason.value].append(pid)
+
     follows = []
     for to, view in sequence.sequences(crm).items():
         pid = view.prospect_id
@@ -217,7 +245,17 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         ):
             continue
         try:
+            activity.check_recipient(crm, owners, pid, to)
+        except CommandRejected:
+            continue
+        if work.requalify_pending(crm, pid):
+            defer("followUp", research.Hold.REQUALIFY, pid)
+            continue
+        try:
             activity.check_step(crm, rules, owners, pid, to, view.next_step, now)
+        except activity.StepDeferred as waiting:
+            defer("followUp", waiting.reason, pid)
+            continue
         except CommandRejected:
             continue
         follows.append(
@@ -244,15 +282,26 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             or inbound.sequence_halt(crm, pid)
         ):
             continue
+        parked = crm.parked.get(pid)
         try:
-            activity.check_target(crm, rules, owners, pid, to, now)
+            # A prospect awaiting requalification stays visible while its date still runs.
+            activity.check_recipient(crm, owners, pid, to)
             sequence._check_sequence(crm, pid, to, 1, now)
         except CommandRejected:
+            continue
+        if work.requalify_pending(crm, pid):
+            defer("firstContact", research.Hold.REQUALIFY, pid)
+            continue
+        if parked and day < parked.until:
             continue
         row = dict(prospectId=pid, email=to, name=p.name, segment=p.segment)
         if pid in stale:
             research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
-        elif not research.first_step_refusal(rules.dossier, rules.registry, p, now):
+            continue
+        decision = research.first_contact(rules.dossier, rules.registry, p, now)
+        if decision.reason:
+            defer("firstContact", decision.outcome, pid)
+        else:
             score = research.score(rules.dossier, rules.registry, p, p.dossier)
             facts = p.dossier.research
             ready[p.segment].append(
@@ -336,6 +385,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             replies=replies,
             deals=dict(reminders=reminders),
             followUps=due,
+            deferred=_deferred(deferred, day),
             historicalFollowUps=_history(crm, rules, owners, now),
             newContacts=new,
             followUpsPaused=bool(crm.follow_up_pause),

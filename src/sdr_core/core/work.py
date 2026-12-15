@@ -18,11 +18,23 @@ def rules_of(crm: CrmState) -> OperationsProfile:
     return crm.operations
 
 
+def reviewed_after(crm: CrmState, pid: ProspectId, event: datetime) -> bool:
+    """A complete dossier recorded after the event is the review that lifts a hold."""
+    dossier = crm.prospects[pid].dossier
+    return bool(dossier and dossier.research.notes and dossier.at > event)
+
+
+def requalify_pending(crm: CrmState, pid: ProspectId) -> bool:
+    parked = crm.parked.get(pid)
+    return bool(parked and parked.requalify and not reviewed_after(crm, pid, parked.at))
+
+
 @dataclass(frozen=True)
 class Park:
     prospect_id: ProspectId
     reason: str
     until: date | None = None
+    requalify: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,14 +56,20 @@ def park_batch(crm: CrmState, payload: ParkBatch, at: datetime) -> tuple[CrmStat
         until = entry.until or day + timedelta(days=30)
         if not day <= until <= day + timedelta(days=365):
             raise CommandRejected("park until today or within the next 365 days")
-        additions[pid] = Parked(entry.reason.strip(), until, at)
+        # A later plain park cannot waive a requalification that is still owed.
+        requalify = entry.requalify or requalify_pending(crm, pid)
+        additions[pid] = Parked(entry.reason.strip(), until, at, requalify)
     return replace(crm, parked={**crm.parked, **additions}), {"parked": len(additions)}
 
 
 def park(crm: CrmState, payload: Park, at: datetime) -> tuple[CrmState, JsonObject]:
     updated, _ = park_batch(crm, ParkBatch((payload,)), at)
-    until = updated.parked[payload.prospect_id].until
-    return updated, {"prospectId": payload.prospect_id, "parkedUntil": until.isoformat()}
+    parked = updated.parked[payload.prospect_id]
+    result: JsonObject = {
+        "prospectId": payload.prospect_id,
+        "parkedUntil": parked.until.isoformat(),
+    }
+    return updated, result | ({"requalify": True} if parked.requalify else {})
 
 
 class Transition(StrEnum):

@@ -27,7 +27,7 @@ EXAMPLE = Path(__file__).resolve().parent.parent / "profiles/corvino-labs"
 RULES = OperationsProfile.load(EXAMPLE)
 POLICY = SendingPolicy.from_profile(RULES.profile)
 LABELS = {"opening": "fact", "subject": "detail", "closing": "permission"}
-CHOICES = dict(rooms="seen", need="uncovered", timing="now", budget="hint", access="generic")
+CHOICES = dict(rooms="seen", need="uncovered", timing="now", budget="hint", access="decision_maker")
 ROME = ZoneInfo("Europe/Rome")
 FAREWELL = "This is my last email on the subject."
 

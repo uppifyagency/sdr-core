@@ -350,6 +350,7 @@ def ingest_message(
         cc=payload.cc,
         thread_id=payload.thread_id,
         prospect_ids=tuple(sorted(linked)),
+        received_at=at,
     )
     crm = dataclasses.replace(
         crm,

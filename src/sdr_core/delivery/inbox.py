@@ -32,6 +32,8 @@ def _page(
     uids = [message.uid for message in batch.messages]
     if (
         (cursor and batch.next_cursor.uid_validity != cursor.uid_validity)
+        or len(uids) > limit
+        or batch.next_cursor.uid_validity <= 0
         or uids != sorted(set(uids))
         or any(uid <= after for uid in uids)
         or batch.next_cursor.after_uid != (uids[-1] if uids else after)
@@ -49,6 +51,8 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
     journal = Receipts(store.directory)
     inboxes = [(mailbox, "INBOX") for mailbox in mail.monitored]
     journal.align({(mail.sender, "Sent"), *inboxes}, store.read().ledger)
+    retries = journal.quarantined()
+    restarted = set()
     count = 0
 
     def record(message: Message, direction: Direction) -> Hold | None:
@@ -89,31 +93,22 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
     def scan(mailbox: MailboxId, folder: str, direction: Direction, whole: bool) -> None:
         # A first scan and a whole rescan find their own quarantine again.
         cursor = None if whole else journal.cursor(mailbox, folder)
-        if cursor is None:
-            journal.restart(mailbox, folder)
         try:
-            # Retry what earlier scans left behind. A message that has gone leaves quarantine.
-            for held in journal.quarantined():
-                if held[:2] != (mailbox, folder):
-                    continue
-                at = Cursor(held[2], held[3] - 1)
-                found = [
-                    m for m in _page(mail, mailbox, folder, at, 1).messages if m.uid == held[3]
-                ]
-                if not found or record(found[0], direction) is None:
-                    journal.release(held)
             batch = _page(mail, mailbox, folder, cursor, PAGE)
         except UidValidityChanged:
             # The old UIDs name other messages now. The ledger drops what it already holds.
-            journal.restart(mailbox, folder)
+            cursor = None
             batch = _page(mail, mailbox, folder, None, PAGE)
+        if cursor is None:
+            restarted.add((mailbox, folder))
+            journal.restart(mailbox, folder)
         while True:
             unsaved = []
             for message in batch.messages:
+                reason = record(message, direction)
                 if folder == "Sent" and message.message_id in pending:
                     key = message.message_id
-                    candidates[key] = None if key in candidates else message
-                reason = record(message, direction)
+                    candidates[key] = None if reason or key in candidates else message
                 if reason:
                     unsaved.append((message.uid, reason))
             # The page is in the ledger, so a crash from here on rereads nothing it needs.
@@ -133,6 +128,8 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             and receipt.message_id == key
             and message.sender == (mail.sender,)
             and message.to == (row.to,)
+            and not message.ambiguous_headers
+            and not message.bcc
             and not message.cc
             and message.subject == row.subject
             and message.body == row.body
@@ -142,4 +139,19 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
 
     for mailbox, folder in inboxes:
         scan(mailbox, folder, Direction.INBOUND, False)
+
+    # New arrivals in every mailbox come first. Retry only the previous scan's holds.
+    for held in retries:
+        mailbox, folder, validity, uid, _ = held
+        if (mailbox, folder) in restarted:
+            continue
+        journal.rotate(held)
+        page = _page(mail, mailbox, folder, Cursor(validity, uid - 1), 1)
+        direction = Direction.OUTBOUND if folder == "Sent" else Direction.INBOUND
+        if (
+            not page.messages
+            or page.messages[0].uid != uid
+            or record(page.messages[0], direction) is None
+        ):
+            journal.release(held, store.read().ledger)
     return count

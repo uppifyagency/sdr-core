@@ -1,6 +1,7 @@
 """Owner-visible data stays out of the metrics export."""
 
 import json
+import shutil
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,6 +30,7 @@ from sdr_core.core.model import (
     SequenceStep,
     ThreadId,
 )
+from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.report import anonymous_metrics, report, report_due
 from sdr_core.profile import load_profile
 
@@ -225,7 +227,7 @@ def _reply_at(crm, key, at):
     return ingest_message(crm, message, at)[0]
 
 
-def test_response_minutes_count_working_time_and_open_replies_accrue():
+def test_response_minutes_count_working_time_and_open_replies_accrue(tmp_path):
     # Friday 18:50 local, answered Monday 09:20: 10 + 20 working minutes, not 3750 on the clock.
     friday = datetime(2026, 6, 12, 16, 50, tzinfo=UTC)
     monday = datetime(2026, 6, 15, 7, 20, tzinfo=UTC)
@@ -248,6 +250,20 @@ def test_response_minutes_count_working_time_and_open_replies_accrue():
         "min": 15,
         "max": 30,
     }
+    directory = tmp_path / "profile"
+    shutil.copytree(Path(__file__).parents[1] / "profiles" / "corvino-labs", directory)
+    profile = directory / "profile.toml"
+    profile.write_text(
+        profile.read_text(encoding="utf-8").replace(
+            "[report]", "[report]\nreply_target_minutes = 15"
+        ),
+        encoding="utf-8",
+    )
+    configured = replace(crm, operations=OperationsProfile.load(directory))
+    result = anonymous_metrics(configured, observed)["responseMinutes"]
+    assert (result["target"], result["overTarget"]) == (15, 1)
+    after = anonymous_metrics(configured, observed + timedelta(seconds=1))["responseMinutes"]
+    assert after["overTarget"] == 2 and after["min"] == 15
     later = anonymous_metrics(crm, observed + timedelta(days=1))["responseMinutes"]
     assert (later["pending"], later["max"]) == (1, 15 + 600)
     again = _reply_at(crm, "private-again", observed - timedelta(minutes=5))

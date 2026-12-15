@@ -284,3 +284,10 @@ def test_hostile_nesting_is_an_issue_not_a_crash(tmp_path):
     with pytest.raises(ProfileError) as error:
         load_profile(tmp_path)
     assert [issue.field for issue in error.value.issues] == ["profile.toml"]
+
+
+@pytest.mark.parametrize("value", [False, 0, -1, 1.5, "15"])
+def test_reply_target_requires_positive_integer(value):
+    data = example_data()
+    data["report"]["reply_target_minutes"] = value
+    assert fields_of(data) == {"report.reply_target_minutes"}

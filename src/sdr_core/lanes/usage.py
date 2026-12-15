@@ -12,7 +12,7 @@ from pathlib import Path
 from sdr_core.adapters.runtime.base import FailureClass, Usage, count
 from sdr_core.core.codec import JsonObject, encode
 
-from .queue import Lane
+from .queue import Lane, _unique_keys
 
 LEDGER = "runs.jsonl"
 UNKNOWN = "(unknown)"
@@ -205,7 +205,7 @@ def read_usage(
         if not line.strip():
             continue
         try:
-            row = json.loads(line)
+            row = json.loads(line, object_pairs_hook=_unique_keys)
         except (ValueError, RecursionError):
             row = None
         if not isinstance(row, dict):

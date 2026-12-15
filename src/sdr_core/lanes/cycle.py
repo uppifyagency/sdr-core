@@ -15,6 +15,7 @@ from sdr_core.adapters.scheduler.locked import _try_lock
 from sdr_core.core.codec import decode, encode
 from sdr_core.profile import load_profile
 
+from .capacity import Band, estimate, excluded
 from .prompt import LANES, instructions
 from .queue import Lane, QueueSummary, ReplyState, choose_lane, fingerprint
 from .usage import RunRecord, RunStatus, append, label, reported
@@ -43,6 +44,7 @@ class Outcome:
     lane: Lane | None = None
     failure: FailureClass | None = None
     resume_at: datetime | None = None
+    band: Band | None = None
 
 
 def _write(path: Path, value: object) -> None:
@@ -55,18 +57,23 @@ def _local_time() -> datetime:
     return datetime.now().astimezone()
 
 
-def _select(queue: QueueSummary, history: dict[Lane, Attempts], now: datetime) -> Outcome:
+def _select(
+    queue: QueueSummary, history: dict[Lane, Attempts], now: datetime, band: Band
+) -> Outcome:
     stalled = {
         lane
         for lane, record in history.items()
         if record.count >= 3
         and now - record.started < HOUR
-        and record.digest == fingerprint(queue, lane)
+        and record.digest == fingerprint(queue, lane, follow_ups_only=band == Band.PRIORITY)
     }
-    lane = choose_lane(queue, stalled)
-    if lane is None:
-        return Outcome("stalled" if choose_lane(queue, set()) else "idle")
-    return Outcome("running", lane)
+    restricted = excluded(band, queue, now)
+    lane = choose_lane(queue, stalled | restricted)
+    if lane:
+        return Outcome("running", lane, band=band)
+    if choose_lane(queue, restricted):
+        return Outcome("stalled", band=band)
+    return Outcome("reserved" if choose_lane(queue) else "idle", band=band)
 
 
 @contextmanager
@@ -116,7 +123,7 @@ def run_once(
     *,
     read_paused: Callable[[], QueueSummary] | None = None,
     before_pause: Callable[[], None] | None = None,
-    perform: Callable[[Lane, Path], RunResult] | None = None,
+    perform: Callable[[Outcome, Path], RunResult] | None = None,
 ) -> Outcome:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     active = directory / "active"
@@ -143,20 +150,23 @@ def run_once(
             if state_path.exists()
             else State({}, None)
         )
-        now = clock()
-        if state.resume_at and now < state.resume_at:
+        if state.resume_at and clock() < state.resume_at:
             return beat(
                 Outcome("paused", resume_at=state.resume_at),
                 _pause_warning(read_paused or read_queue),
             )
 
         queue = read_queue()
-        selected = _select(queue, state.history, now)
+        now = clock()
+        band = estimate(directory, now, state.resume_at)
+        selected = _select(queue, state.history, now, band)
         lane = selected.lane
         if lane is None:
             return beat(selected)
         prompt = instructions(load_profile(profile), lane) if perform is None else ""
-        digest = fingerprint(queue, lane)
+        if lane == Lane.OUTREACH and band == Band.PRIORITY:
+            prompt += "Only due followUps. Skip first contacts and historical follow-ups.\n"
+        digest = fingerprint(queue, lane, follow_ups_only=band == Band.PRIORITY)
         previous = state.history.get(lane)
         count = previous.count if previous and previous.digest == digest else 0
         attempts = Attempts(digest, count + 1, now)
@@ -169,15 +179,15 @@ def run_once(
             # An unwritable ledger stops here, before the start is counted or a model is called.
             append(directory, run)
             # Count starts, including crashed or timed-out calls, so they cannot starve other work.
-            _write(state_path, State(history, None))
+            _write(state_path, State(history, state.resume_at))
             try:
                 with _heartbeat(lambda: beat(selected)):
                     if perform is None:
                         result = runtime.run(prompt, Path(workdir), LANES[lane][0], None)
                     else:
-                        result = perform(lane, Path(workdir))
+                        result = perform(selected, Path(workdir))
             except Exception:
-                beat(Outcome("failed", lane))
+                beat(replace(selected, status="failed"))
                 failed = replace(run, status=RunStatus.FAILED, failure=FailureClass.OTHER)
                 with suppress(OSError):
                     append(directory, replace(failed, finished_at=clock()))
@@ -188,7 +198,7 @@ def run_once(
         failure = runtime.classify_failure(result.diagnostics) if result.returncode else None
         if not result.returncode:
             status = RunStatus.BLOCKED if result.blocked else RunStatus.COMPLETED
-            outcome = Outcome(status.value, lane)
+            outcome = replace(selected, status=status.value)
         else:
             status = RunStatus.FAILED
             if failure == FailureClass.USAGE_LIMIT:
@@ -196,7 +206,7 @@ def run_once(
                 _write(state_path, State(history, resume))
             elif failure == FailureClass.AUTH:
                 active.unlink(missing_ok=True)
-            outcome = Outcome("failed", lane, failure, resume)
+            outcome = Outcome("failed", lane, failure, resume, band)
         beat(outcome)
         # Accounting comes last: the pause, the suspension and the heartbeat are already durable.
         append(

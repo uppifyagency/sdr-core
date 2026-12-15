@@ -19,6 +19,12 @@ two days. `pending` counts customer replies that still wait for an answer. Each 
 accrues until the moment of the readout. Without adopted rules there is no calendar, so no
 reply is measured.
 
+To count late replies, set `reply_target_minutes = 30` (or another positive integer)
+under `[report]` in `profile.toml` and adopt the updated rules. This adds `target` and
+`overTarget` to `responseMinutes`. Both answered and pending cases count when their
+working time strictly exceeds the target, before rounding. Omit the field to keep
+the existing profile digest and metrics shape.
+
 ## Read one lane
 
 Use the full queue for scheduler input. Its `contactChecks` list matches
@@ -92,6 +98,48 @@ start row cannot be written, the run stops before it calls a model.
 
 A simulated delivery run that needs no model call records zero tokens, which is known.
 The ledger does not count sends or handled replies. Read those from `sdr report`.
+
+## Reserve model capacity for replies
+
+After observing a reset, put `capacity.json` next to `runs.jsonl` in the private
+state directory. Use your own dates, integer budget and nonnegative integer weights.
+This example uses arbitrary local units. Only runs in this directory contribute.
+The provider may also charge for activity elsewhere.
+
+```json
+{
+  "observedReset": "2026-12-15T09:00:00+01:00",
+  "until": "2026-12-15T14:00:00+01:00",
+  "budget": 100000,
+  "weights": {"input": 1, "cached": 0, "output": 2},
+  "thresholds": {"normal": 50, "reduced": 30, "priority": 15}
+}
+```
+
+Use a positive budget and at least one positive weight. Each concluded run starting
+in the window contributes `netInput × input weight + cached × cached weight + output × output weight`,
+including failed and blocked attempts. The optional thresholds above are the defaults.
+They are strictly decreasing percentages from 100 down to 1. The scheduler chooses
+the highest threshold met by the unspent share of the local budget.
+
+| Outcome band | Eligible work after replies and reminders |
+| --- | --- |
+| `off` (file absent) or `normal` | Usual outreach and research |
+| `reduced` | Outreach, plus research during minutes 00–09, 20–29 and 40–49 of the scheduler clock |
+| `priority` | Due follow-ups with an available send slot |
+| `replies` or `unknown` | None |
+
+A `reserved` outcome defers work without starting a run. Regular send checks still
+apply. The automatic owner report runs independently. A provider pause takes
+precedence even if the file is removed. After a pause the observed reset must be
+at least as recent as the provider resume time. The window includes the reset and
+excludes `until`. It never rolls forward automatically.
+
+Inspect `sdr usage` if the band is `unknown`. Check for a missing or empty ledger, anomalies,
+open or future runs, a run crossing the reset, or missing counters in the window.
+An invalid or expired configuration also gives this band. Correct the evidence or
+replace the window after an observed reset. Removing the configuration disables
+the reserve without changing provider state.
 
 ## Trusted setup
 

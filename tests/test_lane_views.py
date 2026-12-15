@@ -201,6 +201,7 @@ def test_quota_pause_with_reply_and_due_report(tmp_path, automatic, monkeypatch)
     if automatic:
         host.report_mode = ReportMode.SEND
     paused = pause(tmp_path, now)
+    (tmp_path / "capacity.json").write_text("invalid")
     monkeypatch.setattr(host, "sync", lambda: pytest.fail("unexpected ordinary scan"))
     ledger = (tmp_path / "runs.jsonl").read_bytes()
     runtime = FakeRuntime()

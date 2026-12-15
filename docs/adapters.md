@@ -23,7 +23,9 @@ unresolved attempt. The examples below exercise only the fake adapters.
 
 Keep one cursor per mailbox and folder. Start with `None`, ingest the messages,
 then persist `next_cursor`. Continue while `has_more` is true. Saving the cursor
-before ingestion can lose messages after a crash.
+before ingestion can lose messages after a crash. The delivery scan follows this
+rule and stores its cursors in the receipt journal. See
+[mailbox scans](delivery.md#mailbox-scans-and-quarantine).
 
 ```python
 from sdr_core.adapters.mail.base import MailboxId

@@ -3,6 +3,20 @@ max_age_days = 30
 a_from = 8
 b_from = 5
 
+# A total above the threshold is not enough. Step 1 also needs every level listed in
+# `require`. A `monitor` level means the account is real but the moment is not: wait.
+[first_contact]
+require = { rooms = ["seen"], need = ["partial", "uncovered"], budget = ["hint", "documented"], access = ["decision_maker"] }
+monitor = { timing = ["unknown", "later"] }
+
+# Steps after the first ignore the thresholds above. They stop for review when a later
+# dossier shows an exclusion, says to wait, or loses a required level. `hold_after` lists
+# the events that also stop them: "failed_attempt" and "auto_reply" are available.
+[follow_up]
+require = { access = ["decision_maker"] }
+monitor = { timing = ["unknown", "later"] }
+hold_after = ["failed_attempt"]
+
 # Choose one level per axis. The best levels must add up to 10.
 # Any listed exclusion forces tier C, regardless of the total.
 [axes.rooms]

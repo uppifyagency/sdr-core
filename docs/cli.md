@@ -35,7 +35,7 @@ simulation uses the host clock and starts without prospects.
 | --- | --- |
 | `demo [--runtime fake\|codex]` | Rehearse the fictional first contact. The default draft is offline. The optional Codex runtime requires Git, file symlinks and an authenticated CLI and consumes remote quota. |
 | `configure` | Adopt the trusted rules or update them. Changed rules invalidate ready drafts. |
-| `ingest` | Scan simulated folders and record freshness after a complete sync. |
+| `ingest` | Scan simulated folders. Record freshness only after a complete scan with an empty [quarantine](delivery.md#mailbox-scans-and-quarantine). |
 | `prepare --payload JSON [--reply]` | Store a sequence step or reply using the [payload fields](operations.md). |
 | `reserve --outreach-id ID` | Check eligibility, reserve and dispatch a ready draft to fake mail, then record the result. |
 | `outcome --outreach-id ID` | Reconcile local evidence for an attempt. No receipt argument is accepted. |
@@ -65,7 +65,7 @@ These commands default to `--data-dir ~/.sdr` and, except for `metrics`,
 | `report` | Private daily report. Reading it does not mark it delivered. |
 | `metrics` | Aggregate metrics without a profile argument. |
 | `experiment` | Experiment ID, dimension and variants. |
-| `park` | Prospect ID, reason and optional end time. |
+| `park` | Prospect ID, reason and optional end date. `requalify: true` also asks for a complete dossier recorded after the parking before any step. |
 | `park-batch` | A `parks` array applied atomically. |
 | `update-deal` | Prospect ID and deal transition. |
 | `resolve-non-commercial` | Message ID and evidence for dismissing unrelated mail. |

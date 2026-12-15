@@ -25,7 +25,7 @@ COMMANDS = {
     "report": "show today's private report without sending it",
     "metrics": "export anonymous aggregate metrics",
     "experiment": "declare an experiment with id, dimension and variants",
-    "park": "defer a prospect with prospectId, reason and optional until",
+    "park": "defer a prospect with prospectId, reason and optional until and requalify",
     "park-batch": "defer prospects atomically with a parks array",
     "update-deal": "record a prospectId and deal transition",
     "resolve-non-commercial": "dismiss unrelated mail with messageId and evidence",

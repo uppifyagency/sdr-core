@@ -20,6 +20,7 @@ from sdr_core.adapters.mail.imap_readonly import (
     ImapConfig,
     ImapReadOnlySource,
     ReadOnlyIMAP4,
+    parse_message,
     quote_folder,
 )
 
@@ -356,3 +357,9 @@ def test_bad_arguments_are_rejected(imap):
     with pytest.raises(ValueError):
         quote_folder("INBOX\r\nA1 STORE 1 +FLAGS (\\Deleted)")
     assert quote_folder('a "b" \\c') == '"a \\"b\\" \\\\c"'
+
+
+@pytest.mark.parametrize("charset", ["undefined", "idna", "no-such-charset"])
+def test_a_body_in_an_unusable_charset_is_still_read(charset) -> None:
+    raw = f"Content-Type: text/plain; charset={charset}\r\n\r\nStop".encode()
+    assert parse_message(1, raw, len(raw), 1000).body == "Stop"

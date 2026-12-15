@@ -90,15 +90,23 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
 
 ## One cycle
 
-1. Only the trusted adapter supplies `ingest_message`, `record_mailbox_sync` and `outcome`.
-   Log the sync only after all messages have been ingested. Use `Command.parse_untrusted`
+1. Only the trusted adapter supplies `ingest_message`, `begin_mailbox_sync`,
+   `record_mailbox_sync` and `outcome`. Send `begin_mailbox_sync` with an empty payload
+   before a scan. It clears the sync time, so an interrupted scan cannot leave an older
+   one in force. Log the sync only after all messages have been ingested and no message
+   is in [quarantine](delivery.md#mailbox-scans-and-quarantine). Use `Command.parse_untrusted`
    for HTTP or model input, with a narrower per-lane allowlist and a host-supplied timestamp.
    Never give a model access to the data directory, provider credentials or the admin path.
 2. Call `build_queue(snapshot.crm, rules, now)` from `sdr_core.core.queue`. Pass the result
    to `choose_lane` or serialize `queue.as_json()`. The scheduler accepts that same
    `sdr-queue/1` document via `load_queue`. The outreach lane is called contacts in the skills.
    Only `agent` replies block outreach. Review suppressions before answering.
-   `historicalFollowUps` is internal review only. A trusted operator may adopt a verified
+   `deferred` lists prospects that wait for a review instead of a date. Its counts per
+   reason are complete, its sample is capped and moves each day, and it never creates
+   lane work. First contacts wait as `excluded`, `research`, `monitor` or `requalify`.
+   Follow-ups wait as `review`, `timing`, `contact`, `requalify`, `failed_attempt` or
+   `auto_reply`. A complete dossier recorded after the event lifts the last three.
+   Replies are never deferred. `historicalFollowUps` is internal review only. A trusted operator may adopt a verified
    earlier outbound with `resume_history` using prospectId, messageId and outreachId.
 3. For each write use `Store.execute(snapshot.revision, command)`, then read a fresh snapshot.
    Reuse a command ID only for a retry of the same content. Re-evaluate the queue after

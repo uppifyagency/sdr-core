@@ -6,7 +6,7 @@ import os
 import tomllib
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -41,12 +41,57 @@ class Axis:
     exclude: Mapping[str, str]
 
 
+class FirstContact(StrEnum):
+    """Where a prospect stands before step 1. Only REVIEW lets a first contact be written."""
+
+    EXCLUDED = "excluded"
+    RESEARCH = "research"
+    MONITOR = "monitor"
+    REVIEW = "review"
+
+
+class FollowUp(StrEnum):
+    """Whether a started sequence may go on. Only CONTINUE lets the next step out."""
+
+    REVIEW = "review"
+    TIMING = "timing"
+    CONTACT = "contact"
+    CONTINUE = "continue"
+
+
+class Hold(StrEnum):
+    """An event that makes the next step wait for a review instead of a date."""
+
+    REQUALIFY = "requalify"
+    FAILED_ATTEMPT = "failed_attempt"
+    AUTO_REPLY = "auto_reply"
+
+
+Levels = Mapping[str, tuple[str, ...]]  # axis -> levels
+
+
+@dataclass(frozen=True)
+class FirstContactRule:
+    require: Levels = field(default_factory=dict)
+    monitor: Levels = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class FollowUpRule:
+    require: Levels = field(default_factory=dict)
+    monitor: Levels = field(default_factory=dict)
+    hold_after: tuple[Hold, ...] = ()
+
+
 @dataclass(frozen=True)
 class DossierPolicy:
     max_age: timedelta
     a_from: int
     b_from: int
     axes: tuple[Axis, ...]
+    first_contact: FirstContactRule = FirstContactRule()
+    # None keeps follow-ups ungated, as every profile adopted before this section existed.
+    follow_up: FollowUpRule | None = None
 
 
 def _invalid(field: str, message: str) -> ProfileError:
@@ -83,6 +128,79 @@ def _axis(name: str, data: object) -> Axis:
     return Axis(name, description, points, exclude)
 
 
+def _levels(axes: Mapping[str, Axis], data: object, path: str) -> Levels:
+    if not isinstance(data, dict):
+        raise _invalid(path, "expected a table of axis levels")
+    for name, levels in data.items():
+        axis = axes.get(name)
+        if (
+            axis is None
+            or not isinstance(levels, list)
+            or not levels
+            or any(not isinstance(level, str) or level not in axis.points for level in levels)
+            or len(set(levels)) != len(levels)
+        ):
+            raise _invalid(f"{path}.{name}", "expected a known axis and a list of its levels")
+    return {name: tuple(levels) for name, levels in data.items()}
+
+
+def _gate(axes: Mapping[str, Axis], data: object, path: str, extra: frozenset[str] = frozenset()):
+    """Levels that open the step and levels that mean wait. The two never overlap."""
+    if not isinstance(data, dict):
+        raise _invalid(path, "expected a table")
+    _keys(data, path + ".", {"require", "monitor", *extra})
+    require = _levels(axes, data.get("require", {}), path + ".require")
+    monitor = _levels(axes, data.get("monitor", {}), path + ".monitor")
+    for name, levels in require.items():
+        blocked = sorted(set(levels) & (axes[name].exclude.keys() | set(monitor.get(name, ()))))
+        if blocked:
+            raise _invalid(
+                f"{path}.require.{name}", f"level {blocked[0]!r} is also an exclusion or a monitor"
+            )
+    return require, monitor
+
+
+def _open(axis: Axis, *gates: tuple[Levels, Levels]) -> set[str]:
+    """Levels of the axis that every given gate lets through."""
+    levels = set(axis.points) - axis.exclude.keys()
+    for require, monitor in gates:
+        levels &= set(require.get(axis.name, axis.points))
+        levels -= set(monitor.get(axis.name, ()))
+    return levels
+
+
+def _check_reachable(policy: DossierPolicy) -> None:
+    """Refuse rules under which no dossier could open a step."""
+    first = (policy.first_contact.require, policy.first_contact.monitor)
+    best = 0
+    for axis in policy.axes:
+        levels = _open(axis, first)
+        if not levels:
+            raise _invalid(f"first_contact.{axis.name}", "no level can open a first contact")
+        best += max(axis.points[level] for level in levels)
+        rule = policy.follow_up
+        if rule and not _open(axis, first, (rule.require, rule.monitor)):
+            raise _invalid(
+                f"follow_up.{axis.name}", "no level opens a first contact and its follow-ups"
+            )
+    if best < policy.b_from:
+        raise _invalid("first_contact.require", f"the best total is {best}, below b_from")
+
+
+def _follow_up(axes: Mapping[str, Axis], data: object) -> FollowUpRule:
+    require, monitor = _gate(axes, data, "follow_up", frozenset({"hold_after"}))
+    assert isinstance(data, dict)
+    events = data.get("hold_after", [])
+    allowed = {Hold.FAILED_ATTEMPT.value, Hold.AUTO_REPLY.value}
+    if (
+        not isinstance(events, list)
+        or any(not isinstance(event, str) or event not in allowed for event in events)
+        or len(set(events)) != len(events)
+    ):
+        raise _invalid("follow_up.hold_after", f"expected a list from {sorted(allowed)}")
+    return FollowUpRule(require, monitor, tuple(Hold(event) for event in events))
+
+
 def load_dossier_policy(profile_dir: Path) -> DossierPolicy:
     try:
         with (profile_dir / "dossier.toml").open("rb") as file:
@@ -93,7 +211,7 @@ def load_dossier_policy(profile_dir: Path) -> DossierPolicy:
 
 
 def parse_dossier_policy(data: dict) -> DossierPolicy:
-    _keys(data, "", {"max_age_days", "a_from", "b_from", "axes"})
+    _keys(data, "", {"max_age_days", "a_from", "b_from", "axes", "first_contact", "follow_up"})
     days, a, b = (data.get(key) for key in ("max_age_days", "a_from", "b_from"))
     if type(days) is not int or not 1 <= days <= 365:
         raise _invalid("max_age_days", "expected an integer from 1 to 365")
@@ -105,7 +223,12 @@ def parse_dossier_policy(data: dict) -> DossierPolicy:
     axes = tuple(_axis(name, table) for name, table in tables.items())
     if sum(max(axis.points.values()) for axis in axes) != 10:
         raise _invalid("axes", "maximum points must sum to 10")
-    return DossierPolicy(timedelta(days=days), a, b, axes)
+    named = {axis.name: axis for axis in axes}
+    first = FirstContactRule(*_gate(named, data.get("first_contact", {}), "first_contact"))
+    follow = _follow_up(named, data["follow_up"]) if "follow_up" in data else None
+    policy = DossierPolicy(timedelta(days=days), a, b, axes, first, follow)
+    _check_reachable(policy)
+    return policy
 
 
 @dataclass(frozen=True)
@@ -150,6 +273,8 @@ class ScoredDossier:
     score: int
     tier: Tier
     exclusions: tuple[str, ...]
+    # Axes with no valid choice. A check nobody made is not a check that found nothing.
+    unchecked: tuple[str, ...] = ()
 
 
 def _host(url: str) -> str:
@@ -169,26 +294,32 @@ def _outside_source(website: str | None, sources: tuple[str, ...]) -> bool:
     )
 
 
-def score(
-    policy: DossierPolicy, registry: Registry, prospect: Prospect, dossier: Dossier
-) -> ScoredDossier:
-    exclusions = _choice_errors(policy, dossier.choices)
-    points = 0
+def _axes(policy: DossierPolicy, choices: Mapping[str, str]) -> tuple[int, list[str]]:
+    """Points and exclusions that the chosen levels carry on their own."""
+    points, exclusions = 0, []
     for axis in policy.axes:
-        choice = dossier.choices.get(axis.name)
+        choice = choices.get(axis.name)
         if choice in axis.points:
             points += axis.points[choice]
             if choice in axis.exclude:
                 exclusions.append(axis.exclude[choice])
+    return points, exclusions
+
+
+def score(
+    policy: DossierPolicy, registry: Registry, prospect: Prospect, dossier: Dossier
+) -> ScoredDossier:
+    unchecked = _choice_errors(policy, dossier.choices)
+    points, exclusions = _axes(policy, dossier.choices)
     if not _outside_source(prospect.website, dossier.research.sources):
         exclusions.append("no source outside the prospect's own site")
     segment = registry.segments.get(prospect.segment) if prospect.segment else None
     if not segment or prospect.country not in segment.countries:
         exclusions.append("country outside the segment")
     tier = Tier.C
-    if not exclusions and points >= policy.b_from:
+    if not exclusions and not unchecked and points >= policy.b_from:
         tier = Tier.A if points >= policy.a_from else Tier.B
-    return ScoredDossier(points, tier, tuple(exclusions))
+    return ScoredDossier(points, tier, tuple(exclusions), tuple(unchecked))
 
 
 def _research_needed(policy: DossierPolicy, dossier: Dossier | None, now: datetime) -> str | None:
@@ -207,22 +338,70 @@ def _research_needed(policy: DossierPolicy, dossier: Dossier | None, now: dateti
     return None
 
 
+@dataclass(frozen=True)
+class FirstContactDecision:
+    outcome: FirstContact
+    reason: str | None = None  # None only for REVIEW
+
+
+def _off(levels: Levels, choices: Mapping[str, str], inside: bool) -> str:
+    """Name the axes whose choice is inside the listed levels, or outside them."""
+    return ", ".join(
+        f"{axis} is {choices.get(axis)}"
+        for axis, listed in levels.items()
+        if (choices.get(axis) in listed) is inside
+    )
+
+
+def first_contact(
+    policy: DossierPolicy, registry: Registry, prospect: Prospect, now: datetime
+) -> FirstContactDecision:
+    """Decide from the current policy. A total above the threshold is necessary, never enough."""
+    if not prospect.segment:
+        return FirstContactDecision(FirstContact.EXCLUDED, "no segment")
+    if reason := registry.closed_reason(prospect.segment):
+        return FirstContactDecision(FirstContact.EXCLUDED, reason)
+    if reason := _research_needed(policy, prospect.dossier, now):
+        return FirstContactDecision(FirstContact.RESEARCH, reason)
+    assert prospect.dossier is not None
+    choices = prospect.dossier.choices
+    result = score(policy, registry, prospect, prospect.dossier)
+    if result.exclusions:
+        return FirstContactDecision(
+            FirstContact.EXCLUDED, "tier C: " + "; ".join(result.exclusions)
+        )
+    if result.unchecked:
+        return FirstContactDecision(FirstContact.RESEARCH, "tier C: " + "; ".join(result.unchecked))
+    if waiting := _off(policy.first_contact.monitor, choices, inside=True):
+        return FirstContactDecision(FirstContact.MONITOR, f"monitor: {waiting}")
+    if result.tier == Tier.C:
+        return FirstContactDecision(FirstContact.RESEARCH, f"tier C: score {result.score} below B")
+    if missing := _off(policy.first_contact.require, choices, inside=False):
+        return FirstContactDecision(FirstContact.RESEARCH, f"required level missing: {missing}")
+    return FirstContactDecision(FirstContact.REVIEW)
+
+
 def first_step_refusal(
     policy: DossierPolicy, registry: Registry, prospect: Prospect, now: datetime
 ) -> str | None:
-    if not prospect.segment:
-        return "no segment"
-    reason = registry.closed_reason(prospect.segment) or _research_needed(
-        policy, prospect.dossier, now
-    )
-    if reason:
-        return reason
-    assert prospect.dossier is not None
-    result = score(policy, registry, prospect, prospect.dossier)
-    if result.tier == Tier.C:
-        detail = "; ".join(result.exclusions) or f"score {result.score} below B"
-        return f"tier C: {detail}"
-    return None
+    return first_contact(policy, registry, prospect, now).reason
+
+
+def follow_up(policy: DossierPolicy, prospect: Prospect) -> FollowUp:
+    """Judge continuity from the dossier alone: no threshold, age, segment or country."""
+    rule = policy.follow_up
+    if rule is None:
+        return FollowUp.CONTINUE
+    dossier = prospect.dossier
+    if not dossier or not dossier.research.notes:
+        return FollowUp.REVIEW
+    if _choice_errors(policy, dossier.choices) or _axes(policy, dossier.choices)[1]:
+        return FollowUp.REVIEW
+    if _off(rule.monitor, dossier.choices, inside=True):
+        return FollowUp.TIMING
+    if _off(rule.require, dossier.choices, inside=False):
+        return FollowUp.CONTACT
+    return FollowUp.CONTINUE
 
 
 def to_research(policy: DossierPolicy, crm: CrmState, now: datetime) -> tuple[ProspectId, ...]:
@@ -265,7 +444,7 @@ def archive(root: Path, entries: Iterable[tuple[Prospect, ScoredDossier]]) -> Pa
                 "prospect": {**identity, "website": prospect.website, "country": prospect.country},
                 "dossier": encode(prospect.dossier),
                 **rating,
-                "exclusions": result.exclusions,
+                "exclusions": (*result.unchecked, *result.exclusions),
             }
         )
         digest = hashlib.sha256(content).hexdigest()

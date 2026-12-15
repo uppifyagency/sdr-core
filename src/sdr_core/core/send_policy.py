@@ -151,6 +151,19 @@ def configure_sending(
     return dataclasses.replace(crm, policy=payload), {"configured": True}
 
 
+@dataclass(frozen=True)
+class MailboxScan:
+    pass
+
+
+def begin_mailbox_sync(
+    crm: CrmState, payload: MailboxScan, at: datetime
+) -> tuple[CrmState, JsonObject]:
+    """An open scan certifies nothing. Only its complete end restores freshness, so a scan
+    that fails, quarantines a message or loses its process keeps reservations closed."""
+    return dataclasses.replace(crm, mailbox_synced_at=None), {"mailboxSyncedAt": None}
+
+
 def record_mailbox_sync(
     crm: CrmState, payload: MailboxSync, at: datetime
 ) -> tuple[CrmState, JsonObject]:

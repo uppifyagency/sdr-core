@@ -7,6 +7,10 @@ description: Use to write a step of the sequence, from the first contact (step 1
 
 Read `context.md` and the `voice` skill first. For step 1, read only the research notes.
 
+Write only for the entries of `newContacts` and `followUps`. The CRM judges the dossier
+again when you prepare and when you reserve, so an older draft can be refused. Skip the
+prospects under `deferred`: they wait for new research, not for an email.
+
 ## Step 1
 
 1. **Notes.** Each entry of `newContacts` carries the research notes (`read`, `forWhom`,
@@ -34,6 +38,10 @@ Never write a fake "Re:" or "Fwd:". The CRM sends steps 2 and later as replies i
 thread, with "Re:" and the step 1 subject.
 
 ## Follow-ups
+
+A follow-up does not need the score of a first contact. It stops for review when the
+dossier shows an exclusion (`review`), says to wait (`timing`) or lacks a level under
+`follow_up.require` (`contact`). You can always answer a customer who wrote to us.
 
 Each follow-up continues the first email of its thread and adds one new thing. See
 [the follow-up guide](references/follow-ups.md). A reply stops the sequence: from then on,

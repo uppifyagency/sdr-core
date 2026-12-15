@@ -570,6 +570,8 @@ class Parked:
     reason: str
     until: date
     at: datetime
+    # The date alone does not reopen the contact: it needs a complete dossier dated after `at`.
+    requalify: bool = False
 
 
 @dataclass(frozen=True)

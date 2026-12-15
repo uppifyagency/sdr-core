@@ -104,7 +104,9 @@ def test_bound_admission_and_experiment_allocations(crm):
             prospectIds=[],
             evidence="No matches",
         )
-    choices = dict(rooms="seen", need="uncovered", timing="now", budget="hint", access="generic")
+    choices = dict(
+        rooms="seen", need="uncovered", timing="now", budget="hint", access="decision_maker"
+    )
     payload = dict(research=encode(research()), choices=choices)
     crm = run(crm, "record_dossier", prospectId=a, **payload)
     crm = run(

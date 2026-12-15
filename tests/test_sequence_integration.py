@@ -145,7 +145,9 @@ def test_edit_and_research_survive_sending_and_replay():
         ),
         START,
     )
-    choices = dict(rooms="seen", need="uncovered", timing="now", budget="hint", access="generic")
+    choices = dict(
+        rooms="seen", need="uncovered", timing="now", budget="hint", access="decision_maker"
+    )
     flow.run(
         "record_dossier", dict(prospectId=pid, research=encode(research()), choices=choices), START
     )

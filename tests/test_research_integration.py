@@ -37,7 +37,9 @@ def add(key):
 def test_rebuild_keeps_both_records_after_adding_another_prospect():
     initial = apply(CrmState(), {}, add("first"), 1)
     pid = initial.result["prospectId"]
-    choices = dict(rooms="seen", need="uncovered", timing="now", budget="hint", access="generic")
+    choices = dict(
+        rooms="seen", need="uncovered", timing="now", budget="hint", access="decision_maker"
+    )
     payload = dict(prospectId=pid, research=encode(research()), choices=choices)
     dossier = command("research", "record_dossier", **payload)
     block = command(

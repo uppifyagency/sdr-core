@@ -1,0 +1,408 @@
+"""First-contact gate, follow-up continuity, requalification parking and visible deferrals."""
+
+import json
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+from samples import AT, research
+from test_research import BEST, BISTRO, POLICY, REGISTRY
+from test_sequence import BUYER, CHOICES, RULES, Flow, local
+from test_sequence_integration import DUE, START, ingest
+from test_statechart import QUESTION, THREAD, accept, answer
+
+from sdr_core.core import work
+from sdr_core.core.activity import StepDeferred
+from sdr_core.core.codec import decode, encode
+from sdr_core.core.commands import rebuild
+from sdr_core.core.model import CrmState, Dossier, Parked, SegmentId
+from sdr_core.core.operations_profile import OperationsProfile, _digest
+from sdr_core.core.queue import SAMPLE, build_queue
+from sdr_core.core.research import (
+    FirstContact,
+    FollowUp,
+    Hold,
+    Tier,
+    first_contact,
+    follow_up,
+    parse_dossier_policy,
+    score,
+)
+from sdr_core.core.store import Store
+from sdr_core.lanes.queue import Lane, choose_lane, fingerprint, load_queue, summarize
+
+AUTO = {"Auto-Submitted": "auto-replied"}
+LATER = "2027-02-05 10:05"
+
+
+def lead(**changes):
+    return replace(BISTRO, dossier=Dossier(research(), BEST | changes, AT))
+
+
+def outcome(prospect, policy=POLICY):
+    return first_contact(policy, REGISTRY, prospect, AT).outcome
+
+
+def rules(change) -> OperationsProfile:
+    data = json.loads(RULES.document)
+    change(data["dossier"])
+    document = json.dumps(data)
+    return OperationsProfile(RULES.version, document, _digest(RULES.version, document))
+
+
+def begun(profile=None):
+    flow = Flow()
+    if profile:
+        flow.run("configure_operations", encode(profile), "2027-01-04 08:00")
+    flow.buyer = flow.prospect(BUYER)
+    flow.send("first", flow.buyer, BUYER, 1, START)
+    flow.sync(DUE)
+    return flow
+
+
+def study(flow, pid, when, **changes):
+    payload = dict(prospectId=pid, research=encode(research()), choices=CHOICES | changes)
+    flow.run("record_dossier", payload, when)
+
+
+def queue(flow, when=DUE):
+    assert rebuild(flow.ledger.values()) == flow.crm == decode(CrmState, encode(flow.crm))
+    return build_queue(flow.crm, flow.crm.operations, local(when)).as_json()
+
+
+def test_best_dossier_opens_the_review_and_the_follow_ups():
+    assert first_contact(POLICY, REGISTRY, BISTRO, AT).reason is None
+    assert outcome(BISTRO) == FirstContact.REVIEW
+    assert follow_up(POLICY, BISTRO) == FollowUp.CONTINUE
+
+
+@pytest.mark.parametrize(
+    "changes", [{"access": "generic"}, {"rooms": "unclear"}, {"budget": "unknown"}]
+)
+def test_a_score_above_the_threshold_does_not_replace_a_required_level(changes):
+    prospect = lead(**changes)
+    rating = score(POLICY, REGISTRY, prospect, prospect.dossier)
+    assert rating.score >= POLICY.a_from and rating.tier == Tier.A
+    decision = first_contact(POLICY, REGISTRY, prospect, AT)
+    assert decision.outcome == FirstContact.RESEARCH
+    (axis,) = changes
+    assert decision.reason == f"required level missing: {axis} is {changes[axis]}"
+
+
+@pytest.mark.parametrize("timing", ["later", "unknown"])
+def test_wait_comes_before_missing_levels_and_after_exclusions(timing):
+    waiting = lead(timing=timing, access="generic", rooms="unclear", budget="unknown")
+    assert outcome(waiting) == FirstContact.MONITOR
+    assert follow_up(POLICY, waiting) == FollowUp.TIMING
+    excluded = lead(timing=timing, need="covered")
+    assert outcome(excluded) == FirstContact.EXCLUDED
+    assert follow_up(POLICY, excluded) == FollowUp.REVIEW
+
+
+def test_a_check_nobody_made_is_not_a_check_that_found_nothing():
+    extra = dict(description="Is the building listed?", points={"no": 0, "yes": 0})
+    extra["exclude"] = {"yes": "the building is listed"}
+    data = json.loads(RULES.document)["dossier"]
+    data["axes"]["listed"] = extra
+    policy = parse_dossier_policy(data)
+    rating = score(policy, REGISTRY, BISTRO, BISTRO.dossier)
+    assert rating.exclusions == () and rating.unchecked == ("axis 'listed': no valid choice",)
+    assert rating.tier == Tier.C
+    assert outcome(BISTRO, policy) == FirstContact.RESEARCH
+    assert follow_up(policy, BISTRO) == FollowUp.REVIEW
+    checked = lead(listed="no")
+    assert outcome(checked, policy) == FirstContact.REVIEW
+    assert follow_up(policy, checked) == FollowUp.CONTINUE
+    assert outcome(lead(listed="yes"), policy) == FirstContact.EXCLUDED
+
+
+def test_segment_and_missing_research_decide_before_the_dossier():
+    assert outcome(replace(BISTRO, segment=None)) == FirstContact.EXCLUDED
+    closed = replace(BISTRO, segment=SegmentId("music-schools"))
+    assert outcome(closed) == FirstContact.EXCLUDED
+    assert outcome(replace(BISTRO, country="US")) == FirstContact.EXCLUDED
+    assert outcome(replace(BISTRO, dossier=None)) == FirstContact.RESEARCH
+    stale = first_contact(POLICY, REGISTRY, BISTRO, AT + POLICY.max_age)
+    assert stale.outcome == FirstContact.RESEARCH
+
+
+def test_follow_ups_ignore_threshold_age_and_segment():
+    strict = replace(POLICY, a_from=10, b_from=9)
+    weak = lead(rooms="unclear", need="partial", budget="unknown")
+    assert score(strict, REGISTRY, weak, weak.dossier).tier == Tier.C
+    assert outcome(weak, strict) == FirstContact.RESEARCH
+    assert follow_up(strict, weak) == FollowUp.CONTINUE
+    closed = replace(weak, segment=SegmentId("music-schools"), country="US")
+    assert follow_up(strict, closed) == FollowUp.CONTINUE
+    assert follow_up(POLICY, lead(access="generic")) == FollowUp.CONTACT
+    assert follow_up(POLICY, replace(BISTRO, dossier=None)) == FollowUp.REVIEW
+    assert follow_up(POLICY, lead(access="central")) == FollowUp.REVIEW
+
+
+def test_a_profile_without_the_new_sections_keeps_its_earlier_decisions():
+    data = json.loads(RULES.document)["dossier"]
+    del data["first_contact"], data["follow_up"]
+    plain = parse_dossier_policy(data)
+    assert plain.follow_up is None and not plain.first_contact.require
+    assert outcome(lead(access="generic", timing="later"), plain) == FirstContact.REVIEW
+    assert follow_up(plain, replace(BISTRO, dossier=None)) == FollowUp.CONTINUE
+    assert POLICY.follow_up.hold_after == (Hold.FAILED_ATTEMPT,)
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"access": "generic"}, "contact"),
+        ({"timing": "later"}, "timing"),
+        ({"need": "covered"}, "review"),
+    ],
+)
+def test_follow_up_is_judged_again_at_prepare_queue_and_reserve(changes, reason):
+    flow = begun()
+    flow.prepare("second", flow.buyer, BUYER, 2, DUE)
+    study(flow, flow.buyer, DUE, **changes)
+    with pytest.raises(StepDeferred, match=rf"deferred \({reason}\)"):
+        flow.reserve("second", DUE)
+    with pytest.raises(StepDeferred, match=rf"deferred \({reason}\)"):
+        flow.prepare("again", flow.buyer, BUYER, 2, DUE)
+    assert not flow.crm.outbox["second"].attempts
+    data = queue(flow)
+    assert data["followUps"] == []
+    assert data["deferred"]["followUp"] == {
+        "counts": {reason: 1},
+        "sample": [{"prospectId": flow.buyer, "reason": reason}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"), [({"timing": "later"}, "monitor"), ({"access": "generic"}, "research")]
+)
+def test_first_contact_draft_is_judged_again_before_reservation(changes, reason):
+    flow = Flow()
+    pid = flow.prospect(BUYER)
+    flow.prepare("draft", pid, BUYER, 1, START)
+    flow.sync(START)
+    study(flow, pid, START, **changes)
+    with pytest.raises(StepDeferred, match=rf"deferred \({reason}\)"):
+        flow.reserve("draft", START)
+    with pytest.raises(StepDeferred, match=rf"deferred \({reason}\)"):
+        flow.prepare("again", pid, BUYER, 1, START)
+    assert not flow.crm.outbox["draft"].attempts
+    data = queue(flow, START)
+    assert data["newContacts"] == [] and data["toResearch"] == []
+    assert data["deferred"]["firstContact"]["counts"] == {reason: 1}
+
+
+def test_follow_up_does_not_need_the_first_contact_levels():
+    flow = begun()
+    study(flow, flow.buyer, DUE, rooms="unclear", need="partial", budget="unknown")
+    prospect = replace(flow.crm.prospects[flow.buyer])
+    assert first_contact(RULES.dossier, RULES.registry, prospect, local(DUE)).reason
+    assert queue(flow)["followUps"][0]["prospectId"] == flow.buyer
+    flow.prepare("second", flow.buyer, BUYER, 2, DUE)
+    assert flow.reserve("second", DUE)["status"] == "sending"
+
+
+def fail_second(flow):
+    flow.prepare("second", flow.buyer, BUYER, 2, DUE)
+    flow.reserve("second", DUE)
+    flow.outcome("second", "failed", DUE)
+
+
+def test_failed_attempt_holds_follow_ups_until_a_later_dossier():
+    flow = begun()
+    fail_second(flow)
+    with pytest.raises(StepDeferred, match="failed_attempt"):
+        flow.prepare("retry", flow.buyer, BUYER, 2, DUE)
+    assert queue(flow)["deferred"]["followUp"]["counts"] == {"failed_attempt": 1}
+    study(flow, flow.buyer, DUE)  # same instant as the failure: not a later review
+    assert queue(flow)["followUps"] == []
+    study(flow, flow.buyer, LATER)
+    assert queue(flow, LATER)["followUps"][0]["prospectId"] == flow.buyer
+    flow.prepare("retry", flow.buyer, BUYER, 2, LATER)
+    assert flow.reserve("retry", LATER)["status"] == "sending"
+
+
+def test_profile_without_the_hold_keeps_retrying_after_a_failure():
+    flow = begun(rules(lambda dossier: dossier["follow_up"].update(hold_after=[])))
+    fail_second(flow)
+    flow.prepare("retry", flow.buyer, BUYER, 2, DUE)
+    assert flow.reserve("retry", DUE)["status"] == "sending"
+    assert queue(flow)["deferred"]["followUp"] == {"counts": {}, "sample": []}
+
+
+def test_automatic_reply_hold_is_opt_in_and_needs_a_related_later_message():
+    profile = rules(lambda dossier: dossier["follow_up"].update(hold_after=["auto_reply"]))
+    flow = Flow()
+    flow.run("configure_operations", encode(profile), "2027-01-04 08:00")
+    flow.buyer = flow.prospect(BUYER)
+    ingest(flow, "early", headers=AUTO, when="2027-01-29 10:00", threadId="older")
+    flow.send("first", flow.buyer, BUYER, 1, START)
+    ingest(flow, "elsewhere", "desk@else.example", headers=AUTO, threadId="other", inReplyTo=None)
+    flow.sync(DUE)
+    flow.prepare("second", flow.buyer, BUYER, 2, DUE)
+    assert queue(flow)["followUps"][0]["preparedId"] == "second"
+    assert ingest(flow, "away", headers=AUTO, threadId=THREAD)["category"] == "auto_reply"
+    flow.sync(DUE)
+    with pytest.raises(StepDeferred, match="auto_reply"):
+        flow.reserve("second", DUE)
+    assert queue(flow)["deferred"]["followUp"]["counts"] == {"auto_reply": 1}
+    study(flow, flow.buyer, LATER)
+    flow.sync(LATER)
+    flow.prepare("third", flow.buyer, BUYER, 2, LATER)
+    assert flow.reserve("third", LATER)["status"] == "sending"
+
+
+def test_a_held_prospect_can_still_be_answered():
+    flow = begun()
+    fail_second(flow)
+    day = local(DUE).date().isoformat()
+    park = dict(prospectId=flow.buyer, reason="Imported history", until=day, requalify=True)
+    flow.run("park", park, DUE)
+    with pytest.raises(StepDeferred, match="requalify"):
+        flow.prepare("retry", flow.buyer, BUYER, 2, DUE)
+    ingest(flow, "inquiry", body=QUESTION, threadId=THREAD)
+    flow.sync(DUE)
+    assert queue(flow)["replies"][0]["state"] == "agent"
+    answer(flow, "inquiry")
+    accept(flow, "answer")
+    assert flow.crm.outbox["answer"].status == "sent"
+
+
+def parked_lead(when="2027-02-01 10:01"):
+    flow = Flow()
+    flow.buyer = flow.prospect(BUYER)
+    flow.research(flow.buyer, START)
+    flow.sync(START)
+    park = dict(prospectId=flow.buyer, reason="Imported", until="2027-02-01", requalify=True)
+    flow.parked = flow.run("park", park, when)
+    return flow
+
+
+def test_expiry_alone_does_not_reopen_a_requalification_parking():
+    flow = parked_lead()
+    assert flow.parked == {
+        "prospectId": flow.buyer,
+        "parkedUntil": "2027-02-01",
+        "requalify": True,
+    }
+    with pytest.raises(StepDeferred, match="requalify"):
+        flow.prepare("draft", flow.buyer, BUYER, 1, "2027-02-01 10:02")
+    months = "2027-04-05 10:00"
+    flow.sync(months)
+    for when in ("2027-02-01 10:02", months):
+        data = queue(flow, when)
+        assert data["newContacts"] == [] and data["toResearch"] == []
+        assert data["deferred"]["firstContact"]["counts"] == {"requalify": 1}
+    study(flow, flow.buyer, months)
+    assert queue(flow, months)["newContacts"][0]["prospectId"] == flow.buyer
+    assert flow.prepare("draft", flow.buyer, BUYER, 1, months)["status"] == "ready"
+
+
+def test_requalification_needs_a_complete_dossier_strictly_after_the_parking():
+    flow = parked_lead()
+    pid = flow.buyer
+    study(flow, pid, "2027-02-01 10:01")
+    assert work.requalify_pending(flow.crm, pid)
+    plain = dict(prospectId=pid, reason="Renovating", until="2027-02-01")
+    assert flow.run("park", plain, "2027-02-01 10:03")["requalify"]
+    study(flow, pid, "2027-02-01 10:03")
+    assert work.requalify_pending(flow.crm, pid)
+    study(flow, pid, "2027-02-01 10:04")
+    assert not work.requalify_pending(flow.crm, pid)
+    empty = replace(flow.crm.prospects[pid].dossier.research, notes=None)
+    dossier = replace(flow.crm.prospects[pid].dossier, research=empty)
+    incomplete = replace(
+        flow.crm, prospects={pid: replace(flow.crm.prospects[pid], dossier=dossier)}
+    )
+    assert work.requalify_pending(incomplete, pid)
+    assert "requalify" not in flow.run("park", plain, "2027-02-01 10:05")
+    assert not flow.crm.parked[pid].requalify
+
+
+def test_requalification_flag_is_typed_and_survives_store_and_replay(tmp_path):
+    flow = parked_lead()
+    note = dict(prospectId=flow.prospect("note@cafe.example"), reason="requalify: see notes")
+    flow.run("park", note, "2027-02-01 10:02")
+    assert [p.requalify for p in flow.crm.parked.values()] == [True, False]
+    store = Store(tmp_path)
+    for revision, entry in enumerate(flow.ledger.values()):
+        store.execute(revision, entry.command)
+    saved = store.read()
+    assert saved.crm == flow.crm == rebuild(saved.ledger.values())
+    earlier = dict(reason="Imported", until="2027-02-01", at=local(START).isoformat())
+    assert decode(Parked, earlier) == Parked("Imported", local(START).date(), local(START))
+
+
+def test_deferrals_leave_before_burst_quota_and_domain_limits():
+    flow = Flow()
+    flow.sync(START)
+    ids = [flow.prospect(f"b{n}@company{n % 2}.example") for n in range(8)]
+    for n, pid in enumerate(ids):
+        changes = dict(budget="documented", access="generic") if n < 4 else dict(need="partial")
+        study(flow, pid, START, **changes)
+    ratings = [
+        score(RULES.dossier, RULES.registry, p, p.dossier).score
+        for p in map(flow.crm.prospects.get, ids)
+    ]
+    assert min(ratings[:4]) > max(ratings[4:]) >= RULES.dossier.a_from
+    data = queue(flow, START)
+    assert data["sendableNow"] == 4
+    assert sorted(row["prospectId"] for row in data["newContacts"]) == sorted(ids[4:])
+    assert data["deferred"]["firstContact"]["counts"] == {"research": 4}
+    assert data["toResearch"] == []
+    study(flow, ids[0], "2027-02-01 10:01")
+    assert queue(flow, "2027-02-01 10:01")["newContacts"][0]["prospectId"] == ids[0]
+
+
+def test_counts_are_never_truncated_and_the_sample_moves_each_day():
+    flow = Flow()
+    ids = [flow.prospect(f"b{n}@company{n}.example") for n in range(20)]
+    parks = [
+        dict(prospectId=pid, reason="Imported", until="2027-02-01", requalify=True) for pid in ids
+    ]
+    flow.run("park_batch", dict(parks=parks), START)
+    new = flow.prospect("new@fresh.example")
+    monday, tuesday = queue(flow, START), queue(flow, "2027-02-02 10:00")
+    for data in (monday, tuesday):
+        view = data["deferred"]["firstContact"]
+        assert view["counts"] == {"requalify": 20} and len(view["sample"]) == SAMPLE
+        assert {row["prospectId"] for row in view["sample"]} <= set(ids)
+        assert [row["prospectId"] for row in data["toResearch"]] == [new]
+    assert (
+        monday["deferred"]["firstContact"]["sample"]
+        != tuesday["deferred"]["firstContact"]["sample"]
+    )
+
+
+def test_deferrals_alone_give_the_lanes_no_work(tmp_path):
+    flow = Flow()
+    pid = flow.prospect(BUYER)
+    study(flow, pid, START, access="generic")
+    saturday = "2027-02-06 10:00"
+    data = queue(flow, saturday)
+    assert data["deferred"]["firstContact"]["counts"] == {"research": 1}
+    assert not data["hasWork"]
+    path = tmp_path / "queue.json"
+    path.write_text(json.dumps(data))
+    assert choose_lane(load_queue(path)) is None
+    without = {key: value for key, value in data.items() if key != "deferred"}
+    assert summarize(data) == summarize(without)
+    assert all(
+        fingerprint(summarize(data), lane) == fingerprint(summarize(without), lane) for lane in Lane
+    )
+
+
+def test_deferred_follow_ups_do_not_take_the_slots_of_the_ones_that_continue():
+    flow = Flow()
+    ids = [flow.prospect(f"b@company{n}.example") for n in range(8)]
+    for n, pid in enumerate(ids):
+        when = (local(START) + timedelta(minutes=20 * n)).isoformat()
+        flow.send(f"first{n}", pid, f"b@company{n}.example", 1, when)
+    for n, pid in enumerate(ids):
+        study(flow, pid, DUE, timing="later" if n < 4 else "now", budget="unknown")
+    flow.sync(DUE)
+    data = queue(flow)
+    assert data["sendableNow"] == 4
+    assert data["deferred"]["followUp"]["counts"] == {"timing": 4}
+    assert sorted(row["prospectId"] for row in data["followUps"]) == sorted(ids[4:])

@@ -106,7 +106,7 @@ def seed(store: Store, rules: OperationsProfile):
                 "need": "uncovered",
                 "timing": "now",
                 "budget": "hint",
-                "access": "generic",
+                "access": "decision_maker",
             },
         },
     )

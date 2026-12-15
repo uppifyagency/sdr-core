@@ -50,7 +50,12 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    to `choose_lane` or serialize `queue.as_json()`. The scheduler accepts that same
    `sdr-queue/1` document via `load_queue`. The outreach lane is called contacts in the skills.
    Only `agent` replies block outreach. Review suppressions before answering.
-   `historicalFollowUps` is internal review only. A trusted operator may adopt a verified
+   `deferred` lists prospects that wait for a review instead of a date. Its counts per
+   reason are complete, its sample is capped and moves each day, and it never creates
+   lane work. First contacts wait as `excluded`, `research`, `monitor` or `requalify`.
+   Follow-ups wait as `review`, `timing`, `contact`, `requalify`, `failed_attempt` or
+   `auto_reply`. A complete dossier recorded after the event lifts the last three.
+   Replies are never deferred. `historicalFollowUps` is internal review only. A trusted operator may adopt a verified
    earlier outbound with `resume_history` using prospectId, messageId and outreachId.
 3. For each write use `Store.execute(snapshot.revision, command)`, then read a fresh snapshot.
    Reuse a command ID only for a retry of the same content. Re-evaluate the queue after

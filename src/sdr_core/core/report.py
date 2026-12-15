@@ -41,6 +41,9 @@ def _accepted(crm: CrmState) -> list[Outreach]:
     ]
 
 
+PROGRESS = ("records", "contacted", "conversations", "deals", "contactedWithDeal", "won", "lost")
+
+
 def _segment(crm: CrmState, pid: ProspectId) -> str:
     prospect = crm.prospects.get(pid)
     return (prospect and prospect.segment) or "unclassified"
@@ -91,14 +94,19 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         for m, category in inbound
         if category == Category.REPLY and len(m.prospect_ids) == 1
     }
+    # One row per prospect, however many steps it received. No causal attribution.
+    contacted = {o.prospect_id for o in all_accepted if isinstance(o.purpose, SequenceStep)}
     progress = {}
-    for pid in sorted({o.prospect_id for o in all_accepted if isinstance(o.purpose, SequenceStep)}):
-        group = progress.setdefault(
-            _segment(crm, pid), {"contacted": 0, "conversations": 0, "won": 0}
-        )
-        group["contacted"] += 1
-        group["conversations"] += int(pid in conversations)
-        group["won"] += int(pid in crm.deals and crm.deals[pid].stage == deals.DealStage.WON)
+    for pid in sorted(crm.prospects):
+        group = progress.setdefault(_segment(crm, pid), dict.fromkeys(PROGRESS, 0))
+        stage = crm.deals[pid].stage if pid in crm.deals else None
+        group["records"] += 1
+        group["contacted"] += int(pid in contacted)
+        group["conversations"] += int(pid in contacted and pid in conversations)
+        group["deals"] += int(stage is not None)
+        group["contactedWithDeal"] += int(stage is not None and pid in contacted)
+        group["won"] += int(stage == deals.DealStage.WON)
+        group["lost"] += int(stage == deals.DealStage.LOST)
     tiers = None
     if crm.operations:
         tiers = Counter(

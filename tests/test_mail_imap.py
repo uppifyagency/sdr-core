@@ -362,4 +362,41 @@ def test_bad_arguments_are_rejected(imap):
 @pytest.mark.parametrize("charset", ["undefined", "idna", "no-such-charset"])
 def test_a_body_in_an_unusable_charset_is_still_read(charset) -> None:
     raw = f"Content-Type: text/plain; charset={charset}\r\n\r\nStop".encode()
-    assert parse_message(1, raw, len(raw), 1000).body == "Stop"
+    message = parse_message(1, raw, len(raw), 1000)
+    assert message.body == "Stop" and message.body_truncated
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"Content-Type: text/plain; charset=utf-8\r\n\r\nStop\xff",
+        b"Content-Transfer-Encoding: base64\r\n\r\nU3RvcA==!",
+        b"Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n\r\nStop",
+        b"Content-Type: message/rfc822\r\n\r\nFrom: a@example.test\r\n\r\nStop",
+        b"Content-Type: text/html\r\n\r\n<script>Stop</script>",
+        b"Subject: one\r\nSubject: two\r\n\r\nStop",
+        b"Content-Transfer-Encoding: quoted-printable\r\n\r\nStop=XX",
+        b"Content-Type: multipart/report; report-type=delivery-status; boundary=x\r\n"
+        b"\r\n--x\r\n\r\nStop\r\n--x--\r\n",
+        b"Content-Transfer-Encoding: unknown\r\n\r\nStop",
+    ],
+)
+def test_unverifiable_mime_is_incomplete(raw):
+    assert parse_message(1, raw, len(raw), 100).body_truncated
+
+
+def test_size_mismatch_in_either_direction_is_incomplete():
+    raw = b"Subject: request\r\n\r\nStop"
+    for delta in (-1, 1):
+        assert parse_message(1, raw, len(raw) + delta, 100).body_truncated
+
+
+def test_missing_search_response_is_not_an_empty_folder(password):
+    from unittest.mock import Mock
+
+    conn = Mock()
+    conn.select.return_value = ("OK", [])
+    conn.response.return_value = ("UIDVALIDITY", [b"1"])
+    conn.uid.return_value = ("OK", [None])
+    with pytest.raises(MailError, match="missing UID SEARCH"):
+        source(993, password)._read(conn, MAILBOX, "INBOX", '"INBOX"', Cursor(1, 2), 1)

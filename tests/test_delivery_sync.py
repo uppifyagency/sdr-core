@@ -328,3 +328,108 @@ def test_only_one_sync_runs_at_a_time(tmp_path):
             service.sync()
         assert not service.store.read().crm.messages
     assert service.sync() == 1
+
+
+@pytest.mark.parametrize(
+    "body,truncated", [("Unsubscribe", True), (" ", False), ("Stop\ufffd", False)]
+)
+def test_unverified_body_cannot_confirm_opt_out_or_freshness(tmp_path, body, truncated):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "preview", body=body)
+    messages = inbox_of(service, box).messages
+    messages[0] = replace(messages[0], body_truncated=truncated)
+    assert service.sync() == 0
+    crm = service.store.read().crm
+    assert not crm.messages and not crm.suppressions and crm.mailbox_synced_at is None
+    assert held(tmp_path) == [("INBOX", 1, Hold.INCOMPLETE)]
+    messages[0] = replace(messages[0], body="Unsubscribe", body_truncated=False)
+    assert service.sync() == 1
+    assert service.sync() == 0
+    crm = service.store.read().crm
+    assert crm.suppressions and crm.mailbox_synced_at == demo.NOW
+
+
+def test_interrupted_retry_rotates_after_new_pages_and_across_restarts(tmp_path, monkeypatch):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    for name in ("broken", "recoverable"):
+        deliver(service, box, name, date=None)
+    assert service.sync() == 0
+    messages = inbox_of(service, box).messages
+    messages[1] = replace(messages[1], date=demo.NOW)
+    deliver(service, box, "new", body="Unsubscribe")
+    original = service.mail.fetch
+
+    def fetch(mailbox, folder, cursor, limit):
+        if folder == "INBOX" and cursor == at(service, box, 0) and limit == 1:
+            raise MailError("interrupted retry")
+        return original(mailbox, folder, cursor, limit)
+
+    monkeypatch.setattr(service.mail, "fetch", fetch)
+    for expected in (1, 2):
+        with pytest.raises(MailError):
+            service.sync()
+        crm = service.store.read().crm
+        assert crm.suppressions and len(crm.messages) == expected
+        assert crm.mailbox_synced_at is None
+    assert held(tmp_path) == [("INBOX", 1, Hold.INCOMPLETE)]
+
+
+@pytest.mark.parametrize("change", ["recipient", "status", "missing"])
+def test_delivery_report_replay_preserves_evidence_and_holds_conflicts(tmp_path, change):
+    from sdr_core.adapters.mail.imap_readonly import parse_message
+
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "placeholder")
+    messages = inbox_of(service, box).messages
+    raw = (
+        "From: notices@example.test\r\n"
+        "Message-ID: <notice@example.test>\r\n"
+        "Date: Tue, 1 Dec 2026 10:00:00 +0100\r\n"
+        "Content-Type: multipart/report; report-type=delivery-status; boundary=x\r\n\r\n"
+        "--x\r\nContent-Type: text/plain\r\n\r\nDelivery notice\r\n"
+        "--x\r\nContent-Type: message/delivery-status\r\n\r\n"
+        "Reporting-MTA: dns; example.test\r\n\r\n"
+        f"Final-Recipient: rfc822; {BUYER}\r\nStatus: 5.1.1\r\n\r\n"
+        "Final-Recipient: rfc822; later@example.test\r\nStatus: 4.2.0\r\n"
+        "--x\r\nContent-Type: message/rfc822\r\n\r\nSubject: old\r\n\r\nUnsubscribe\r\n--x--\r\n"
+    ).encode()
+    report = parse_message(1, raw, len(raw), 1000)
+    assert report.body == "Delivery notice"
+    assert report.delivery_status == ((BUYER, "5.1.1"), ("later@example.test", "4.2.0"))
+    messages[:] = [report, replace(report, uid=2)]
+    assert service.sync() == 1
+    crm = service.store.read().crm
+    key = copy_id(report.message_id)
+    assert crm.classifications[key].category == "hard_bounce"
+    assert crm.classifications[key].subjects == (BUYER,)
+    assert crm.suppressions and not held(tmp_path)
+    evidence = {
+        "recipient": (("other@example.test", "5.1.1"),),
+        "status": ((BUYER, "4.2.0"),),
+        "missing": (),
+    }[change]
+    messages.append(replace(report, uid=3, delivery_status=evidence))
+    assert service.sync() == 0
+    after = service.store.read().crm
+    assert after.classifications == crm.classifications and after.suppressions == crm.suppressions
+    assert held(tmp_path) == [("INBOX", 3, Hold.REJECTED)]
+    assert after.mailbox_synced_at is None
+
+
+def test_restore_to_just_before_retry_rereads_repaired_opt_out(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "stop", date=None, body="Unsubscribe")
+    assert service.sync() == 0
+    messages = inbox_of(service, box).messages
+    messages[0] = replace(messages[0], date=demo.NOW)
+    path = tmp_path / "state.json"
+    backup = path.read_bytes()
+    assert service.sync() == 1
+    assert not held(tmp_path)
+    path.write_bytes(backup)
+    assert service.sync() == 1
+    assert service.store.read().crm.suppressions

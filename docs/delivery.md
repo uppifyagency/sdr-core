@@ -95,13 +95,23 @@ not stop the scan. Its mailbox, folder and UID go into the `quarantine` table of
 `incomplete` when the sender, date, Message-ID or full body is missing. It is
 `rejected` when the CRM refuses the message.
 
+A source must set `body_truncated` for every preview, even one that looks like a
+complete request. IMAP checks the raw byte count and rejects empty, damaged or
+oversized text and duplicate evidence headers. A guessed charset decode is
+only a preview. An empty or attachment-only message also needs manual review.
+A delivery report supplies the final recipient and status from each DSN block.
+Conflicting copies of a stored Message-ID stay in quarantine. The original
+classification and suppression remain in force.
+
 Every scan starts by clearing the recorded sync time. It records a new one only
 after it reads every folder to the end and leaves nothing in quarantine. Until
 then `reserve` is refused, including a reserve sent directly to the store inside
 the freshness window of an earlier scan. A scan that fails or loses its process
 therefore blocks sending until a later scan completes.
 
-Each scan retries the quarantined messages first. A message that now reads
+Each scan reads new pages in all monitored folders before retrying old holds.
+The journal moves each hold to the back before fetching it, so an interruption
+leaves the next hold first in line. A message that now reads
 correctly is ingested and released. A message that is no longer in the folder is
 released as well. To release a message that stays unreadable, review it by hand
 and move it out of the scanned folder. Holds of a mailbox that the profile no

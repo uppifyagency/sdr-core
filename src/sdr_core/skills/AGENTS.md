@@ -69,7 +69,8 @@ object in `--payload`. Reuse the same id only when retrying the same action.
 6. **First contacts** (`newContacts`), with the `first-contact` and `clean-sending`
    skills.
 7. **Research** the companies in `toResearch`, in list order, with the `research-account`
-   skill.
+   skill. Use the same skill for internal reviews in `toReview`. The backlog count
+   `reviewCount` alone creates no work.
 8. **New companies** when `needProspects` is true, with the `find-prospects` skill.
 9. **Close the run** with a checkpoint: what you did, what is blocked and why, what comes
    next. Do not put email bodies or personal data in it.

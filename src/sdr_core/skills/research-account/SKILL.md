@@ -1,6 +1,6 @@
 ---
 name: research-account
-description: Use for each company in toResearch, before any first contact. Says how to learn in ten minutes what a company does, who decides and why to write now, and how to save it as notes the first contact is written from.
+description: Use for each company in toResearch or toReview, before any first contact. Says how to learn in ten minutes what a company does, who decides and why to write now, and how to save it as notes the first contact is written from.
 ---
 
 # Researching a company

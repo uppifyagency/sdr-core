@@ -139,7 +139,15 @@ _FIELDS = {
         "labels",
         "nextSendAt",
     ),
-    Lane.RESEARCH: ("toResearch", "prospectingDue", "needProspects", "segments", "deferred"),
+    Lane.RESEARCH: (
+        "toResearch",
+        "toReview",
+        "reviewCount",
+        "prospectingDue",
+        "needProspects",
+        "segments",
+        "deferred",
+    ),
 }
 
 

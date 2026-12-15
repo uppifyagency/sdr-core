@@ -70,8 +70,10 @@ These commands default to `--data-dir ~/.sdr` and, except for `metrics`,
 | `update-deal` | Prospect ID and deal transition. |
 | `resolve-non-commercial` | Message ID and evidence for dismissing unrelated mail. |
 | `record-report` | Receipt for a delivered report. |
+| `close-contact-check` | Check ID and outcome: `recovered`, `unreachable` or `excluded`. |
+| `contact-checks` | JSON list of companies whose contact address still needs a manual check. |
 
-The six writes from `experiment` through `record-report` require configured
+The seven writes from `experiment` through `close-contact-check` require configured
 rules, `--command-id ID` and `--payload JSON` (one JSON object). Use a new
 ID for each change. See [daily operations](operations.md) for retry rules.
 

@@ -24,7 +24,7 @@ from sdr_core.core.model import (
     ThreadId,
 )
 from sdr_core.core.operations_profile import OperationsProfile
-from sdr_core.core.prospecting import RecordProspecting
+from sdr_core.core.prospecting import CloseContactCheck, RecordProspecting, close_contact_check
 from sdr_core.core.prospects import AddProspect, EditProspect, add_prospect, edit_prospect
 from sdr_core.core.research import RecordDossier
 from sdr_core.core.send_policy import MailboxSync, configure_sending, record_mailbox_sync
@@ -243,4 +243,5 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "edit_prospect": Handler(EditProspect, edit_prospect),
     "record_dossier": Handler(RecordDossier, work.record_dossier),
     "record_prospecting": Handler(RecordProspecting, work.record_prospecting),
+    "close_contact_check": Handler(CloseContactCheck, close_contact_check),
 }

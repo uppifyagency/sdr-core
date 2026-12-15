@@ -12,6 +12,7 @@ from sdr_core.core.model import (
     Prospect,
     ProspectId,
     SegmentId,
+    SourceKey,
 )
 from sdr_core.core.suppression import is_suppressed
 
@@ -23,6 +24,8 @@ class AddProspect:
     website: str | None = None
     country: str | None = None
     segment: SegmentId | None = None
+    city: str | None = None
+    source_key: SourceKey | None = None  # the key an external prospect source gave the company
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -43,6 +46,10 @@ def _save(crm: CrmState, prospect: Prospect) -> tuple[CrmState, JsonObject]:
     for other in crm.prospects.values():
         if other.id == prospect.id:
             continue
+        if prospect.source_key is not None and other.source_key == prospect.source_key:
+            raise CommandRejected(
+                f"source key {prospect.source_key} already belongs to prospect {other.id}"
+            )
         for contact in other.contacts:
             if contact.email in emails:
                 raise CommandRejected(f"{contact.email} already belongs to prospect {other.id}")
@@ -52,9 +59,25 @@ def _save(crm: CrmState, prospect: Prospect) -> tuple[CrmState, JsonObject]:
     }
 
 
+def _check_market(crm: CrmState, payload: AddProspect) -> None:
+    """A new prospect of a segment must be in a country that segment serves. Countries are
+    ISO 3166-1 alpha-2 codes: a country name is refused, never translated."""
+    if crm.operations is None or payload.segment is None:
+        return
+    segment = crm.operations.registry.segments.get(payload.segment)
+    if segment is None:
+        raise CommandRejected(f"unknown segment {payload.segment!r}")
+    if payload.country not in segment.countries:
+        raise CommandRejected(
+            f"country {payload.country!r} is outside the markets of segment {segment.id!r} "
+            f"({', '.join(segment.countries)})"
+        )
+
+
 def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[CrmState, JsonObject]:
     if not payload.contacts:
         raise CommandRejected("a prospect needs at least one contact")
+    _check_market(crm, payload)
     first = payload.contacts[0].email
     prospect_id = ProspectId("P-" + hashlib.sha256(first.encode()).hexdigest()[:12].upper())
     # An edit can release the original email without releasing the prospect's identity.
@@ -68,6 +91,8 @@ def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[Crm
         website=payload.website,
         country=payload.country,
         segment=payload.segment,
+        city=payload.city,
+        source_key=payload.source_key,
     )
     return _save(crm, prospect)
 
@@ -78,6 +103,8 @@ def edit_prospect(
     current = crm.prospects.get(payload.prospect_id)
     if current is None:
         raise CommandRejected(f"unknown prospect {payload.prospect_id}")
+    if payload.source_key not in (None, current.source_key):
+        raise CommandRejected("the source key of a prospect cannot change")
     updated = replace(
         current,
         name=payload.name.strip(),
@@ -85,5 +112,6 @@ def edit_prospect(
         website=payload.website,
         country=payload.country,
         segment=payload.segment,
+        city=payload.city if payload.city is not None else current.city,
     )
     return _save(crm, updated)

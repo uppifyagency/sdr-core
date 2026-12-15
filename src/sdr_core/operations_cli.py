@@ -18,6 +18,7 @@ WRITES = {
     "update-deal": "update_deal",
     "resolve-non-commercial": "resolve_non_commercial",
     "record-report": "record_report",
+    "close-contact-check": "close_contact_check",
 }
 COMMANDS = {
     "queue": "list work for one CRM snapshot",
@@ -29,6 +30,8 @@ COMMANDS = {
     "update-deal": "record a prospectId and deal transition",
     "resolve-non-commercial": "dismiss unrelated mail with messageId and evidence",
     "record-report": "acknowledge a delivered report with a receipt",
+    "close-contact-check": "close a contact check with checkId and outcome",
+    "contact-checks": "list the contact addresses an operator must still verify",
 }
 
 
@@ -61,6 +64,10 @@ def run(args: argparse.Namespace) -> int:
                 from sdr_core.core.queue import build_queue
 
                 result = build_queue(crm, rules, now).as_json()
+            elif args.command == "contact-checks":
+                from sdr_core.core.prospecting import pending_contact_checks
+
+                result = encode(pending_contact_checks(crm))
             elif args.command == "report":
                 from sdr_core.core.report import report
 

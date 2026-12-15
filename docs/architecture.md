@@ -10,6 +10,7 @@ tracks the draft, the attempt and the receipt separately.
 | --- | --- | --- |
 | Company profile | Defines the calendar, limits, content rules, dossier and segments | A trusted local operator adopts a versioned snapshot of the rules. |
 | Mail and site adapters | Turn incoming events into records | The host supplies trusted evidence. Message text remains untrusted. |
+| Prospect source | Collects candidate companies outside the CRM | Every field is untrusted. The CRM screens each lot and only an admitted candidate becomes a prospect. |
 | Queue and lanes | Derive work from the current revision, rules and clock | A lane may propose an action. Its queue can go stale. |
 | Command handler and store | Check transitions and persist accepted changes | Writers supply the revision they read and a command ID for retries. |
 | Outbound adapter | Submits the stored message and returns evidence | The caller must distinguish a new reservation from a replay. |

@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 import pytest
@@ -30,26 +31,31 @@ def add(command_id, email, at="2026-12-12T10:00:00+00:00"):
     )
 
 
-def race(directory, writer, barrier, outcomes):
+def race(directory, writer, barrier, outcomes, fresh):
     store = Store(Path(directory))
     for round_ in range(ROUNDS):
+        if fresh:
+            # Race the first lock acquisition in every round.
+            store = Store(Path(directory) / f"round-{round_}")
         barrier.wait(timeout=30)
         key = f"w{writer}-r{round_}"
         try:
-            store.execute(round_, add(key, f"{key}@acme.example"))
+            store.execute(0 if fresh else round_, add(key, f"{key}@acme.example"))
             outcomes.put((round_, "ok"))
         except RevisionConflict:
             outcomes.put((round_, "conflict"))
-        except Exception as error:
-            outcomes.put((round_, repr(error)))
+        except Exception:
+            outcomes.put((round_, traceback.format_exc()))
 
 
-def test_concurrent_writer_processes_commit_exactly_one_command_per_revision(tmp_path):
+def run_race(directory, fresh):
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(WRITERS)
     outcomes = context.Queue()
     writers = [
-        context.Process(target=race, args=(str(tmp_path), writer, barrier, outcomes), daemon=True)
+        context.Process(
+            target=race, args=(str(directory), writer, barrier, outcomes, fresh), daemon=True
+        )
         for writer in range(WRITERS)
     ]
     try:
@@ -64,11 +70,24 @@ def test_concurrent_writer_processes_commit_exactly_one_command_per_revision(tmp
             process.kill()
     for round_ in range(ROUNDS):
         assert sorted(o for r, o in results if r == round_) == ["conflict"] * (WRITERS - 1) + ["ok"]
+
+
+def test_concurrent_writer_processes_commit_exactly_one_command_per_revision(tmp_path):
+    run_race(tmp_path, fresh=False)
     snapshot = Store(tmp_path).read()
     assert snapshot.revision == ROUNDS
     assert len(snapshot.ledger) == ROUNDS
     assert rebuild(snapshot.ledger.values()) == snapshot.crm
     json.loads((tmp_path / "state.json").read_text())
+
+
+def test_concurrent_first_writers_commit_exactly_one_command_per_new_directory(tmp_path):
+    run_race(tmp_path, fresh=True)
+    for round_ in range(ROUNDS):
+        snapshot = Store(tmp_path / f"round-{round_}").read()
+        assert (tmp_path / f"round-{round_}" / ".lock").stat().st_size == 0
+        assert snapshot.revision == len(snapshot.ledger) == 1
+        assert rebuild(snapshot.ledger.values()) == snapshot.crm
 
 
 def child(script, directory):

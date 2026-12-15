@@ -114,6 +114,7 @@ class Receipts:
     def __init__(self, directory: Path):
         self.path = directory / "receipts.sqlite3"
         with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS report_attempts (day TEXT PRIMARY KEY)")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS receipts (attempt TEXT PRIMARY KEY, "
                 "provider TEXT, thread TEXT, wire TEXT UNIQUE, accepted TEXT)"
@@ -131,6 +132,13 @@ class Receipts:
                 "CREATE TABLE IF NOT EXISTS cursors (mailbox TEXT, folder TEXT, "
                 "validity INTEGER, uid INTEGER, revision INTEGER, anchor TEXT, "
                 "PRIMARY KEY (mailbox, folder))"
+            )
+
+    def claim_report(self, day: str) -> bool:
+        """Commit before dispatch. A crash or uncertain outcome never releases this day."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            return (
+                db.execute("INSERT OR IGNORE INTO report_attempts VALUES (?)", (day,)).rowcount == 1
             )
 
     def align(self, folders: Collection[tuple[MailboxId, str]], ledger: Ledger) -> None:

@@ -21,11 +21,31 @@ class FailureClass(StrEnum):
     OTHER = "other"
 
 
+def count(value: object) -> int | None:
+    """A token counter as reported, or None. Booleans and negatives are not counts."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+@dataclass(frozen=True)
+class Usage:
+    """Tokens of one invocation. `input` includes `cached`. None means not reported."""
+
+    input: int | None = None
+    cached: int | None = None
+    output: int | None = None
+
+
 @dataclass(frozen=True)
 class RunResult:
     returncode: int
     stdout: str = ""
     stderr: str = ""
+    usage: Usage | None = None
+    # The model and effort that served the call, only when the runtime reports them.
+    model: str | None = None
+    effort: str | None = None
 
     @property
     def blocked(self) -> bool:
@@ -37,6 +57,8 @@ class RunResult:
 
 
 class ModelRuntime(Protocol):
+    model: str | None  # as requested by the operator
+
     def run(
         self, prompt: str, workdir: Path, timeout: timedelta, effort: str | None
     ) -> RunResult: ...

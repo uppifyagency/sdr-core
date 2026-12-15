@@ -12,6 +12,48 @@ A fresh directory yields an unconfigured queue with zero send slots. Neither que
 report binds a profile. Reports contain private owner tasks. Only metrics exports aggregate
 counts, durations and segment aliases. Small groups can still be identifying in context.
 
+`responseMinutes` in the metrics counts working minutes of the adopted calendar: workdays
+inside the send window, holidays excluded. A reply that waits over a weekend does not gain
+two days. `pending` counts customer replies that still wait for an answer. Each of them
+accrues until the moment of the readout. Without adopted rules there is no calendar, so no
+reply is measured.
+
+## What did the runs spend?
+
+```sh
+sdr usage --state-dir .sdr-demo
+sdr usage --state-dir .sdr-demo --from 2026-12-01T00:00:00+01:00 --to 2026-12-08T00:00:00+01:00
+```
+
+Every run that reaches a lane appends a start row and a final row to `runs.jsonl` in the
+state directory: run ID, lane, start, end, status, failure class, requested and effective
+model, and token counts. The file holds no prompt, address or model text. A run that fails
+to start keeps the lane it attempted and the status `failed`. A row still `running` after
+its process ended marks a run that was cut short.
+
+| Field | Meaning |
+| --- | --- |
+| `runs` | One row per run ID that started in `[from, to)`, oldest first. |
+| `input`, `cached`, `output` | Tokens as reported. `input` includes `cached`. |
+| `netInput` | `input` minus `cached`, only when both are known. |
+| `total`, `lanes` | Sums of the known counters, overall and per lane. Rows without a valid lane form the `(unknown)` group. |
+| `missing` | Runs per counter that reported nothing. A missing counter stays `null` and is never added as zero. |
+| `anomalies` | Problems by line number or run ID: `unreadable`, `missingId`, `invalidStart`, `invalidField`, `invalidTokens`, `cachedOverInput`, `conflict`. |
+
+Identical copies of a row count once. The start row and the final row of one run are its
+normal history. Any other pair of different rows with one ID is a `conflict`: the concluded
+row with more known fields wins, and the anomaly names both lines. The reader copies an
+allowlist of fields and drops everything else, so appended or merged files cannot leak text.
+
+| Runtime | Tokens | Effective model | Effective effort |
+| --- | --- | --- | --- |
+| `claude` | From the JSON result. Cache reads and writes are added to `input`. | The model in the result, when exactly one served the call. | Not reported. |
+| `codex` | From the `turn.completed` event of `codex exec --json`. | Not reported. | Not reported. |
+| `fake` | None, so every counter is missing. | None. | None. |
+
+A simulated delivery run that needs no model call records zero tokens, which is known.
+The ledger does not count sends or handled replies. Read those from `sdr report`.
+
 ## Trusted setup
 
 The cycle owns the profile directory and clock. Keep credentials outside profile files.

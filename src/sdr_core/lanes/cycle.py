@@ -3,11 +3,12 @@
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from uuid import uuid4
 
 from sdr_core.adapters.runtime.base import FailureClass, ModelRuntime, RunResult
 from sdr_core.adapters.scheduler.locked import _try_lock
@@ -16,6 +17,7 @@ from sdr_core.profile import load_profile
 
 from .prompt import LANES, instructions
 from .queue import Lane, QueueSummary, choose_lane, fingerprint
+from .usage import RunRecord, RunStatus, append
 
 HOUR = timedelta(hours=1)
 HEARTBEAT_SECONDS = 30
@@ -126,11 +128,13 @@ def run_once(
         count = previous.count if previous and previous.digest == digest else 0
         attempts = Attempts(digest, count + 1, now)
         history = state.history | {lane: attempts}
+        run = RunRecord(uuid4().hex, lane, now, RunStatus.RUNNING, requested_model=runtime.model)
         with TemporaryDirectory() as workdir:
             if not active.is_file():
                 return beat(Outcome("suspended"))
             # Count starts, including crashed or timed-out calls, so they cannot starve other work.
             _write(state_path, State(history, None))
+            append(directory, run)
             try:
                 with _heartbeat(lambda: beat(selected)):
                     if perform is None:
@@ -138,15 +142,33 @@ def run_once(
                     else:
                         result = perform(lane, Path(workdir))
             except Exception:
+                failed = replace(run, status=RunStatus.FAILED, failure=FailureClass.OTHER)
+                append(directory, replace(failed, finished_at=clock()))
                 beat(Outcome("failed", lane))
                 raise
 
+        finished = clock()
+        failure = runtime.classify_failure(result.diagnostics) if result.returncode else None
+        if result.returncode:
+            status = RunStatus.FAILED
+        else:
+            status = RunStatus.BLOCKED if result.blocked else RunStatus.COMPLETED
+        append(
+            directory,
+            replace(
+                run,
+                status=status,
+                finished_at=finished,
+                failure=failure,
+                effective_model=result.model,
+                effective_effort=result.effort,
+                usage=result.usage,
+            ),
+        )
         if not result.returncode:
-            return beat(Outcome("blocked" if result.blocked else "completed", lane))
+            return beat(Outcome(status.value, lane))
         resume = None
-        failure = runtime.classify_failure(result.diagnostics)
         if failure == FailureClass.USAGE_LIMIT:
-            finished = clock()
             resume = runtime.resume_at(result.diagnostics, finished) or finished + HOUR
             _write(state_path, State(history, resume))
         elif failure == FailureClass.AUTH:

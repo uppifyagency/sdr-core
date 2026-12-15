@@ -87,6 +87,18 @@ and `--profile DIR` (default `STATE_DIR/profile`). The default runtime is
 `fake`. Choosing `--runtime codex` or `--runtime claude` requires `--model NAME`
 and a separately installed, authenticated runtime.
 
+`usage` reads the run ledger of one state directory and prints JSON. Each
+run that reached a lane appends rows to `STATE_DIR/runs.jsonl`. `--from` and
+`--to` select runs that started in that half-open interval. Both need a UTC
+offset. Omit one to leave that side open.
+
+```sh
+sdr usage --state-dir .sdr-practice
+sdr usage --state-dir .sdr-practice --from 2026-01-01T00:00:00+01:00 --to 2027-01-01T00:00:00+01:00
+```
+
+See [daily operations](operations.md#what-did-the-runs-spend) for the fields.
+
 `schedule install` takes `--every INTERVAL -- COMMAND ARGS...`, for example
 an interval of `30m`. Use the same `--name`, `--state-dir` and `--backend`
 for `status` and `uninstall`. The default backend `auto` selects the system

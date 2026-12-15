@@ -135,3 +135,41 @@ def test_juneteenth_exists_from_2021_only():
 def test_negative_count_is_rejected():
     with pytest.raises(ValueError):
         ITALY.add_workdays(date(2027, 3, 30), -1)
+
+
+def at(text: str) -> datetime:
+    return datetime.fromisoformat(text)
+
+
+def test_working_minutes_skip_weekend_holiday_and_closed_hours():
+    # Friday 18:50 local to Tuesday 09:20, with the Monday closed: 10 + 20 minutes.
+    closed = calendar("IT", closures=((3, 30),))
+    start, end = at("2026-03-27T17:50:00+00:00"), at("2026-03-31T09:20:00+02:00")
+    assert closed.working_minutes(start, end) == 30
+    assert ITALY.working_minutes(start, end) == 30 + 600
+    assert closed.working_minutes(start, at("2026-03-31T09:20:01+02:00")) == 1801 / 60
+
+
+def test_working_minutes_use_the_local_day_and_window_of_the_calendar():
+    # 23:15 UTC is already the next local day, before opening.
+    assert (
+        ITALY.working_minutes(at("2026-12-09T23:15:00+00:00"), at("2026-12-10T09:10+01:00")) == 10
+    )
+    early = BusinessCalendar(
+        tz=ZoneInfo("Europe/Rome"),
+        workdays=frozenset({6}),
+        national=(),
+        closures_yearly=frozenset(),
+        closures_once=frozenset(),
+        window=SendWindow(time(1), time(4)),
+    )
+    # Sunday 29 March 2026 loses the hour from 02:00 to 03:00.
+    assert early.working_minutes(at("2026-03-29T00:00+01:00"), at("2026-03-29T12:00+02:00")) == 120
+    assert ITALY.working_minutes(at("2026-12-10T09:00+01:00"), at("2026-12-10T09:00+01:00")) == 0
+
+
+def test_working_minutes_reject_reversed_or_naive_instants():
+    with pytest.raises(ValueError):
+        ITALY.working_minutes(at("2026-12-10T10:00+01:00"), at("2026-12-10T09:00+01:00"))
+    with pytest.raises(ValueError):
+        ITALY.working_minutes(datetime(2026, 12, 10, 9), at("2026-12-10T10:00+01:00"))

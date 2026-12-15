@@ -4,7 +4,47 @@ from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .base import Diagnostics, RunResult, invoke
+from .base import Diagnostics, RunResult, Usage, count, invoke
+
+
+def _parse(result: RunResult) -> RunResult:
+    """Final answer, terminal error and token counts from the documented JSONL events.
+
+    The events name neither the model nor the reasoning effort that served the call.
+    """
+    answer, failure, usage, done = "", None, None, False
+    for line in result.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind, item = event.get("type"), event.get("item")
+        if kind == "item.completed" and isinstance(item, dict):
+            if item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                answer = item["text"]
+        elif kind == "turn.completed":
+            done = True
+            counts = event.get("usage")
+            if isinstance(counts, dict):
+                usage = Usage(
+                    count(counts.get("input_tokens")),
+                    count(counts.get("cached_input_tokens")),
+                    count(counts.get("output_tokens")),
+                )
+        elif kind == "turn.failed" and isinstance(event.get("error"), dict):
+            failure = event["error"].get("message")
+        elif kind == "error":
+            failure = event.get("message")
+    if not result.returncode and done:
+        return RunResult(0, answer, result.stderr, usage)
+    # With --json the terminal error is an event. Standard error only carries client logs.
+    if isinstance(failure, str) and failure.strip():
+        stderr = "ERROR: " + " ".join(failure.split())
+    else:
+        stderr = result.stderr or "Invalid runtime JSON"
+    return RunResult(result.returncode or 1, "", stderr, usage)
 
 
 class CodexExec(Diagnostics):
@@ -26,6 +66,7 @@ class CodexExec(Diagnostics):
             "--skip-git-repo-check",
             "--sandbox",
             "read-only",
+            "--json",
         ]
         if effort:
             argv.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
@@ -38,4 +79,4 @@ class CodexExec(Diagnostics):
             key = os.getenv("CODEX_API_KEY") or os.getenv("OPENAI_API_KEY")
             if key:
                 env["CODEX_API_KEY"] = key
-            return invoke(argv, prompt, workdir, timeout, env)
+            return _parse(invoke(argv, prompt, workdir, timeout, env))

@@ -52,7 +52,7 @@ def run(args: argparse.Namespace) -> int:
         if args.command == "metrics":
             from sdr_core.core.report import anonymous_metrics
 
-            result = anonymous_metrics(crm)
+            result = anonymous_metrics(crm, now)
         else:
             rules = OperationsProfile.load(args.profile or args.data_dir / "profile")
             if crm.operations is not None and crm.operations != rules:

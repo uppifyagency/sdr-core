@@ -154,12 +154,14 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
     }
 
 
-def anonymous_metrics(crm: CrmState) -> JsonObject:
+def anonymous_metrics(crm: CrmState, now: datetime) -> JsonObject:
     """Only totals, closed enum values and local segment aliases. No IDs or free text.
 
     Each prospect counts once at its first accepted step 1. Response time is measured to
-    the next accepted outbound to that prospect after each classified customer reply.
+    the next accepted outbound to that prospect after each classified customer reply, in
+    working minutes of the adopted calendar. An open reply keeps accruing until `now`.
     """
+    calendar = crm.policy.calendar() if crm.policy else None
     accepted = _accepted(crm)
     times: dict[ProspectId, list[datetime]] = defaultdict(list)
     first: dict[ProspectId, datetime] = {}
@@ -180,6 +182,7 @@ def anonymous_metrics(crm: CrmState) -> JsonObject:
     positive = experiments.positive_replies(crm)
     converted = set()
     minutes = []
+    pending = 0
     inbound = Counter()
     for message, category in _inbound(crm):
         inbound[category.value] += 1
@@ -191,8 +194,18 @@ def anonymous_metrics(crm: CrmState) -> JsonObject:
             converted.add(pid)
         history = times.get(pid, [])
         index = bisect_right(history, at)
+        if calendar is None:
+            continue
+        deal = crm.deals.get(pid)
         if index < len(history):
-            minutes.append(round((history[index] - at).total_seconds() / 60))
+            minutes.append(round(calendar.working_minutes(at, history[index])))
+        elif (
+            message.id not in crm.reviewed
+            and at <= now
+            and (deal is None or (deal.reply_to == message.id and deal.next_action is not None))
+        ):
+            pending += 1
+            minutes.append(round(calendar.working_minutes(at, now)))
 
     segments = sorted({_segment(crm, pid) for pid in first})
     contacted = Counter(_segment(crm, pid) for pid in first)
@@ -215,6 +228,7 @@ def anonymous_metrics(crm: CrmState) -> JsonObject:
         "inboundByCategory": dict(inbound),
         "responseMinutes": {
             "count": len(minutes),
+            "pending": pending,
             "median": median(minutes) if minutes else None,
             "min": min(minutes, default=None),
             "max": max(minutes, default=None),

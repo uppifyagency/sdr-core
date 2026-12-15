@@ -5,7 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from sdr_core.adapters.runtime import ClaudeCLI, CodexExec, FailureClass, FakeRuntime, RunResult
+from sdr_core.adapters.runtime import (
+    ClaudeCLI,
+    CodexExec,
+    FailureClass,
+    FakeRuntime,
+    RunResult,
+    Usage,
+)
 
 # Observed terminal provider error, 2026-12-12, Claude Code 2.1.346.
 CLAUDE_LIMIT = "You've hit your 5-hour limit · resets 1:20pm (Europe/Rome)"
@@ -48,7 +55,7 @@ def test_codex_isolated_per_call(monkeypatch, tmp_path):
     def capture(argv, **kwargs):
         assert argv[:4] == ["codex", "exec", "--model", "test-model"]
         assert argv[argv.index("--sandbox") + 1] == "read-only"
-        assert "--ignore-user-config" in argv and argv[-1] == "-"
+        assert "--ignore-user-config" in argv and "--json" in argv and argv[-1] == "-"
         assert kwargs["input"] == "café" and kwargs["cwd"] == tmp_path
         env = kwargs["env"]
         home = Path(env["HOME"])
@@ -117,3 +124,121 @@ def test_json_business_block(monkeypatch, tmp_path):
 
     monkeypatch.setattr(subprocess, "run", capture)
     assert ClaudeCLI("haiku").run("test", tmp_path, TIMEOUT).blocked
+
+
+def claude(monkeypatch, tmp_path, payload, returncode=0):
+    def capture(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, returncode, json.dumps(payload), "")
+
+    monkeypatch.setattr(subprocess, "run", capture)
+    return ClaudeCLI("alias").run("test", tmp_path, TIMEOUT)
+
+
+def test_claude_usage_counts_cache_inside_input_and_names_the_serving_model(monkeypatch, tmp_path):
+    # Field names from the result message of Claude Code 2.1.347 and its cost tracking guide.
+    one = {
+        "inputTokens": 3,
+        "cacheCreationInputTokens": 20,
+        "cacheReadInputTokens": 100,
+        "outputTokens": 7,
+    }
+    payload = {"is_error": False, "result": "ok", "modelUsage": {"model-a-1": one}}
+    result = claude(monkeypatch, tmp_path, payload)
+    assert (result.stdout, result.usage, result.model) == ("ok", Usage(123, 100, 7), "model-a-1")
+    assert result.effort is None
+
+    payload["modelUsage"]["helper-1"] = dict(one, outputTokens=1)
+    result = claude(monkeypatch, tmp_path, payload)
+    assert (result.usage, result.model) == (Usage(246, 200, 8), None)
+
+    flat = {
+        "input_tokens": 3,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 9,
+        "output_tokens": 2,
+    }
+    failed = claude(monkeypatch, tmp_path, {"is_error": True, "result": "429", "usage": flat})
+    assert failed.returncode and failed.usage == Usage(12, 9, 2) and failed.model is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"is_error": False, "result": "ok"},
+        {"is_error": False, "result": "ok", "modelUsage": {}, "usage": "private"},
+        {"is_error": False, "result": "ok", "modelUsage": {"model-a-1": "private"}},
+    ],
+)
+def test_claude_without_usage_reports_none(monkeypatch, tmp_path, payload):
+    result = claude(monkeypatch, tmp_path, payload)
+    assert (result.returncode, result.usage, result.model) == (0, None, None)
+
+
+def test_claude_partial_counters_stay_unknown(monkeypatch, tmp_path):
+    usage = {"input_tokens": 3, "cache_read_input_tokens": True, "output_tokens": 2}
+    result = claude(monkeypatch, tmp_path, {"is_error": False, "result": "", "usage": usage})
+    assert result.usage == Usage(None, None, 2)
+
+
+def codex(monkeypatch, tmp_path, events, returncode=0, stderr=""):
+    def capture(argv, **kwargs):
+        lines = "\n".join(e if isinstance(e, str) else json.dumps(e) for e in events)
+        return subprocess.CompletedProcess(argv, returncode, lines, stderr)
+
+    monkeypatch.setattr(subprocess, "run", capture)
+    return CodexExec("alias").run("test", tmp_path, TIMEOUT)
+
+
+def message(text):
+    return {"type": "item.completed", "item": {"type": "agent_message", "text": text}}
+
+
+def test_codex_json_events_give_final_answer_and_usage(monkeypatch, tmp_path):
+    # Event shapes from the non-interactive mode guide for codex-cli 0.177.4.
+    usage = {
+        "input_tokens": 24763,
+        "cached_input_tokens": 24448,
+        "output_tokens": 122,
+        "reasoning_output_tokens": 0,
+    }
+    events = [
+        {"type": "thread.started", "thread_id": "t"},
+        "not json",
+        {"type": "turn.started"},
+        message("draft"),
+        {"type": "item.completed", "item": {"type": "command_execution", "text": "ls"}},
+        message("BLOCKED: unavailable"),
+        {"type": "turn.completed", "usage": usage},
+    ]
+    result = codex(monkeypatch, tmp_path, events)
+    assert result.returncode == 0 and result.blocked
+    assert result.usage == Usage(24763, 24448, 122)
+    assert result.model is None and result.effort is None
+
+    silent = codex(monkeypatch, tmp_path, [message("ok"), {"type": "turn.completed"}])
+    assert (silent.returncode, silent.stdout, silent.usage) == (0, "ok", None)
+
+
+def test_codex_success_without_a_completed_turn_is_a_failure(monkeypatch, tmp_path):
+    result = codex(monkeypatch, tmp_path, [message("BLOCKED: unavailable")])
+    assert result == RunResult(1, stderr="Invalid runtime JSON")
+
+
+def test_codex_failure_is_classified_from_the_event_not_the_client_log(monkeypatch, tmp_path):
+    # Observed with an invalid key on codex-cli 0.177.4: the log line is the last of stderr.
+    log = "2026-12-15T16:22:59.5Z ERROR codex_api: failed to connect to Responses WebSocket"
+    text = "unexpected status 401 Unauthorized: Incorrect API key provided"
+    events = [
+        {"type": "error", "message": "Reconnecting... 5/5"},
+        {"type": "turn.failed", "error": {"message": text}},
+    ]
+    runtime = CodexExec("alias")
+    result = codex(monkeypatch, tmp_path, events, 1, log)
+    assert result.stdout == "" and result.stderr == f"ERROR: {text}"
+    assert runtime.classify_failure(result.diagnostics) == FailureClass.AUTH
+
+    limit = [{"type": "turn.failed", "error": {"message": CODEX_LIMIT.removeprefix("ERROR: ")}}]
+    result = codex(monkeypatch, tmp_path, limit, 1, log)
+    assert runtime.classify_failure(result.diagnostics) == FailureClass.USAGE_LIMIT
+    now = datetime(2026, 12, 7, tzinfo=UTC)
+    assert runtime.resume_at(result.diagnostics, now) == now.replace(day=8, hour=9, minute=15)

@@ -26,7 +26,8 @@ def main() -> None:
         or queue["configured"] is not False
         or type(queue["sendableNow"]) is not int
         or queue["sendableNow"] != 0
-        or queue["hasWork"] is not False
+        # hasWork follows the clock: prospecting is due on workdays.
+        or type(queue["hasWork"]) is not bool
         or sorted(segment["id"] for segment in queue["segments"]) != ["restaurants", "workspaces"]
     ):
         raise SystemExit("Unexpected first queue for Corvino Labs")

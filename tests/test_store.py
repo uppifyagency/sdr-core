@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 import pytest
@@ -40,8 +41,8 @@ def race(directory, writer, barrier, outcomes):
             outcomes.put((round_, "ok"))
         except RevisionConflict:
             outcomes.put((round_, "conflict"))
-        except Exception as error:
-            outcomes.put((round_, repr(error)))
+        except Exception:
+            outcomes.put((round_, traceback.format_exc()))
 
 
 def test_concurrent_writer_processes_commit_exactly_one_command_per_revision(tmp_path):

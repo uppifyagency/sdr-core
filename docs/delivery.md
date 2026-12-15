@@ -54,7 +54,7 @@ The scheduler switches take `--state-dir DIR` pointing to that same directory.
 The manual commands never seed prospects. Use the existing CRM commands to add a
 fictional prospect and dossier. For inbound simulations, inject messages into a shared
 FakeMailbox with its Python `deliver` method before calling `Delivery.cycle`. Each new
-CLI process starts with empty folders. The snapshot-only scheduler command `run` does
+CLI process starts with empty folders and a new UIDVALIDITY, so saved cursors never apply to it. The snapshot-only scheduler command `run` does
 not dispatch mail.
 
 ## Mailbox scans and quarantine
@@ -75,10 +75,11 @@ therefore blocks sending until a later scan completes.
 Each scan retries the quarantined messages first. A message that now reads
 correctly is ingested and released. A message that is no longer in the folder is
 released as well. To release a message that stays unreadable, review it by hand
-and move it out of the scanned folder.
+and move it out of the scanned folder. Holds of a mailbox that the profile no
+longer monitors are dropped at the next scan.
 
-Only one scan runs at a time per data directory. A second scan fails at once
-with `mailbox sync already running` and changes nothing. A scan that finds no
+Only one scan runs at a time per data directory. A second scan stops at once
+and changes nothing. A scan that finds no
 new mail adds no messages. A changed UIDVALIDITY restarts that folder from its
 first message, and the ledger ignores the copies it already holds. The Sent
 folder is also read from the start while an attempt has no receipt. A page that
@@ -93,10 +94,11 @@ The writer lock covers the final authorization check, transport and receipt save
 Provider latency therefore delays other writers. The model runs outside this lock.
 
 Keep `state.json`, backups and `receipts.sqlite3` together in the private directory.
-The journal also holds the scan cursors. A cursor saved at a later revision than the
-current `state.json` is ignored, so restoring an older backup rescans the folders.
-If you restore a backup and write other commands before the next scan, delete the
-`cursors` rows first.
+The journal also holds the scan cursors. Each cursor names the newest ledger entry
+of the scan that saved it. If the current `state.json` lacks that entry, the next
+scan drops every cursor and reads all folders from the start, so restoring an older
+backup cannot skip mail. A cursor is tied to the mailbox address, not to its server.
+Delete the `cursors` rows if an address moves to another mail server.
 After a crash run the cycle again. A journaled receipt can complete a pending outcome.
 A unique, matching Sent copy also needs confirmation from the adapter. Missing evidence
 leaves the attempt unknown, including loss of an in-memory mailbox before journaling.

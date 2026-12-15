@@ -43,7 +43,8 @@ def test_read_only_inbox_stops_outreach_and_replays(tmp_path):
     fake.deliver(recipient, "INBOX", body="Stop")
     assert read_mail(store, mail, NOW) == 0
     assert store.read() == snapshot
-    assert Receipts(tmp_path).quarantined() == ((recipient, "INBOX", 1, 2, "incomplete"),)
+    ((mailbox, folder, _, uid, reason),) = Receipts(tmp_path).quarantined()
+    assert (mailbox, folder, uid, reason) == (recipient, "INBOX", 2, "incomplete")
 
 
 def _open(tmp_path):

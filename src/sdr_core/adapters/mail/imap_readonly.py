@@ -294,7 +294,8 @@ def _decoded(part: EmailMessage) -> str:
     payload = part.get_payload(decode=True) or b""
     try:
         return payload.decode(part.get_content_charset() or "utf-8", errors="replace")
-    except LookupError:
+    except (LookupError, ValueError):
+        # An unknown charset, or a codec that is not a text encoding.
         return payload.decode("utf-8", errors="replace")
 
 

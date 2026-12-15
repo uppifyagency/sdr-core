@@ -3,7 +3,7 @@
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from contextlib import closing
 from datetime import datetime
 from enum import StrEnum
@@ -19,7 +19,7 @@ from sdr_core.adapters.mail.base import (
     ThreadRef,
 )
 from sdr_core.adapters.mail.base import MessageId as WireId
-from sdr_core.core.commands import Command
+from sdr_core.core.commands import Command, Ledger
 from sdr_core.core.inbound import IngestMessage
 from sdr_core.core.model import (
     CommandId,
@@ -129,37 +129,61 @@ class Receipts:
             )
             db.execute(
                 "CREATE TABLE IF NOT EXISTS cursors (mailbox TEXT, folder TEXT, "
-                "validity INTEGER, uid INTEGER, revision INTEGER, "
+                "validity INTEGER, uid INTEGER, revision INTEGER, anchor TEXT, "
                 "PRIMARY KEY (mailbox, folder))"
             )
 
-    def cursor(self, mailbox: MailboxId, folder: str, revision: int) -> Cursor | None:
-        """The saved position, unless the CRM is older than the scan that saved it."""
+    def align(self, folders: Collection[tuple[MailboxId, str]], ledger: Ledger) -> None:
+        """Before a scan writes anything, drop every position this CRM cannot vouch for.
+
+        A cursor names the newest ledger entry of the scan that saved it. A restored
+        state.json lacks that entry, and with it the mail that scan ingested.
+        """
+        with closing(sqlite3.connect(self.path)) as db, db:
+            anchors = db.execute("SELECT revision, anchor FROM cursors WHERE anchor != ''")
+            if any(
+                anchor not in ledger or ledger[anchor].revision != revision
+                for revision, anchor in anchors.fetchall()
+            ):
+                db.execute("DELETE FROM cursors")
+                db.execute("DELETE FROM quarantine")
+            for table in ("cursors", "quarantine"):
+                for mailbox, folder in db.execute(
+                    f"SELECT DISTINCT mailbox, folder FROM {table}"
+                ).fetchall():
+                    if (mailbox, folder) not in folders:
+                        # A folder that is no longer scanned can never release its holds.
+                        db.execute(
+                            f"DELETE FROM {table} WHERE mailbox=? AND folder=?", (mailbox, folder)
+                        )
+
+    def cursor(self, mailbox: MailboxId, folder: str) -> Cursor | None:
         with closing(sqlite3.connect(self.path)) as db:
             entry = db.execute(
-                "SELECT validity, uid, revision FROM cursors WHERE mailbox=? AND folder=?",
+                "SELECT validity, uid FROM cursors WHERE mailbox=? AND folder=?",
                 (mailbox, folder),
             ).fetchone()
-        # A restored state.json no longer holds what that scan ingested.
-        return Cursor(entry[0], entry[1]) if entry and entry[2] <= revision else None
+        return Cursor(*entry) if entry else None
 
     def advance(
         self,
         mailbox: MailboxId,
         folder: str,
         cursor: Cursor,
-        revision: int,
+        ledger: Ledger,
         held: Iterable[tuple[int, Hold]],
     ) -> None:
         """Move past a saved page. Its unsaved messages enter quarantine in the same commit."""
+        last = max(ledger.values(), key=lambda entry: entry.revision, default=None)
+        anchor = (last.revision, last.command.command_id) if last else (0, "")
         with closing(sqlite3.connect(self.path)) as db, db:
             db.executemany(
                 "INSERT OR REPLACE INTO quarantine VALUES (?, ?, ?, ?, ?)",
                 [(mailbox, folder, cursor.uid_validity, uid, reason) for uid, reason in held],
             )
             db.execute(
-                "INSERT OR REPLACE INTO cursors VALUES (?, ?, ?, ?, ?)",
-                (mailbox, folder, cursor.uid_validity, cursor.after_uid, revision),
+                "INSERT OR REPLACE INTO cursors VALUES (?, ?, ?, ?, ?, ?)",
+                (mailbox, folder, cursor.uid_validity, cursor.after_uid, *anchor),
             )
 
     def restart(self, mailbox: MailboxId, folder: str) -> None:

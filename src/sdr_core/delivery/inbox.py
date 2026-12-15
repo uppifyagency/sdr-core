@@ -2,7 +2,14 @@
 
 from datetime import datetime
 
-from sdr_core.adapters.mail.base import Batch, Cursor, MailboxId, Message, UidValidityChanged
+from sdr_core.adapters.mail.base import (
+    MESSAGE_ID,
+    Batch,
+    Cursor,
+    MailboxId,
+    Message,
+    UidValidityChanged,
+)
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command
 from sdr_core.core.model import CommandId, Direction, OutreachStatus
@@ -40,6 +47,8 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
     The caller may certify freshness only when this returns and the quarantine is empty.
     """
     journal = Receipts(store.directory)
+    inboxes = [(mailbox, "INBOX") for mailbox in mail.monitored]
+    journal.align({(mail.sender, "Sent"), *inboxes}, store.read().ledger)
     count = 0
 
     def record(message: Message, direction: Direction) -> Hold | None:
@@ -56,7 +65,12 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             payload = ingest(message, direction, resolved)
             command = Command(CommandId(f"ingest:{key}"), "ingest_message", now, encode(payload))
             result = store.execute(snapshot.revision, command)
-            if thread and resolved == thread_id(thread):
+            # A reply whose Message-ID cannot go on the wire is saved but cannot be answered.
+            if (
+                thread
+                and resolved == thread_id(thread)
+                and MESSAGE_ID.fullmatch(message.message_id)
+            ):
                 journal.remember(message, thread)
         except IncompleteMail:
             return Hold.INCOMPLETE
@@ -73,8 +87,8 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
     candidates: dict[str, Message | None] = {}
 
     def scan(mailbox: MailboxId, folder: str, direction: Direction, whole: bool) -> None:
-        # A first scan, a restored CRM and a whole rescan all find their own quarantine again.
-        cursor = None if whole else journal.cursor(mailbox, folder, store.read().revision)
+        # A first scan and a whole rescan find their own quarantine again.
+        cursor = None if whole else journal.cursor(mailbox, folder)
         if cursor is None:
             journal.restart(mailbox, folder)
         try:
@@ -103,7 +117,7 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
                 if reason:
                     unsaved.append((message.uid, reason))
             # The page is in the ledger, so a crash from here on rereads nothing it needs.
-            journal.advance(mailbox, folder, batch.next_cursor, store.read().revision, unsaved)
+            journal.advance(mailbox, folder, batch.next_cursor, store.read().ledger, unsaved)
             if not batch.has_more:
                 break
             batch = _page(mail, mailbox, folder, batch.next_cursor, PAGE)
@@ -126,6 +140,6 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
         ):
             journal.save(row, receipt)
 
-    for mailbox in mail.monitored:
-        scan(mailbox, "INBOX", Direction.INBOUND, False)
+    for mailbox, folder in inboxes:
+        scan(mailbox, folder, Direction.INBOUND, False)
     return count

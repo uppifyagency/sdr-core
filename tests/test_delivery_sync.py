@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 from test_delivery_cycle import ready, setup
 
-from sdr_core.adapters.mail.base import Cursor, MailError
+from sdr_core.adapters.mail.base import Cursor, MailboxId, MailError
 from sdr_core.adapters.scheduler.locked import _try_lock
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command, CommandRejected
@@ -11,7 +11,7 @@ from sdr_core.core.send_policy import SendRejected
 from sdr_core.core.sequence import Reserve
 from sdr_core.core.store import Store
 from sdr_core.delivery import demo, inbox
-from sdr_core.delivery.mail import Hold, Receipts
+from sdr_core.delivery.mail import Hold, Receipts, copy_id
 
 BUYER = "sam@harbor-view.example"
 
@@ -33,6 +33,14 @@ def deliver(service, box, name, **fields):
 
 def inbox_of(service, box):
     return box._folders[(service.mail.sender, "INBOX")]
+
+
+def at(service, box, uid):
+    return Cursor(inbox_of(service, box).uid_validity, uid)
+
+
+def held(tmp_path):
+    return [(folder, uid, reason) for _, folder, _, uid, reason in Receipts(tmp_path).quarantined()]
 
 
 def fetches(service, monkeypatch):
@@ -82,8 +90,7 @@ def test_unreadable_message_does_not_stop_later_ones_and_freshness_waits_for_it(
     deliver(service, box, "broken", date=None)
     deliver(service, box, "three")
     assert service.sync() == 2
-    journal = Receipts(tmp_path)
-    assert journal.quarantined() == ((service.mail.sender, "INBOX", 1, 2, Hold.INCOMPLETE),)
+    assert held(tmp_path) == [("INBOX", 2, Hold.INCOMPLETE)]
     assert service.store.read().crm.mailbox_synced_at is None
     with pytest.raises(SendRejected, match="not synced"):
         direct_reserve(service)
@@ -94,13 +101,13 @@ def test_unreadable_message_does_not_stop_later_ones_and_freshness_waits_for_it(
     # Still unreadable: the retry keeps it, and a later arrival is ingested all the same.
     deliver(service, box, "four")
     assert service.sync() == 1
-    assert len(journal.quarantined()) == 1
+    assert held(tmp_path) == [("INBOX", 2, Hold.INCOMPLETE)]
     assert service.store.read().crm.mailbox_synced_at is None
 
     folder = inbox_of(service, box)
     folder.messages[1] = replace(folder.messages[1], date=demo.NOW)
     assert service.sync() == 1
-    assert journal.quarantined() == ()
+    assert held(tmp_path) == []
     assert service.store.read().crm.mailbox_synced_at == demo.NOW
     assert len(service.store.read().crm.messages) == 4
     assert service.dispatch("first") == "sent"
@@ -126,7 +133,7 @@ def test_message_the_crm_refuses_is_quarantined_as_rejected(tmp_path):
     deliver(service, box, "one", body="Same Message-ID, other text")
     deliver(service, box, "two")
     assert service.sync() == 2
-    assert [held[3:] for held in Receipts(tmp_path).quarantined()] == [(2, Hold.REJECTED)]
+    assert held(tmp_path) == [("INBOX", 2, Hold.REJECTED)]
 
 
 def test_second_run_reads_only_past_the_cursor_and_adds_nothing(tmp_path, monkeypatch):
@@ -137,15 +144,15 @@ def test_second_run_reads_only_past_the_cursor_and_adds_nothing(tmp_path, monkey
         deliver(service, box, name)
     seen = fetches(service, monkeypatch)
     assert service.sync() == 3
-    assert seen == [None, Cursor(1, 2)]
+    assert seen == [None, at(service, box, 2)]
     messages = service.store.read().crm.messages
     del seen[:]
     assert service.sync() == 0
-    assert seen == [Cursor(1, 3)]
+    assert seen == [at(service, box, 3)]
     assert service.store.read().crm.messages == messages
     deliver(service, box, "four")
     assert service.sync() == 1
-    assert seen == [Cursor(1, 3), Cursor(1, 3)]
+    assert seen == [at(service, box, 3)] * 2
 
 
 def test_cursor_moves_only_after_its_page_is_in_the_ledger(tmp_path, monkeypatch):
@@ -164,14 +171,12 @@ def test_cursor_moves_only_after_its_page_is_in_the_ledger(tmp_path, monkeypatch
     monkeypatch.setattr(Store, "execute", execute)
     with pytest.raises(OSError):
         service.sync()
-    journal = Receipts(tmp_path)
-    revision = service.store.read().revision
-    assert journal.cursor(service.mail.sender, "INBOX", revision) == Cursor(1, 2)
+    assert Receipts(tmp_path).cursor(service.mail.sender, "INBOX") == at(service, box, 2)
     assert service.store.read().crm.mailbox_synced_at is None
     monkeypatch.setattr(Store, "execute", original)
     seen = fetches(service, monkeypatch)
     assert service.sync() == 1
-    assert seen == [Cursor(1, 2)]
+    assert seen == [at(service, box, 2)]
     assert len(service.store.read().crm.messages) == 4
 
 
@@ -189,31 +194,89 @@ def test_new_uid_validity_rescans_the_folder_without_duplicates(tmp_path, monkey
     seen = fetches(service, monkeypatch)
     assert service.sync() == 1
     assert seen[-1] is None
-    journal = Receipts(tmp_path)
-    assert journal.quarantined() == ((service.mail.sender, "INBOX", 2, 2, Hold.INCOMPLETE),)
-    revision = service.store.read().revision
-    assert journal.cursor(service.mail.sender, "INBOX", revision) == Cursor(2, 3)
+    assert held(tmp_path) == [("INBOX", 2, Hold.INCOMPLETE)]
+    assert Receipts(tmp_path).cursor(service.mail.sender, "INBOX") == at(service, box, 3)
     assert len(service.store.read().crm.messages) == 2
 
 
-def test_restored_crm_rescans_instead_of_trusting_a_newer_cursor(tmp_path, monkeypatch):
+def test_restored_crm_rereads_mail_even_when_the_scan_itself_moves_the_revision(tmp_path):
     ready(tmp_path)
     service, box = setup(tmp_path)
-    before = (tmp_path / "state.json").read_bytes()
+    service.sync()
+    backup = (tmp_path / "state.json").read_bytes()
+    deliver(service, box, "stop", sender=("pat@glass-bay.example",), body="Unsubscribe")
+    assert service.sync() == 1
+    with pytest.raises(CommandRejected):
+        service.dispatch("first")
+    for n in range(3):
+        box.deliver(
+            service.mail.sender,
+            "Sent",
+            message_id=f"<manual{n}@harbor-view.example>",
+            sender=(service.mail.sender,),
+            to=(BUYER,),
+            date=demo.NOW,
+            body="By hand",
+        )
+    (tmp_path / "state.json").write_bytes(backup)
+    # The Sent copies raise the revision past the old INBOX cursor before INBOX is read.
+    assert service.sync() == 4
+    assert copy_id("<stop@harbor-view.example>") in service.store.read().crm.messages
+    with pytest.raises(CommandRejected):
+        service.dispatch("first")
+    assert not box.sent
+
+
+def test_new_mailbox_instance_on_the_same_directory_is_read_from_the_start(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
     deliver(service, box, "one")
     assert service.sync() == 1
-    (tmp_path / "state.json").write_bytes(before)
-    seen = fetches(service, monkeypatch)
+    service, box = setup(tmp_path)
+    deliver(service, box, "two")
     assert service.sync() == 1
-    assert seen == [None]
+    assert len(service.store.read().crm.messages) == 2
+
+
+def test_holds_of_a_folder_that_is_no_longer_scanned_do_not_block_freshness(tmp_path):
+    ready(tmp_path)
+    service, _ = setup(tmp_path)
+    gone = MailboxId("old-desk@harbor-view.example")
+    Receipts(tmp_path).advance(gone, "INBOX", Cursor(1, 1), {}, [(1, Hold.INCOMPLETE)])
+    assert service.sync() == 0
+    assert held(tmp_path) == []
+    assert Receipts(tmp_path).cursor(gone, "INBOX") is None
+    assert service.store.read().crm.mailbox_synced_at == demo.NOW
+
+
+def test_reply_with_an_unusable_message_id_is_saved_and_not_quarantined(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    assert service.dispatch("first") == "sent"
+    deliver(
+        service,
+        box,
+        "odd",
+        message_id="<no-at-sign>",
+        sender=(box.sent[0].to,),
+        in_reply_to=box.sent[0].message_id,
+    )
+    # The reply and the Sent copy of the step it answers.
+    assert service.sync() == 2
+    assert copy_id("<no-at-sign>") in service.store.read().crm.messages
+    assert held(tmp_path) == []
+    assert service.store.read().crm.mailbox_synced_at == demo.NOW
+    assert service.sync() == 0
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        lambda b: replace(b, has_more=True, messages=(), next_cursor=Cursor(1, 0)),
-        lambda b: replace(b, next_cursor=Cursor(1, 1)),
-        lambda b: replace(b, next_cursor=Cursor(1, 9)),
+        lambda b: replace(
+            b, has_more=True, messages=(), next_cursor=replace(b.next_cursor, after_uid=0)
+        ),
+        lambda b: replace(b, next_cursor=replace(b.next_cursor, after_uid=1)),
+        lambda b: replace(b, next_cursor=replace(b.next_cursor, after_uid=9)),
         lambda b: replace(b, messages=b.messages[::-1]),
         lambda b: replace(b, messages=(b.messages[0], b.messages[0])),
         lambda b: replace(b, folder="Sent"),
@@ -233,7 +296,7 @@ def test_page_that_would_skip_or_repeat_messages_is_refused(tmp_path, monkeypatc
     monkeypatch.setattr(service.mail, "fetch", fetch)
     with pytest.raises(ValueError):
         service.sync()
-    assert Receipts(tmp_path).cursor(service.mail.sender, "INBOX", 99) is None
+    assert Receipts(tmp_path).cursor(service.mail.sender, "INBOX") is None
     assert service.store.read().crm.mailbox_synced_at is None
 
 
@@ -247,7 +310,7 @@ def test_cursor_from_another_uid_validity_is_refused(tmp_path, monkeypatch):
 
     def fetch(mailbox, folder, cursor, limit):
         batch = original(mailbox, folder, cursor, limit)
-        return replace(batch, next_cursor=Cursor(7, batch.next_cursor.after_uid))
+        return replace(batch, next_cursor=Cursor(0, batch.next_cursor.after_uid))
 
     monkeypatch.setattr(service.mail, "fetch", fetch)
     with pytest.raises(ValueError, match="no progress"):

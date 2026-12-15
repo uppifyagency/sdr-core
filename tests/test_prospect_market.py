@@ -221,10 +221,17 @@ def test_contact_check_cli_lists_and_closes(tmp_path, capsys):
     assert main(["contact-checks", *common]) == 0
     (check,) = json.loads(capsys.readouterr().out)
     assert check["name"] == "Trattoria" and check["closedAt"] is None
+    assert main(["queue", *common]) == 0
+    assert json.loads(capsys.readouterr().out)["contactChecks"] == [check]
+    for lane in ("research", "outreach", "replies"):
+        assert main(["queue", "--lane", lane, *common]) == 0
+        assert "contactChecks" not in json.loads(capsys.readouterr().out)
     payload = json.dumps({"checkId": check["id"], "outcome": "excluded"})
     close = ["close-contact-check", *common, "--command-id", "close-1", "--payload", payload]
     assert main(close) == 0
     capsys.readouterr()
     assert main(["contact-checks", *common]) == 0
     assert json.loads(capsys.readouterr().out) == []
+    assert main(["queue", *common]) == 0
+    assert json.loads(capsys.readouterr().out)["contactChecks"] == []
     assert not store.read().crm.prospects

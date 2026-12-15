@@ -1,11 +1,25 @@
 """Plan searches in local market slots and record completed blocks for replay."""
 
+import hashlib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
+from sdr_core.core.candidates import Candidate
 from sdr_core.core.codec import JsonObject
-from sdr_core.core.model import CommandRejected, CrmState, ProspectId, ProspectingBlock, SegmentId
+from sdr_core.core.model import (
+    CheckOutcome,
+    CommandRejected,
+    ContactCheck,
+    ContactCheckId,
+    CrmState,
+    Outcome,
+    ProspectId,
+    ProspectingBlock,
+    RequestId,
+    SegmentId,
+    SourceKey,
+)
 from sdr_core.core.segments import Registry, pick
 from sdr_core.profile.schema import Market, Profile
 
@@ -32,6 +46,16 @@ class RecordProspecting:
     prospect_ids: tuple[ProspectId, ...]
     evidence: str
     region_reason: str | None = None
+    # Set when an external source collected the candidates of this block.
+    request_id: RequestId | None = None
+    screening: Mapping[Outcome, int] = field(default_factory=dict)
+    contact_checks: tuple[Candidate, ...] = ()
+
+
+@dataclass(frozen=True)
+class CloseContactCheck:
+    check_id: ContactCheckId
+    outcome: CheckOutcome
 
 
 def due_blocks(
@@ -126,6 +150,7 @@ def record_prospecting(
             raise CommandRejected(f"block already recorded for {payload.market} on {payload.day}")
         if counted := ids.intersection(block.prospect_ids):
             raise CommandRejected(f"prospect {min(counted)} already counted on {payload.day}")
+    checks = _contact_checks(crm, payload, at)
     completed = ProspectingBlock(
         payload.market,
         payload.day,
@@ -134,10 +159,91 @@ def record_prospecting(
         payload.evidence,
         at,
         payload.region_reason,
+        payload.request_id,
+        payload.screening,
     )
-    return replace(crm, prospecting=(*crm.prospecting, completed)), {
+    result: JsonObject = {
         "market": payload.market,
         "day": payload.day.isoformat(),
         "region": payload.region,
         "prospects": len(ids),
+    }
+    if payload.request_id is not None:
+        result["contactChecks"] = len(payload.contact_checks)
+    return replace(crm, prospecting=(*crm.prospecting, completed), contact_checks=checks), result
+
+
+def contact_check_id(request_id: RequestId, key: SourceKey) -> ContactCheckId:
+    digest = hashlib.sha256(f"{request_id}|{key}".encode()).hexdigest()[:12].upper()
+    return ContactCheckId("V-" + digest)
+
+
+def _contact_checks(
+    crm: CrmState, payload: RecordProspecting, at: datetime
+) -> Mapping[ContactCheckId, ContactCheck]:
+    """Check the counts of a source block and open its contact checks. A block may close
+    with no candidate at all."""
+    counts = payload.screening
+    if payload.request_id is None:
+        if counts or payload.contact_checks:
+            raise CommandRejected("screening counts and contact checks need a request_id")
+        return crm.contact_checks
+    if any(count < 1 for count in counts.values()):
+        raise CommandRejected("screening counts must be positive: leave out an empty outcome")
+    if counts.get(Outcome.ADMITTED, 0) != len(payload.prospect_ids):
+        raise CommandRejected("admitted count must equal the prospects of the block")
+    if counts.get(Outcome.VERIFY_CONTACT, 0) != len(payload.contact_checks):
+        raise CommandRejected("verify_contact count must equal the contact checks of the block")
+    checks = dict(crm.contact_checks)
+    for candidate in payload.contact_checks:
+        check_id = contact_check_id(payload.request_id, candidate.key)
+        fields = (candidate.name, candidate.website, candidate.city, candidate.country)
+        if not all((value or "").strip() for value in fields):
+            raise CommandRejected(
+                f"contact check {candidate.key} lacks name, site, city or country"
+            )
+        checks.setdefault(
+            check_id,
+            ContactCheck(
+                check_id,
+                payload.request_id,
+                candidate.key,
+                candidate.name,
+                candidate.website,
+                candidate.city,
+                candidate.country,
+                candidate.emails,
+                candidate.contact_status,
+                at,
+            ),
+        )
+    if len(checks) != len(crm.contact_checks) + len(payload.contact_checks):
+        raise CommandRejected("contact check already recorded for this request")
+    return checks
+
+
+def pending_contact_checks(crm: CrmState) -> tuple[ContactCheck, ...]:
+    """Open checks, oldest first. They outlive the block that opened them."""
+    return tuple(
+        sorted(
+            (check for check in crm.contact_checks.values() if check.closed_at is None),
+            key=lambda check: (check.opened_at, check.id),
+        )
+    )
+
+
+def close_contact_check(
+    crm: CrmState, payload: CloseContactCheck, at: datetime
+) -> tuple[CrmState, JsonObject]:
+    """Record what the operator found. A recovered company is added separately with
+    add_prospect: closing a check never creates a prospect."""
+    check = crm.contact_checks.get(payload.check_id)
+    if check is None:
+        raise CommandRejected(f"no contact check {payload.check_id}")
+    if check.closed_at is not None:
+        raise CommandRejected(f"contact check {check.id} was already closed at {check.closed_at}")
+    closed = replace(check, closed_at=at, outcome=payload.outcome)
+    return replace(crm, contact_checks={**crm.contact_checks, check.id: closed}), {
+        "checkId": check.id,
+        "outcome": payload.outcome.value,
     }

@@ -38,6 +38,18 @@ class SegmentId(Id):
     pass
 
 
+class SourceKey(Id):
+    """The key an external prospect source gives a company. Opaque to the CRM."""
+
+
+class RequestId(Id):
+    pass
+
+
+class ContactCheckId(Id):
+    pass
+
+
 class CommandId(Id):
     PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,149}")
 
@@ -193,6 +205,8 @@ class Prospect:
     country: str | None = None
     segment: SegmentId | None = None
     dossier: Dossier | None = None
+    city: str | None = None
+    source_key: SourceKey | None = None
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -421,6 +435,59 @@ class ErasureTask:
             raise ValueError("a closed erasure task needs both closed_at and outcome")
 
 
+class Outcome(StrEnum):
+    """How one candidate of a source request ended. A block counts its candidates by outcome."""
+
+    DUPLICATE = "duplicate"
+    EXCLUDED = "excluded"
+    VERIFY_IDENTITY = "verify_identity"
+    VERIFY_DATA = "verify_data"
+    VERIFY_CONTACT = "verify_contact"
+    CHAIN = "chain"
+    ADMITTED = "admitted"
+    DISCARDED = "discarded"
+    VERIFY = "verify"
+
+
+class ContactStatus(StrEnum):
+    """What the source says about the contact address it looked for."""
+
+    NONE = "none"  # not looked for
+    FOUND = "found"
+    NO_EMAIL = "no_email"
+    ERROR = "error"
+    BLOCKED = "blocked"
+
+
+class CheckOutcome(StrEnum):
+    RECOVERED = "recovered"  # the operator found a published address
+    UNREACHABLE = "unreachable"
+    EXCLUDED = "excluded"
+
+
+@dataclass(frozen=True)
+class ContactCheck:
+    """A company whose contact address an operator must verify by hand. Closed, never deleted.
+    It is not a prospect: only add_prospect creates one."""
+
+    id: ContactCheckId
+    request_id: RequestId
+    source_key: SourceKey
+    name: str
+    website: str
+    city: str
+    country: str
+    emails: tuple[str, ...]  # as the source listed them, not validated
+    contact_status: ContactStatus
+    opened_at: datetime
+    closed_at: datetime | None = None
+    outcome: CheckOutcome | None = None
+
+    def __post_init__(self) -> None:
+        if (self.closed_at is None) != (self.outcome is None):
+            raise ValueError("a closed contact check needs both closed_at and outcome")
+
+
 @dataclass(frozen=True)
 class ProspectingBlock:
     market: str
@@ -430,6 +497,8 @@ class ProspectingBlock:
     evidence: str
     at: datetime
     region_reason: str | None = None
+    request_id: RequestId | None = None
+    screening: Mapping[Outcome, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -594,6 +663,7 @@ class CrmState:
     report_days: tuple[date, ...] = ()
     operations: OperationsProfile | None = None
     reviewed: tuple[MessageId, ...] = ()
+    contact_checks: Mapping[ContactCheckId, ContactCheck] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         keyed: tuple[tuple[str, Mapping[str, object], str], ...] = (
@@ -603,6 +673,7 @@ class CrmState:
             ("classifications", self.classifications, "message_id"),
             ("suppressions", self.suppressions, "address"),
             ("erasure_tasks", self.erasure_tasks, "id"),
+            ("contact_checks", self.contact_checks, "id"),
         )
         for name, entries, attribute in keyed:
             for key, value in entries.items():

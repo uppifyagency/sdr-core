@@ -96,6 +96,14 @@ class Content:
 
 
 @dataclass(frozen=True)
+class Screening:
+    """Rules for candidates of an external prospect source, applied before any judgment."""
+
+    excluded_companies: tuple[str, ...] = ()  # matched on name, site and address
+    restricted_mail_domains: tuple[str, ...] = ()  # addresses there are never contacted
+
+
+@dataclass(frozen=True)
 class Profile:
     company: Company
     agent: Agent
@@ -111,4 +119,5 @@ class Profile:
     legal_footer: Mapping[CountryCode, str]
     pricing: Pricing
     content: Content = Content()
+    screening: Screening = Screening()
     labels: Mapping[str, Mapping[str, str]] = field(default_factory=dict)

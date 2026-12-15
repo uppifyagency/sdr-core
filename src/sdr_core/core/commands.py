@@ -24,8 +24,15 @@ from sdr_core.core.model import (
     ThreadId,
 )
 from sdr_core.core.operations_profile import OperationsProfile
-from sdr_core.core.prospecting import RecordProspecting
-from sdr_core.core.prospects import AddProspect, EditProspect, add_prospect, edit_prospect
+from sdr_core.core.prospecting import CloseContactCheck, RecordProspecting, close_contact_check
+from sdr_core.core.prospects import (
+    AddProspect,
+    EditProspect,
+    add_prospect,
+    admit_edit,
+    admit_prospect,
+    edit_prospect,
+)
 from sdr_core.core.research import RecordDossier
 from sdr_core.core.send_policy import (
     MailboxScan,
@@ -121,6 +128,9 @@ class Handler(Generic[P]):
     payload: type[P]
     # Handlers take the time only from `at`.
     run: Callable[[CrmState, P, datetime], tuple[CrmState, JsonObject]]
+    # Checked once, when a new command is accepted. Replay skips it, so a rule added later
+    # never refuses a command the ledger already holds.
+    admit: Callable[[CrmState, P], None] | None = None
 
 
 def fingerprint(command: Command) -> str:
@@ -154,6 +164,9 @@ def apply(crm: CrmState, ledger: Ledger, command: Command, revision: int) -> App
     previous = replay(ledger, command)
     if previous is not None:
         return Applied(crm, ledger, previous, replayed=True)
+    handler = HANDLERS.get(command.type)
+    if handler is not None and handler.admit is not None:
+        handler.admit(crm, decode(handler.payload, command.payload, "$.payload"))
     updated, result = _run(crm, command)
     entry = LedgerEntry(command, fingerprint(command), result, revision)
     return Applied(updated, {**ledger, command.command_id: entry}, result, replayed=False)
@@ -223,7 +236,7 @@ def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
 
 
 HANDLERS: Mapping[str, Handler[Any]] = {
-    "add_prospect": Handler(AddProspect, add_prospect),
+    "add_prospect": Handler(AddProspect, add_prospect, admit_prospect),
     "configure_operations": Handler(OperationsProfile, activity.configure_operations),
     "resolve_non_commercial": Handler(
         activity.ResolveNonCommercial, activity.resolve_non_commercial
@@ -248,7 +261,11 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "record_report": Handler(work.RecordReport, work.record_report),
     "update_deal": Handler(work.UpdateDeal, work.update_deal),
     "declare_experiment": Handler(DeclareExperiment, work.declare_experiment),
-    "edit_prospect": Handler(EditProspect, edit_prospect),
+    "edit_prospect": Handler(EditProspect, edit_prospect, admit_edit),
     "record_dossier": Handler(RecordDossier, work.record_dossier),
     "record_prospecting": Handler(RecordProspecting, work.record_prospecting),
+    "close_contact_check": Handler(CloseContactCheck, close_contact_check),
+    "record_source_lot": Handler(
+        work.RecordSourceLot, work.record_source_lot, work.admit_source_lot
+    ),
 }

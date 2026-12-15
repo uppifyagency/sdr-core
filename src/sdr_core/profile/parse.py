@@ -31,6 +31,7 @@ from sdr_core.profile.schema import (
     Pricing,
     Profile,
     Report,
+    Screening,
     Sequence,
 )
 
@@ -113,6 +114,13 @@ def _currency(value: object) -> CurrencyCode:
 
 def _email(value: object) -> EmailAddress:
     return EmailAddress(_email_text(value))
+
+
+def _company_name(value: object) -> str:
+    # Screening compares letters and digits only: a shorter entry would match almost any name.
+    if sum(character.isalnum() for character in _text(value)) < 3:
+        raise _Invalid("must contain at least 3 letters or digits")
+    return value.strip()  # type: ignore[union-attr]
 
 
 def _int(value: object, minimum: int, maximum: int | None = None) -> int:
@@ -312,6 +320,7 @@ SECTIONS = _keys(
     "legal_footer",
     "pricing",
     "content",
+    "screening",
     "labels",
 )
 
@@ -394,6 +403,18 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
             similarity_percent=t.get("similarity_percent", lambda v: _int(v, 1, 100)),
             max_links=t.get("max_links", lambda v: _int(v, 0)),
         )
+    screening = Screening()
+    if "screening" in root.data:
+        t = root.table("screening", _keys("excluded_companies", "restricted_mail_domains"))
+        screening = _build(
+            Screening,
+            excluded_companies=t.items("excluded_companies", _company_name)
+            if "excluded_companies" in t.data
+            else (),
+            restricted_mail_domains=t.items("restricted_mail_domains", _domain)
+            if "restricted_mail_domains" in t.data
+            else (),
+        )
     calendar = _calendar(root)
     markets = _markets(root)
     legal_footer = _legal_footer(root)
@@ -414,6 +435,7 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
         legal_footer=legal_footer,
         pricing=pricing,
         content=content,
+        screening=screening,
         labels=_labels(root),
     )
     if reader.issues or profile is None:

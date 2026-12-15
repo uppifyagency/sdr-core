@@ -383,8 +383,11 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
         url=t.get("url", _https_url),
         languages=None if languages is None else frozenset(languages),
     )
-    t = root.table("report", _keys("at", "to"))
-    report = _build(Report, at=t.get("at", _clock), to=t.get("to", _email))
+    t = root.table("report", _keys("at", "to", "reply_target_minutes"))
+    target = {}
+    if "reply_target_minutes" in t.data:
+        target["reply_target_minutes"] = t.get("reply_target_minutes", _count)
+    report = _build(Report, at=t.get("at", _clock), to=t.get("to", _email), **target)
     t = root.table("pricing", _keys("currency", "floor", "allow_first_step"))
     pricing = _build(
         Pricing,

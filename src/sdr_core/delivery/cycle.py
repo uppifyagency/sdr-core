@@ -15,6 +15,7 @@ from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.queue import DailyQueue, build_queue
 from sdr_core.core.sequence import OPEN, Reserve, reserve
 from sdr_core.core.store import Snapshot, Store
+from sdr_core.lanes.capacity import Band
 from sdr_core.lanes.cycle import Outcome, run_once
 from sdr_core.lanes.prompt import LANES
 from sdr_core.lanes.queue import Lane, choose_lane
@@ -170,16 +171,20 @@ class Delivery:
 
         calls: list[RunResult] = []
 
-        def metered(lane: Lane, workdir: Path) -> RunResult:
+        def metered(selected: Outcome, workdir: Path) -> RunResult:
             # A run that never reached the model spent nothing. That is known, not missing.
-            result = perform(lane, workdir)
+            result = perform(selected, workdir)
             spent = calls[-1] if calls else RunResult(0, usage=Usage(0, 0, 0))
             return replace(result, usage=spent.usage, model=spent.model, effort=spent.effort)
 
-        def perform(lane: Lane, workdir: Path) -> RunResult:
+        def perform(selected: Outcome, workdir: Path) -> RunResult:
+            lane = selected.lane
             snap = self.checked()
             queue = self._lane_queue(snap, self.clock())
             rows = _rows(queue, lane)
+            if lane == Lane.OUTREACH and selected.band == Band.PRIORITY:
+                # The last due follow-up may have disappeared since selection.
+                rows = queue.details["followUps"]
             if not rows or choose_lane(queue) != lane:
                 return RunResult(0, "BLOCKED: no permitted action")
             row = rows[0]

@@ -201,13 +201,13 @@ def choose_lane(queue: QueueSummary, excluded: Set[Lane] = frozenset()) -> Lane 
     return None
 
 
-def fingerprint(queue: QueueSummary, lane: Lane) -> str:
+def fingerprint(queue: QueueSummary, lane: Lane, *, follow_ups_only: bool = False) -> str:
     """Detect progress by task identity, independent of ordering and changes in other lanes."""
     work: tuple[object, ...]
     if lane is Lane.REPLIES:
         work = (sorted(_agent_replies(queue)), sorted(queue.reminders), queue.report_due)
     elif lane is Lane.OUTREACH:
-        work = (sorted(queue.follow_ups), sorted(queue.new_contacts))
+        work = (sorted(queue.follow_ups), [] if follow_ups_only else sorted(queue.new_contacts))
     else:
         work = (sorted(queue.to_research), queue.prospecting_due, queue.need_prospects)
         if queue.to_review:

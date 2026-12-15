@@ -79,6 +79,7 @@ class CallLink:
 class Report:
     at: time
     to: EmailAddress
+    reply_target_minutes: int | None = None
 
 
 @dataclass(frozen=True)

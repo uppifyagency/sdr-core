@@ -141,6 +141,48 @@ An invalid or expired configuration also gives this band. Correct the evidence o
 replace the window after an observed reset. Removing the configuration disables
 the reserve without changing provider state.
 
+### Use two observed quota windows
+
+A trusted host can replace the local estimate by writing `{"enabled":true}` to
+`quota.json` in the private state directory. Keep this switch separate from the
+sample. Only a missing switch file or `{"enabled":false}` selects the local
+estimate. Keep both files under host control, outside model work directories.
+The host must supply usage for the account serving this cycle. The scheduler
+does no provider discovery.
+
+Atomically replace `quota-sample.json` before the cycle. Use UTF-8 JSON, at most
+8192 bytes per file, with exactly the fields shown. For a cycle at 10:00 UTC
+a valid example is
+
+```json
+{
+  "observedAt": "2026-12-15T10:00:00Z",
+  "limitReached": false,
+  "windows": [
+    {"minutes": 300, "usedPercent": 60, "resetsAt": "2026-12-15T14:00:00Z"},
+    {"minutes": 10080, "usedPercent": 67, "resetsAt": "2026-12-20T10:00:00Z"}
+  ]
+}
+```
+
+Supply each duration once, in either order. Usage is an integer from 0 to 100.
+Times require offsets. The observation must be 0–60 seconds old inclusive and
+at or after the last provider resume time. Both resets must still be ahead and
+within one window duration of observation. A missing or invalid sample, or an
+unreadable or malformed switch, gives `unknown` and reserves capacity for replies.
+
+At least 40% must remain in the five-hour window and 33% in the weekly window
+to admit outreach or research. A reached limit always selects `replies`.
+At 50% or more in both windows the band is `normal`. Otherwise admitted work
+uses `reduced` timing above with a five-minute research timeout. In this example
+research can start at 10:00. Every retry starts a new cycle with a fresh read.
+
+The heartbeat records validated admission data in `outcome.quota` as `observedAt`,
+`shortRemaining`, `longRemaining` and `limitReached`. This field is absent without
+a valid observation. Never use a heartbeat to authorize the next run.
+The runtime has no cooperative checkpoint. There is no periodic guard or
+quota-triggered termination. A quota change cannot interrupt a send.
+
 ## Trusted setup
 
 The cycle owns the profile directory and clock. Keep credentials outside profile files.

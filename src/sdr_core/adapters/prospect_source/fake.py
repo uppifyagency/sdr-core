@@ -28,12 +28,16 @@ class FakeSource:
 
     def resume(self, request_id: RequestId) -> SourceState:
         state = self._states[request_id]
+        if state.status is not SourceStatus.PAUSED:
+            raise ValueError(f"cannot resume a {state.status.value} request")
         resumed = SourceState(SourceStatus.DONE, candidates=self.candidates)
         self._states[request_id] = replace(resumed, resumes=state.resumes + 1)
         return self._states[request_id]
 
     def hold(self, request_id: RequestId, status: SourceStatus, reason: str | None = None) -> None:
-        """Put a known request in a state a real provider could report."""
+        """Put a known request in a state a real provider could report. A block is final."""
+        if self._states[request_id].status is SourceStatus.BLOCKED:
+            raise ValueError("a blocked request stays blocked")
         self._states[request_id] = SourceState(
             status, reason, resumes=self._states[request_id].resumes
         )

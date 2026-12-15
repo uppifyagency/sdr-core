@@ -188,8 +188,8 @@ def _contact_checks(
         if counts or payload.contact_checks:
             raise CommandRejected("screening counts and contact checks need a request_id")
         return crm.contact_checks
-    if any(count < 0 for count in counts.values()):
-        raise CommandRejected("screening counts must not be negative")
+    if any(count < 1 for count in counts.values()):
+        raise CommandRejected("screening counts must be positive: leave out an empty outcome")
     if counts.get(Outcome.ADMITTED, 0) != len(payload.prospect_ids):
         raise CommandRejected("admitted count must equal the prospects of the block")
     if counts.get(Outcome.VERIFY_CONTACT, 0) != len(payload.contact_checks):
@@ -197,7 +197,8 @@ def _contact_checks(
     checks = dict(crm.contact_checks)
     for candidate in payload.contact_checks:
         check_id = contact_check_id(payload.request_id, candidate.key)
-        if not (candidate.name and candidate.website and candidate.city and candidate.country):
+        fields = (candidate.name, candidate.website, candidate.city, candidate.country)
+        if not all((value or "").strip() for value in fields):
             raise CommandRejected(
                 f"contact check {candidate.key} lacks name, site, city or country"
             )

@@ -103,7 +103,9 @@ class ProspectSource(Protocol):
     def submit(self, request: SourceRequest) -> SourceState:
         """Start the search, or report the run this exact request already has."""
 
-    def poll(self, request_id: RequestId) -> SourceState: ...
+    def poll(self, request_id: RequestId) -> SourceState:
+        """The current state. Once a request is blocked, report it blocked for good and
+        count every resume in `resumes`: the guard below trusts both."""
 
     def resume(self, request_id: RequestId) -> SourceState:
         """Continue a paused run. Call it only through `resume` below."""

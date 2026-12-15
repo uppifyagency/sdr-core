@@ -153,7 +153,9 @@ provider, its transport and its installation stay in your adapter.
 2. Translate the provider's answer into a `SourceState`. `UNAVAILABLE` means ask again
    later. `PAUSED` allows one `resume(source, request, approval)` with a `ResumeApproval`
    that names the same request. `BLOCKED` carries the provider's reason and is final. To
-   search again, the operator raises `attempt`, which makes a new request.
+   search again, the operator raises `attempt`, which makes a new request. The guard
+   trusts your adapter: keep reporting a blocked request as blocked and count each
+   resume in `resumes`.
 3. Give each company a stable `key` and report the name, site, city, two-letter country
    code, the addresses the company published and a `ContactStatus`. Leave unknown
    fields empty. The CRM treats all of it as untrusted text.
@@ -214,9 +216,10 @@ In an integration, wrap the finished request in a `Lot` and use
   listed addresses, a page on the candidate's own site and evidence. A partial or invalid
   set raises and writes nothing.
 - `settle` screens the lot again on the current CRM, so an opt-out recorded after the
-  review removes its candidate. It adds each admitted company with `add_prospect` and
-  records the block with its counts per outcome. Command IDs come from the request. After
-  a lost answer, call `settle` again with the same arguments.
+  review removes its candidate. It writes one command that adds the admitted companies
+  and records the block with its counts per outcome. The command ID comes from the
+  request. After a lost answer, call `settle` again: a closed request returns its
+  recorded result.
 
 A block may close with no admitted company. Candidates without a usable address become
 contact checks that outlive the block. List them with `sdr contact-checks` and close each

@@ -59,6 +59,11 @@ def _save(crm: CrmState, prospect: Prospect) -> tuple[CrmState, JsonObject]:
     }
 
 
+def prospect_id_for(first: str) -> ProspectId:
+    """The id of a new prospect comes from its first contact address."""
+    return ProspectId("P-" + hashlib.sha256(first.encode()).hexdigest()[:12].upper())
+
+
 def _check_market(crm: CrmState, payload: AddProspect) -> None:
     """A new prospect of a segment must be in a country that segment serves. Countries are
     ISO 3166-1 alpha-2 codes: a country name is refused, never translated."""
@@ -79,7 +84,7 @@ def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[Crm
         raise CommandRejected("a prospect needs at least one contact")
     _check_market(crm, payload)
     first = payload.contacts[0].email
-    prospect_id = ProspectId("P-" + hashlib.sha256(first.encode()).hexdigest()[:12].upper())
+    prospect_id = prospect_id_for(first)
     # An edit can release the original email without releasing the prospect's identity.
     if prospect_id in crm.prospects:
         raise CommandRejected(f"{first} already belongs to prospect {prospect_id} as its ID seed")
@@ -105,6 +110,9 @@ def edit_prospect(
         raise CommandRejected(f"unknown prospect {payload.prospect_id}")
     if payload.source_key not in (None, current.source_key):
         raise CommandRejected("the source key of a prospect cannot change")
+    # Corrections to a record that predates the rule stay possible.
+    if (payload.segment, payload.country) != (current.segment, current.country):
+        _check_market(crm, payload)
     updated = replace(
         current,
         name=payload.name.strip(),

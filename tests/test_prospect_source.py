@@ -149,9 +149,15 @@ def test_a_provider_block_is_never_resumed():
     with pytest.raises(ResumeRefused, match="rate limited"):
         resume(source, request(), ResumeApproval(request().id, "operator"))
     assert source.poll(request().id) == SourceState(SourceStatus.BLOCKED, "rate limited")
-    source.hold(request().id, SourceStatus.RUNNING)
+    # The fake behaves as the contract asks of a provider adapter: a block is final.
+    with pytest.raises(ValueError, match="stays blocked"):
+        source.hold(request().id, SourceStatus.PAUSED)
+    with pytest.raises(ValueError, match="cannot resume"):
+        source.resume(request().id)
+    again = request(attempt=2)
+    source.submit(again)
     with pytest.raises(ResumeRefused, match="nothing to resume"):
-        resume(source, request(), ResumeApproval(request().id, "operator"))
+        resume(source, again, ResumeApproval(again.id, "operator"))
 
 
 def test_source_state_rejects_impossible_reports():
@@ -163,6 +169,10 @@ def test_source_state_rejects_impossible_reports():
         SourceState(SourceStatus.RUNNING, candidates=(candidate(1),))
     with pytest.raises(ValueError, match="twice"):
         SourceState(SourceStatus.DONE, candidates=(candidate(1), candidate(1)))
+    with pytest.raises(ValueError, match="negative"):
+        SourceState(SourceStatus.PAUSED, resumes=-1)
+    with pytest.raises(ValueError, match="attempt"):
+        request(attempt=True)
 
 
 # From a finished request to the CRM
@@ -257,17 +267,46 @@ def test_a_lost_commit_repeats_without_a_duplicate(store, rules, now):
 
     with pytest.raises(TimeoutError):
         settle(LosesTheAnswer(store.directory), rules, lot, verdicts, now)
-    assert len(store.read().crm.prospects) == 1 and not store.read().crm.prospecting
-    # The retried call screens the lot as the first one did: k1 is admitted, not a duplicate.
-    assert [c.key for c in survivors(store, rules, lot)] == ["k1", "k2"]
-    result = settle(store, rules, lot, verdicts, now + timedelta(minutes=1))
     snapshot = store.read()
+    # Even on a later day, when the block could no longer be recorded, the retry replays.
+    for later in (now + timedelta(minutes=1), now + timedelta(days=2)):
+        again = settle(store, rules, lot, verdicts, later)
+        assert again.replayed and again.result["prospects"] == 2
+    assert store.read() == snapshot
     assert sorted(p.source_key for p in snapshot.crm.prospects.values()) == ["k1", "k2"]
     assert snapshot.crm.prospecting[0].screening == {Outcome.ADMITTED: 2}
-    assert not result.replayed
-    again = settle(store, rules, lot, verdicts, now + timedelta(minutes=2))
-    assert again.replayed and store.read() == snapshot
+    assert snapshot.crm.prospecting[0].evidence.count("https://trattoria") == 2
     assert rebuild(snapshot.ledger.values()) == snapshot.crm
+
+
+def test_a_refused_admission_leaves_no_prospect_of_the_lot(store, rules, now):
+    execute(store, "add_prospect", now, name="Other", contacts=[{"email": "x@other.example"}])
+    before = store.read()
+    # The second admission is refused inside the command: the first must not survive it.
+    clash = candidate(2, emails=("info@trattoria2.example", "x+tag@other.example"))
+    lot = lot_of(candidate(1), clash)
+    assert [c.key for c in survivors(store, rules, lot)] == ["k1"]
+    block = {
+        "market": "italy",
+        "day": now.date().isoformat(),
+        "region": "Emilia-Romagna",
+        "evidence": "Source request",
+        "requestId": "R-1",
+    }
+    one = {"name": "A", "contacts": [{"email": "a@a.example"}], "sourceKey": "k1"}
+    two = {"name": "B", "contacts": [{"email": "x@other.example"}], "sourceKey": "k2"}
+    for admissions, ids, reason in [
+        ([one, two], [], "already belongs"),
+        ([one], [], "exactly the prospects"),
+        ([one | {"sourceKey": None}], [], "source key"),
+    ]:
+        payload = {"admissions": admissions, "block": block | {"prospectIds": ids}}
+        with pytest.raises(CommandRejected, match=reason):
+            execute(store, "record_source_lot", now, **payload)
+    with pytest.raises(CommandRejected, match="names its request"):
+        lot_block = block | {"prospectIds": [], "requestId": None}
+        execute(store, "record_source_lot", now, admissions=[], block=lot_block)
+    assert store.read() == before
 
 
 def test_a_suppression_after_the_review_removes_the_candidate(store, rules, now):
@@ -288,27 +327,24 @@ def test_a_suppression_after_the_review_removes_the_candidate(store, rules, now)
     assert crm.prospecting[0].screening == {Outcome.DUPLICATE: 1, Outcome.ADMITTED: 1}
 
 
-def test_a_suppression_between_two_admissions_removes_the_second(store, rules, now):
+def test_a_suppression_committed_during_settle_restarts_the_screening(store, rules, now):
     lot = lot_of(candidate(1), candidate(2))
 
-    class SuppressesMidway(Store):
-        interrupted = False
+    class RacingWriter(Store):
+        raced = False
 
         def execute(self, revision, command):
-            executed = super().execute(revision, command)
-            if not self.interrupted:
-                type(self).interrupted = True
+            if not self.raced:
+                type(self).raced = True
                 payload = {
                     "address": "info@trattoria2.example",
                     "reason": "refusal",
                     "evidence": "Reply received during the lot",
                 }
-                super().execute(
-                    executed.revision, Command("midway", "suppress_recipient", now, payload)
-                )
-            return executed
+                super().execute(revision, Command("race", "suppress_recipient", now, payload))
+            return super().execute(revision, command)
 
-    settle(SuppressesMidway(store.directory), rules, lot, {"k1": admit(1), "k2": admit(2)}, now)
+    settle(RacingWriter(store.directory), rules, lot, {"k1": admit(1), "k2": admit(2)}, now)
     crm = store.read().crm
     assert [p.source_key for p in crm.prospects.values()] == ["k1"]
     assert crm.prospecting[0].screening == {Outcome.DUPLICATE: 1, Outcome.ADMITTED: 1}
@@ -333,6 +369,8 @@ def test_settle_needs_the_configured_profile(store, rules, now):
         survivors(store, rules, Lot(request(market="mars"), ()))
     with pytest.raises(ValueError, match="no country"):
         survivors(store, rules, Lot(request(market="usa"), ()))
+    with pytest.raises(ValueError, match="is off"):
+        survivors(store, rules, Lot(request(segment=SegmentId("music-schools")), ()))
 
 
 # Contact checks
@@ -385,7 +423,8 @@ def test_block_counts_must_match_its_prospects_and_checks(store, now):
         ({"screening": {"duplicate": 1}}, "request_id"),
         ({"contactChecks": [check]}, "request_id"),
         ({"requestId": "R-1", "screening": {"admitted": 1}}, "admitted count"),
-        ({"requestId": "R-1", "screening": {"duplicate": -1}}, "negative"),
+        ({"requestId": "R-1", "screening": {"duplicate": -1}}, "positive"),
+        ({"requestId": "R-1", "screening": {"duplicate": 0}}, "positive"),
         ({"requestId": "R-1", "contactChecks": [check]}, "verify_contact count"),
         (
             {
@@ -400,6 +439,14 @@ def test_block_counts_must_match_its_prospects_and_checks(store, now):
                 "requestId": "R-1",
                 "screening": {"verify_contact": 1},
                 "contactChecks": [encode(replace(candidate(1), city=None))],
+            },
+            "lacks",
+        ),
+        (
+            {
+                "requestId": "R-1",
+                "screening": {"verify_contact": 1},
+                "contactChecks": [encode(replace(candidate(1), name=" "))],
             },
             "lacks",
         ),

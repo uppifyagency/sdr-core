@@ -244,4 +244,5 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "record_dossier": Handler(RecordDossier, work.record_dossier),
     "record_prospecting": Handler(RecordProspecting, work.record_prospecting),
     "close_contact_check": Handler(CloseContactCheck, close_contact_check),
+    "record_source_lot": Handler(work.RecordSourceLot, work.record_source_lot),
 }

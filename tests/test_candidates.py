@@ -69,12 +69,18 @@ def only(item, crm=None, policy=POLICY):
         ({"key": SourceKey("k90")}, Screen.DUPLICATE),
         ({"emails": ("Owner@Ambra.example",)}, Screen.DUPLICATE),
         ({"emails": ("stop+news@quiet.example",)}, Screen.DUPLICATE),
+        ({"emails": ("owner+promo@ambra.example",)}, Screen.DUPLICATE),
         ({"name": "CAFFE AMBRA", "city": " parma "}, Screen.DUPLICATE),
         ({"name": "The Golden-Fork Bistro"}, Screen.EXCLUDED),
         ({"website": "https://goldenfork.example"}, Screen.EXCLUDED),
         ({"emails": ("golden.fork@webmail.example",)}, Screen.EXCLUDED),
+        ({"name": "GoldenFork"}, Screen.EXCLUDED),
+        # Whole words only: letters that merely contain the entry are another company.
+        ({"name": "Goldenforks Deli"}, Screen.TO_JUDGE),
+        ({"emails": ("mango@ldenfork.example",)}, Screen.TO_JUDGE),
         ({"name": "Caffe Ambra", "city": "Modena"}, Screen.VERIFY_IDENTITY),
         ({"website": "https://shop.ambra.example"}, Screen.VERIFY_IDENTITY),
+        ({"website": "https://quiet.example", "emails": ()}, Screen.VERIFY_IDENTITY),
         ({"emails": ("sales@ambra.example",)}, Screen.VERIFY_IDENTITY),
         ({"emails": ("other@quiet.example",)}, Screen.VERIFY_IDENTITY),
         ({"website": None}, Screen.VERIFY_DATA),
@@ -135,6 +141,16 @@ def test_candidates_sharing_name_domain_or_address_form_a_chain():
     ]
 
 
+def test_a_shared_address_on_a_webmail_domain_is_still_a_chain():
+    lot = [
+        candidate(1, emails=("osteria@webmail.example",)),
+        candidate(2, emails=("Osteria@Webmail.example",)),
+        candidate(3, emails=("other@webmail.example",)),
+    ]
+    result = screen(lot, CrmState(), POLICY)
+    assert list(result.values()) == [Screen.CHAIN, Screen.CHAIN, Screen.TO_JUDGE]
+
+
 def test_a_repeated_key_in_one_lot_is_refused():
     with pytest.raises(ValueError, match="twice"):
         screen([candidate(1), candidate(1, name="Other")], CrmState(), POLICY)
@@ -185,6 +201,12 @@ def test_complete_verdicts_are_typed():
         ({"k1": ADMIT | {"email": None}, "k2": ADMIT}, "email"),
         ({"k1": ADMIT | {"source": "https://directory.example/t1"}, "k2": ADMIT}, "source"),
         ({"k1": ADMIT | {"source": None}, "k2": ADMIT}, "source"),
+        # A page of a parent host could be a directory or a hosting platform.
+        ({"k1": ADMIT | {"source": "https://example/trattoria1"}, "k2": ADMIT}, "source"),
+        (
+            {"k1": ADMIT | {"source": "https://trattoria1.example/a\nk9 forged"}, "k2": ADMIT},
+            "source",
+        ),
         ({"k1": ADMIT | {"evidence": "  "}, "k2": ADMIT}, "evidence"),
         ({"k1": ADMIT | {"extra": 1}, "k2": ADMIT}, "unknown key"),
     ],

@@ -2,6 +2,7 @@
 
 import json
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,31 @@ def test_segment_countries_are_iso_codes_and_unknown_segments_are_refused():
     # Without a segment there is no market to check, as for a site form.
     flow.add("d@cafe.example", country="FR")
     assert len(flow.crm.prospects) == 3
+
+
+def test_an_edit_cannot_move_a_prospect_outside_its_segment():
+    flow = Flow()
+    pid = flow.add("a@cafe.example", segment="restaurants", country="IT")["prospectId"]
+    loose = flow.add("d@cafe.example", country="FR")["prospectId"]
+    edit = {"name": "Cafe", "contacts": [{"email": "a@cafe.example"}]}
+    for changes in ({"country": "FR"}, {"country": None}, {"segment": "florists"}):
+        payload = {"segment": "restaurants", "country": "IT"} | changes
+        with pytest.raises(CommandRejected, match=r"outside the markets|unknown segment"):
+            flow.run("edit_prospect", prospectId=pid, **edit, **payload)
+    with pytest.raises(CommandRejected, match="outside the markets"):
+        other = {"name": "Cafe", "contacts": [{"email": "d@cafe.example"}]}
+        flow.run("edit_prospect", prospectId=loose, **other, segment="restaurants", country="FR")
+    flow.run("edit_prospect", prospectId=pid, **edit, segment="workspaces", country="US")
+    assert flow.crm.prospects[pid].country == "US"
+
+
+def test_an_edit_may_still_correct_a_record_that_predates_the_rule():
+    old = Flow(CrmState())
+    pid = old.add("a@cafe.example", segment="restaurants", country="FR")["prospectId"]
+    flow = Flow(replace(old.crm, operations=RULES))
+    edit = {"prospectId": pid, "contacts": [{"email": "a@cafe.example"}]}
+    flow.run("edit_prospect", **edit, name="Cafe Nouveau", segment="restaurants", country="FR")
+    assert flow.crm.prospects[pid].name == "Cafe Nouveau"
 
 
 def test_market_check_needs_the_configured_rules():

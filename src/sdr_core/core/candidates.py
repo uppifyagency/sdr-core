@@ -21,9 +21,10 @@ from sdr_core.core.model import (
     Outcome,
     SegmentId,
     SourceKey,
+    is_public_url,
 )
 from sdr_core.core.segments import Registry
-from sdr_core.core.suppression import is_suppressed
+from sdr_core.core.suppression import _mailbox, is_suppressed
 from sdr_core.profile.schema import Profile
 
 
@@ -86,6 +87,24 @@ def normalize(text: str | None) -> str:
     return "".join(character for character in folded if character.isalnum())
 
 
+def mentions(company: str, text: str | None) -> bool:
+    """Whether the words of `text` spell `company` as whole words, joined or not: "Golden Fork"
+    is in "The Golden-Fork Bistro" and in `goldenfork.example`, "Eni" is not in "Benito"."""
+    wanted = normalize(company)
+    folded = unicodedata.normalize("NFKD", text or "").casefold()
+    words = ["".join(c for c in word if c.isalnum()) for word in re.split(r"[\W_]+", folded)]
+    words = [word for word in words if word]
+    for start in range(len(words)):
+        run = ""
+        for word in words[start:]:
+            run += word
+            if run == wanted:
+                return True
+            if not wanted.startswith(run):
+                break
+    return False
+
+
 HOST = re.compile(r"[a-z0-9.-]+\.[a-z]{2,63}")
 LOCAL_SUFFIXES = (".local", ".internal", ".localhost")
 
@@ -109,8 +128,8 @@ def _within(host: str, domains: Collection[str]) -> bool:
 
 
 def _related(host: str, others: Collection[str]) -> bool:
-    """Same host, or one is a subdomain of the other. No public suffix list: `shop.x.example`
-    matches `x.example`, two unrelated hosts under one suffix do not."""
+    """Same host, or one is a subdomain of the other. Without a public suffix list
+    `shop.x.example` matches `x.example` and two unrelated hosts under one suffix do not."""
     return any(host == other or other.endswith("." + host) for other in others) or _within(
         host, others
     )
@@ -132,7 +151,7 @@ class _Known:
     """What the CRM already holds, in the form candidates are compared with."""
 
     keys: frozenset[SourceKey]
-    emails: frozenset[EmailAddress]
+    mailboxes: frozenset[str]  # contact addresses without their +tag
     domains: frozenset[str]
     cities: Mapping[str, frozenset[str]]  # normalized name -> normalized cities
 
@@ -149,7 +168,7 @@ class _Known:
             cities[normalize(prospect.name)].add(normalize(prospect.city))
         return cls(
             frozenset(p.source_key for p in crm.prospects.values() if p.source_key),
-            frozenset(emails),
+            frozenset(_mailbox(address) for address in emails),
             frozenset(host for host in hosts if host and not _within(host, shared)),
             {name: frozenset(found) for name, found in cities.items()},
         )
@@ -170,16 +189,14 @@ def _reason(
     domains = {domain for domain in domains if not _within(domain, policy.shared_domains)}
     if (
         candidate.key in known.keys
-        or any(a in known.emails or is_suppressed(crm, a) is not None for a in addresses)
+        or any(
+            _mailbox(a) in known.mailboxes or is_suppressed(crm, a) is not None for a in addresses
+        )
         or (name and city and city in known.cities.get(name, ()))
     ):
         return Screen.DUPLICATE
-    texts = [name, normalize(host), *(normalize(text) for text in candidate.emails)]
-    if any(
-        entry and entry in text
-        for entry in map(normalize, policy.excluded_companies)
-        for text in texts
-    ):
+    texts = [candidate.name, host, *candidate.emails]
+    if any(mentions(company, text) for company in policy.excluded_companies for text in texts):
         return Screen.EXCLUDED
     if name in known.cities or any(_related(domain, known.domains) for domain in domains):
         return Screen.VERIFY_IDENTITY
@@ -269,10 +286,12 @@ def parse_verdicts(
             raise VerdictsRejected(str(error)) from None
         candidate = by_key[key]
         if key in required and verdict.decision is Decision.ADMIT:
-            host, page = site_host(candidate.website), site_host(verdict.source)
-            if verdict.email not in {_address(text) for text in candidate.emails}:
+            host, source = site_host(candidate.website), verdict.source or ""
+            page = site_host(source) if is_public_url(source) else None
+            listed = {_address(text) for text in candidate.emails}
+            if verdict.email is None or verdict.email not in listed:
                 raise VerdictsRejected(f"{key}: email is not one the source listed")
-            if not host or not page or not _related(page, {host}):
+            if not host or not page or not _within(page, {host}):
                 raise VerdictsRejected(f"{key}: source is not a page of the candidate's site")
             if not verdict.evidence.strip():
                 raise VerdictsRejected(f"{key}: evidence must not be blank")

@@ -32,9 +32,11 @@ def add(command_id, email, at="2026-12-12T10:00:00+00:00"):
 
 
 def race(directory, writer, barrier, outcomes, fresh):
+    store = Store(Path(directory))
     for round_ in range(ROUNDS):
-        # A fresh directory per round makes every writer create the lock file at once.
-        store = Store(Path(directory) / f"round-{round_}" if fresh else Path(directory))
+        if fresh:
+            # Race the first lock acquisition in every round.
+            store = Store(Path(directory) / f"round-{round_}")
         barrier.wait(timeout=30)
         key = f"w{writer}-r{round_}"
         try:
@@ -52,9 +54,9 @@ def run_race(directory, fresh):
     outcomes = context.Queue()
     writers = [
         context.Process(
-            target=race, args=(str(directory), w, barrier, outcomes, fresh), daemon=True
+            target=race, args=(str(directory), writer, barrier, outcomes, fresh), daemon=True
         )
-        for w in range(WRITERS)
+        for writer in range(WRITERS)
     ]
     try:
         for process in writers:
@@ -83,6 +85,7 @@ def test_concurrent_first_writers_commit_exactly_one_command_per_new_directory(t
     run_race(tmp_path, fresh=True)
     for round_ in range(ROUNDS):
         snapshot = Store(tmp_path / f"round-{round_}").read()
+        assert (tmp_path / f"round-{round_}" / ".lock").stat().st_size == 0
         assert snapshot.revision == len(snapshot.ledger) == 1
         assert rebuild(snapshot.ledger.values()) == snapshot.crm
 

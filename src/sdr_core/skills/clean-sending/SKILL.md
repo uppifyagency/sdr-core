@@ -21,7 +21,8 @@ The CRM refuses a step that breaks one of these limits, and the refusal says unt
 - a text equal or close to one already sent to someone else.
 
 `sdr queue --lane outreach` shows how many steps you may reserve now (`sendableNow`). Prepare and reserve
-one step at a time, up to that number. At zero, move to replies, research or new companies.
+one step at a time, up to that number. At zero, end the outreach run.
+Only an unscheduled run without a lane may continue with replies or research.
 Do not wait and do not work around the limit: the next run picks up the work.
 
 The cap is a ceiling, not a target. Fifteen good emails beat forty weak ones.

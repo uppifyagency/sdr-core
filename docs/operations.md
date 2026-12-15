@@ -21,7 +21,11 @@ reply is measured.
 
 ## Read one lane
 
-Use the full queue for scheduler input. A lane view keeps the same date, configuration,
+Use the full queue for scheduler input. Its `contactChecks` list matches
+`sdr contact-checks`. Only an operator verifies these addresses, so they
+stay outside lane views and never trigger a run.
+
+A lane view keeps the same date, configuration,
 limits, window and mailbox freshness. Rows keep their original order and contents.
 
 - `--lane replies` includes replies, deal reminders and `uncertain`, the IDs of sends

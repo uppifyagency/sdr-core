@@ -91,7 +91,8 @@ Only a run without a lane reads the full queue with `sdr queue` and does every s
 
 Prepare one step with `sdr prepare` and reserve it with `sdr reserve`. The CRM sends it and
 records the receipt. Then prepare the next one. A follow-up or a reply is never a new
-email: the CRM sends it in the thread of the message it answers. If a send appears in `uncertain`, leave it: the CRM checks the sent mail before it retries.
+email: the CRM sends it in the thread of the message it answers. Leave sends in `uncertain` alone.
+The CRM checks sent mail before retrying.
 
 ## What goes to the owner
 

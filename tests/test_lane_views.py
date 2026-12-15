@@ -1,11 +1,12 @@
 import json
+from dataclasses import replace
 from threading import Event
 
 import pytest
 from test_delivery_cycle import ready, setup
 from test_lane_cycle import NOW, PROFILE, switch
 from test_queue import draft, snapshot
-from test_sequence_integration import START
+from test_sequence_integration import START, started
 
 from sdr_core.adapters.runtime import FakeRuntime, RunResult
 from sdr_core.cli import main
@@ -74,6 +75,7 @@ def test_priority_uses_only_agent_messages_and_due_reminders():
 
 
 def test_only_open_sends_reach_pause_reader(tmp_path):
+    assert snapshot(started()).as_json()["uncertain"] == []
     flow = draft()
     path = tmp_path / "queue.json"
 
@@ -150,3 +152,19 @@ def test_paused_delivery_reads_local_state_without_sync(tmp_path, monkeypatch):
     assert service.cycle(runtime).status == "paused"
     assert not runtime.calls and service.store.read() == before
     assert "warning" not in json.loads((tmp_path / "heartbeat.json").read_text())
+
+
+def test_delivery_scans_even_when_research_is_stalled(tmp_path, monkeypatch):
+    ready(tmp_path)
+    service, _ = setup(tmp_path)
+    queue = snapshot(draft())
+
+    research = replace(queue, sendable_now=0, need_prospects=True, report_due=False)
+    monkeypatch.setattr("sdr_core.delivery.cycle.build_queue", lambda *_: research)
+    runtime = FakeRuntime()
+    for _ in range(3):
+        assert service.cycle(runtime).lane == Lane.RESEARCH
+    before = service.store.read().revision
+    assert service.cycle(runtime).status == "stalled"
+    assert service.store.read().revision > before
+    assert not runtime.calls

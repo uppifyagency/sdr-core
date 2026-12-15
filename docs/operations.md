@@ -90,8 +90,11 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
 
 ## One cycle
 
-1. Only the trusted adapter supplies `ingest_message`, `record_mailbox_sync` and `outcome`.
-   Log the sync only after all messages have been ingested. Use `Command.parse_untrusted`
+1. Only the trusted adapter supplies `ingest_message`, `begin_mailbox_sync`,
+   `record_mailbox_sync` and `outcome`. Send `begin_mailbox_sync` with an empty payload
+   before a scan. It clears the sync time, so an interrupted scan cannot leave an older
+   one in force. Log the sync only after all messages have been ingested and no message
+   is in [quarantine](delivery.md#mailbox-scans-and-quarantine). Use `Command.parse_untrusted`
    for HTTP or model input, with a narrower per-lane allowlist and a host-supplied timestamp.
    Never give a model access to the data directory, provider credentials or the admin path.
 2. Call `build_queue(snapshot.crm, rules, now)` from `sdr_core.core.queue`. Pass the result

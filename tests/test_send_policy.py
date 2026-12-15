@@ -98,6 +98,28 @@ def test_mailbox_sync_keeps_the_latest_and_rejects_the_future():
         apply(crm, {}, future, 4)
 
 
+def test_an_open_scan_clears_freshness_until_a_later_sync_is_recorded():
+    start = [
+        command("c1", "configure_sending", encode(POLICY), "2026-12-14T08:00:00Z"),
+        command(
+            "c2",
+            "record_mailbox_sync",
+            {"syncedAt": "2026-12-14T09:00:00Z"},
+            "2026-12-14T09:00:00Z",
+        ),
+        command("c3", "begin_mailbox_sync", {}, "2026-12-14T09:10:00Z"),
+    ]
+    crm, _ = run(*start)
+    assert crm.mailbox_synced_at is None
+    with pytest.raises(SendRejected, match="last sync: never"):
+        check_mailbox_fresh(crm, POLICY, datetime.fromisoformat("2026-12-14T09:11:00+00:00"))
+    done = command(
+        "c4", "record_mailbox_sync", {"syncedAt": "2026-12-14T09:10:00Z"}, "2026-12-14T09:12:00Z"
+    )
+    crm, _ = run(*start, done)
+    assert crm.mailbox_synced_at == datetime.fromisoformat("2026-12-14T09:10:00+00:00")
+
+
 def test_stale_or_missing_mailbox_sync_blocks_sending():
     at = datetime.fromisoformat("2026-12-14T10:00:00+00:00")
     with pytest.raises(

@@ -18,6 +18,7 @@ from sdr_core.core.store import RevisionConflict, Store, StoreCorrupt
 from . import demo
 from .binding import MailBinding
 from .cycle import Delivery, configure, uid
+from .mail import Receipts
 
 COMMANDS = {
     "demo": "run the fictional first contact with FakeMailbox",
@@ -81,7 +82,8 @@ def _run(args: argparse.Namespace):
         )
         return store.execute(snap.revision, command).result
     if name == "ingest":
-        return {"ingested": delivery.sync()}
+        count = delivery.sync()
+        return {"ingested": count, "quarantined": len(Receipts(directory).quarantined())}
     if name == "reserve":
         return {"status": delivery.dispatch(args.outreach_id)}
     runtime = demo.offline()

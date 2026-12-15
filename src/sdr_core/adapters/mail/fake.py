@@ -8,6 +8,7 @@ reset_uid_validity() renumbers a folder the way a server does when its UIDVALIDI
 from __future__ import annotations
 
 import hashlib
+import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -44,6 +45,9 @@ def _now() -> datetime:
 class FakeMailbox:
     def __init__(self, clock: Callable[[], datetime] = _now) -> None:
         self._clock = clock
+        # Like a server that recreated its folders: a cursor saved against another mailbox
+        # instance must fail instead of skipping messages.
+        self._uid_validity = secrets.randbelow(2**31 - 1) + 1
         self._folders: dict[tuple[MailboxId, str], _Folder] = {}
         self._receipts: dict[str, SendReceipt] = {}
         self._sent: list[PreparedMessage] = []
@@ -115,11 +119,12 @@ class FakeMailbox:
             body_truncated=False,
             auto_headers=dict(auto_headers or {}),
         )
-        return self._folders.setdefault((mailbox, folder), _Folder()).append(message)
+        self.ensure_folder(mailbox, folder)
+        return self._folders[(mailbox, folder)].append(message)
 
     def ensure_folder(self, mailbox: MailboxId, folder: str) -> None:
         """Create an empty folder for a rehearsal without inventing a message."""
-        self._folders.setdefault((mailbox, folder), _Folder())
+        self._folders.setdefault((mailbox, folder), _Folder(self._uid_validity))
 
     def reset_uid_validity(self, mailbox: MailboxId, folder: str) -> None:
         """A new UIDVALIDITY with the messages renumbered: old cursors no longer apply."""

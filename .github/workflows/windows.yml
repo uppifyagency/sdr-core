@@ -28,6 +28,7 @@ jobs:
         run: >
           python -m pytest -v tests/test_scheduler_windows.py tests/test_scheduler_locked.py tests/test_usage.py
           tests/test_store.py::test_concurrent_writer_processes_commit_exactly_one_command_per_revision
+          tests/test_store.py::test_concurrent_first_writers_commit_exactly_one_command_per_new_directory
           tests/test_store.py::test_second_writer_lease_is_refused_until_the_first_closes
       - name: Probe Windows lock semantics and race fresh lock files (temporary)
         if: always()

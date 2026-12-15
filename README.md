@@ -30,8 +30,9 @@ sdr queue --profile profiles/corvino-labs --data-dir .venv/first-queue
 **Expect an unconfigured queue and zero sends.** Look for `restaurants` and
 `workspaces` in the JSON under `segments`. They show that the profile loaded.
 The command reads the profile without binding it to the CRM, so `configured` is
-`false`. There are no tasks (`hasWork: false`) and no available sends
-(`sendableNow: 0`), even if the daily budget shows capacity remaining.
+`false`. There are no available sends (`sendableNow: 0`), even if the daily
+budget shows capacity remaining. On a workday `hasWork` can be `true`, because
+market prospecting is due.
 
 This example needs no credentials, mailbox or model. The data directory is
 disposable. Keep real CRM data private and outside the checkout.

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from dataclasses import replace
 
 import pytest
 from samples import research
@@ -12,6 +13,7 @@ from test_sequence_integration import START, ingest
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import rebuild
 from sdr_core.core.model import CommandRejected
+from sdr_core.core.queue import build_queue
 from sdr_core.lanes.queue import Lane, choose_lane, summarize
 
 NOW = "2027-02-01 10:05"
@@ -75,19 +77,50 @@ def dossier(pid, **changes):
     )
 
 
-def test_pre_evidence_draft_keeps_its_context_and_reserves_on_replay():
+@pytest.mark.parametrize("intermediate", [False, True], ids=["canonical", "two-null-keys"])
+def test_pre_evidence_draft_keeps_its_context_and_reserves_on_replay(intermediate):
     flow = Flow()
     pid = flow.prospect(BUYER)
     flow.sync(START)
-    flow.prepare("old", pid, BUYER, 1, START)
-    original = encode(flow.crm.prospects[pid])
-    assert "dossierReviews" not in original
-    assert set(original["dossier"]) == {"research", "choices", "at"}
-    digest = hashlib.sha256(json.dumps([original, None], sort_keys=True).encode()).hexdigest()
-    assert flow.crm.outbox["old"].context_digest == digest
-    flow.reserve("old", START)
+    first = flow.prepare("old", pid, BUYER, 1, START)
+    prospect = flow.crm.prospects[pid]
+    record = encode(prospect)
+    assert "dossierReviews" not in record
+    assert set(record["dossier"]) == {"research", "choices", "at"}
+    assert record["city"] is record["sourceKey"] is None
+    with_nulls = hashlib.sha256(json.dumps([record, None], sort_keys=True).encode()).hexdigest()
+    del record["city"], record["sourceKey"]
+    canonical = hashlib.sha256(json.dumps([record, None], sort_keys=True).encode()).hexdigest()
+    assert canonical != with_nulls
+    item = flow.crm.outbox["old"]
+    assert item.context_digest == canonical
+    approved = with_nulls if intermediate else canonical
+    # Simulate the format of an already approved snapshot, independently of ledger replay.
+    flow.crm = replace(flow.crm, outbox={"old": replace(item, context_digest=approved)})
+    ready = flow.crm
+    view = build_queue(ready, ready.operations, local(START)).as_json()
+    assert view["newContacts"][0]["preparedId"] == "old"
+    assert view == queue_from_ledger(flow)
+    changed = replace(prospect, dossier=replace(prospect.dossier, at=local(NOW)))
+    flow.crm = replace(ready, prospects={pid: changed})
+    with pytest.raises(CommandRejected, match="changed since preparation"):
+        flow.reserve("old", NOW)
+    flow.crm = ready
+    assert flow.prepare("old", pid, BUYER, 1, START) == first
+    assert flow.reserve("old", START)["status"] == "sending"
     enable(flow)
-    assert rebuild(flow.ledger.values()) == flow.crm
+    assert flow.crm.outbox["old"].context_digest == approved
+    # Only the approval format is absent from the log. Compare every other field exactly.
+    replayed = rebuild(flow.ledger.values())
+    assert replayed.outbox["old"].context_digest == canonical
+    assert replayed == replace(
+        flow.crm, outbox={"old": replace(flow.crm.outbox["old"], context_digest=canonical)}
+    )
+
+
+def queue_from_ledger(flow):
+    replayed = rebuild(flow.ledger.values())
+    return build_queue(replayed, replayed.operations, local(START)).as_json()
 
 
 @pytest.mark.parametrize("outcome", ["opportunity", "exclude", "revisit"])

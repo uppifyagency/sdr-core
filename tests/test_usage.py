@@ -28,7 +28,8 @@ BASE = {
 
 def ledger(directory, *rows):
     lines = [row if isinstance(row, str) else json.dumps(row) for row in rows]
-    (directory / LEDGER).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Bytes, so the row delimiter is the same on every platform.
+    (directory / LEDGER).write_bytes(("\n".join(lines) + "\n").encode())
     return directory
 
 

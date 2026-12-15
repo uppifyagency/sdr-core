@@ -19,7 +19,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install -e ".[dev]"
+      # Windows ships no IANA zone database, and the run ledger tests load a profile.
+      - run: python -m pip install -e ".[dev]" tzdata
       - name: Exercise Windows file locks, task serialization and the run ledger
         run: >
           python -m pytest -v tests/test_scheduler_windows.py tests/test_scheduler_locked.py tests/test_usage.py

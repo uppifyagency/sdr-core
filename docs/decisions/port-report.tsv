@@ -1,0 +1,16 @@
+decision	why	evidence	result
+Ported: workday window and explicit modes	Keep the existing operator path unless enabled	54f0935 daily.report_window and test_window	Use report_due and the adopted calendar. Local mode writes only
+Ported: private text snapshot	Mailbox failure must leave the first report readable	54f0935 run, test_local and test_no_connector	Flush and replace once under the cycle lock before any mailbox call
+Ported: incomplete mail warning	Unknown or stale inbound totals can mislead the owner	54f0935 run and test_local	Check freshness, quarantine and inboundKnown on the previous scan
+Ported: exclusive daily attempt	A missing receipt after acceptance cannot authorize another send	54f0935 test_crash_after_accept and test_no_proof	Commit a unique SQLite day before transport and derive the wire ID from day and sender
+Ported: strict Sent evidence	A transport receipt alone cannot establish one owner copy	54f0935 test_send_and_reconcile and test_two_distinct_copies	Scan every page before and after sending. Record the observed wire ID digest once
+Ported: header ambiguity	Normalized addresses can hide extra recipients	54f0935 test_ambiguous_proof	Expose Bcc and flag duplicate or malformed proof headers in IMAP
+Ported: final authorization	Suspension or window expiry during search cancels dispatch	54f0935 test_stop_during_search	Recheck the profile, active marker, day and window under the writer lock
+Ported: host work during quota pauses	The report needs no model turn	54f0935 test_transport_without_model_turn and heartbeat integration	Run before the quota check and exclude automatic reports from lane selection and fingerprints
+Discarded: desktop connector	The host already binds sender and readers	54f0935 gmail.connect	Use MailBinding with MailSender and MailSource
+Discarded: PowerShell wrapper	The cycle owns the lock on every platform	54f0935 Invoke-Report.ps1	Use the Python cycle
+Discarded: historical subject	No historical reports to migrate	54f0935 test_historical_subject	One ISO date subject
+Discarded: benchmark	Desktop connector timings do not measure this transport	54f0935 benchmark.py	Offline behavior tests
+Discarded: Windows heartbeat budget	Specific to the source scheduler	54f0935 Heartbeat.ps1	Keep existing scheduler timing
+Deferred: provider-specific Sent indexing	MailSource offers only paginated folder reads	54f0935 gmail.find	Full scans may be expensive on large folders
+Ported: reject partial or hidden proof headers	Review reproduced a hidden Bcc beyond the read limit and a second subject missed after ID rewriting	54f0935 test_ambiguous_proof and test_partial_or_hidden_proof_never_authorizes_a_send	Refuse incomplete header blocks and inspect alternate subject and ID values

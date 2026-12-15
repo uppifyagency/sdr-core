@@ -93,6 +93,7 @@ def run_once(
     runtime: ModelRuntime,
     clock: Callable[[], datetime] = _local_time,
     *,
+    before_pause: Callable[[], None] | None = None,
     perform: Callable[[Lane, Path], RunResult] | None = None,
 ) -> Outcome:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -108,6 +109,10 @@ def run_once(
             return Outcome("busy")
         if not active.is_file():
             return beat(Outcome("suspended"))
+        if before_pause:
+            before_pause()
+            if not active.is_file():
+                return beat(Outcome("suspended"))
         state = (
             decode(State, json.loads(state_path.read_text(encoding="utf-8")))
             if state_path.exists()

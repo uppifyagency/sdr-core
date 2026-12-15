@@ -10,6 +10,7 @@ from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command
 from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.store import RevisionConflict, Store, StoreCorrupt
+from sdr_core.lanes.queue import Lane, lane_queue
 
 WRITES = {
     "experiment": "declare_experiment",
@@ -41,6 +42,8 @@ def add_parsers(commands: argparse._SubParsersAction) -> None:
         parser.add_argument("--data-dir", type=Path, default=Path.home() / ".sdr")
         if name != "metrics":
             parser.add_argument("--profile", type=Path, help="default: DATA_DIR/profile")
+        if name == "queue":
+            parser.add_argument("--lane", type=Lane, choices=list(Lane))
         if name in WRITES:
             parser.add_argument("--command-id", required=True)
             parser.add_argument("--payload", required=True, help="JSON object")
@@ -64,6 +67,8 @@ def run(args: argparse.Namespace) -> int:
                 from sdr_core.core.queue import build_queue
 
                 result = build_queue(crm, rules, now).as_json()
+                if args.lane:
+                    result = lane_queue(result, args.lane)
             elif args.command == "contact-checks":
                 from sdr_core.core.prospecting import pending_contact_checks
 

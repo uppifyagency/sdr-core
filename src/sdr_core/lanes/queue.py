@@ -3,13 +3,13 @@
 import hashlib
 import json
 from collections.abc import Set
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, Self
 
-from sdr_core.core.codec import decode
-from sdr_core.core.model import MessageId, ProspectId
+from sdr_core.core.codec import JsonObject, decode
+from sdr_core.core.model import MessageId, OutreachId, ProspectId
 
 
 class Lane(StrEnum):
@@ -39,6 +39,9 @@ class QueueSummary(Protocol):
 
     @property
     def replies(self) -> tuple[PendingReply, ...]: ...
+
+    @property
+    def uncertain(self) -> tuple[OutreachId, ...]: ...
 
     @property
     def reminders(self) -> tuple[ProspectId, ...]: ...
@@ -78,6 +81,11 @@ class Snapshot:
     to_research: tuple[ProspectId, ...] = ()
     prospecting_due: bool = False
     need_prospects: bool = False
+    uncertain: tuple[OutreachId, ...] = ()
+
+    def for_lanes(self, *, automatic_report: bool) -> Self:
+        """Exclude host-owned work from both selection and progress tracking."""
+        return replace(self, report_due=False) if automatic_report and self.report_due else self
 
     def __post_init__(self) -> None:
         if self.sendable_now < 0:
@@ -103,6 +111,7 @@ def summarize(data: dict) -> Snapshot:
         {
             "replies": [{"id": r["id"], "state": r["state"]} for r in data["replies"]],
             "reminders": [r["prospectId"] for r in data["deals"]["reminders"]],
+            "uncertain": data["uncertain"],
             "reportDue": data["reportDue"],
             "sendableNow": data["sendableNow"],
             "followUps": [r["prospectId"] for r in data["followUps"]],
@@ -112,6 +121,37 @@ def summarize(data: dict) -> Snapshot:
             "needProspects": data["needProspects"],
         },
     )
+
+
+_COMMON = ("date", "configured", "cap", "remaining", "inWindow", "mailboxFresh", "sendableNow")
+_FIELDS = {
+    Lane.REPLIES: ("replies", "deals", "uncertain", "reportDue"),
+    Lane.OUTREACH: (
+        "followUps",
+        "historicalFollowUps",
+        "followUpsPaused",
+        "newContacts",
+        "labels",
+        "nextSendAt",
+    ),
+    Lane.RESEARCH: ("toResearch", "prospectingDue", "needProspects", "segments", "deferred"),
+}
+
+
+def lane_queue(data: JsonObject, lane: Lane) -> JsonObject:
+    """Project the producer's rows without running admission or scheduling again."""
+    try:
+        view = {key: data[key] for key in _COMMON + _FIELDS[lane]}
+        replies = data["replies"]
+        reminders = data["deals"]["reminders"]
+        if not isinstance(replies, list) or not isinstance(reminders, list):
+            raise ValueError
+        if lane != Lane.REPLIES:
+            states = [ReplyState(row["state"]) for row in replies]
+            view["repliesPending"] = ReplyState.AGENT in states or bool(reminders)
+        return view
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(f"incomplete queue for lane {lane}") from None
 
 
 def load_queue(path: Path) -> QueueSummary:

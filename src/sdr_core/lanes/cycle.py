@@ -16,11 +16,12 @@ from sdr_core.core.codec import decode, encode
 from sdr_core.profile import load_profile
 
 from .prompt import LANES, instructions
-from .queue import Lane, QueueSummary, choose_lane, fingerprint
+from .queue import Lane, QueueSummary, ReplyState, choose_lane, fingerprint
 from .usage import RunRecord, RunStatus, append, label, reported
 
 HOUR = timedelta(hours=1)
 HEARTBEAT_SECONDS = 30
+PAUSE_READ_SECONDS = 5
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,26 @@ def _heartbeat(beat: Callable[[], Outcome]) -> Iterator[None]:
         thread.join()
 
 
+def _pause_warning(read: Callable[[], QueueSummary]) -> str | None:
+    # A slow reader can outlive the lock. It must only inspect local state.
+    warning = "queue_unavailable"
+
+    def inspect() -> None:
+        nonlocal warning
+        try:
+            queue = read()
+            pending = any(row.state == ReplyState.AGENT for row in queue.replies)
+            warning = "work_pending" if pending or queue.reminders or queue.uncertain else None
+        except Exception:
+            # Never persist reader diagnostics or turn a failed read into permission to run.
+            return
+
+    reader = Thread(target=inspect, daemon=True)
+    reader.start()
+    reader.join(PAUSE_READ_SECONDS)
+    return "queue_unavailable" if reader.is_alive() else warning
+
+
 def run_once(
     directory: Path,
     profile: Path,
@@ -93,14 +114,19 @@ def run_once(
     runtime: ModelRuntime,
     clock: Callable[[], datetime] = _local_time,
     *,
+    read_paused: Callable[[], QueueSummary] | None = None,
+    before_pause: Callable[[], None] | None = None,
     perform: Callable[[Lane, Path], RunResult] | None = None,
 ) -> Outcome:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     active = directory / "active"
     state_path = directory / "cycle.json"
 
-    def beat(outcome: Outcome) -> Outcome:
-        _write(directory / "heartbeat.json", {"at": clock(), "outcome": outcome})
+    def beat(outcome: Outcome, warning: str | None = None) -> Outcome:
+        heartbeat = {"at": clock(), "outcome": outcome}
+        if warning:
+            heartbeat["warning"] = warning
+        _write(directory / "heartbeat.json", heartbeat)
         return outcome
 
     with (directory / "cycle.lock").open("a+b") as lock:
@@ -108,6 +134,10 @@ def run_once(
             return Outcome("busy")
         if not active.is_file():
             return beat(Outcome("suspended"))
+        if before_pause:
+            before_pause()
+            if not active.is_file():
+                return beat(Outcome("suspended"))
         state = (
             decode(State, json.loads(state_path.read_text(encoding="utf-8")))
             if state_path.exists()
@@ -115,7 +145,10 @@ def run_once(
         )
         now = clock()
         if state.resume_at and now < state.resume_at:
-            return beat(Outcome("paused", resume_at=state.resume_at))
+            return beat(
+                Outcome("paused", resume_at=state.resume_at),
+                _pause_warning(read_paused or read_queue),
+            )
 
         queue = read_queue()
         selected = _select(queue, state.history, now)

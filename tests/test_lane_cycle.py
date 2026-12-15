@@ -23,6 +23,7 @@ def switch(path, action="activate"):
 
 def test_gate_precedes_queue_profile_and_runtime(tmp_path):
     runtime = FakeRuntime()
+    # Only inactive installations skip the read. A usage pause checks local work.
     for action in (None, "suspend"):
         if action:
             switch(tmp_path)
@@ -73,7 +74,9 @@ def test_auth_requires_reactivation(tmp_path):
         run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), runtime).failure
         == FailureClass.AUTH
     )
-    assert run_once(tmp_path, PROFILE, Snapshot, runtime).status == "suspended"
+    assert (
+        run_once(tmp_path, PROFILE, lambda: pytest.fail("auth read"), runtime).status == "suspended"
+    )
     switch(tmp_path)
     assert run_once(tmp_path, PROFILE, Snapshot, runtime).status == "idle"
     assert len(runtime.calls) == 1
@@ -109,6 +112,8 @@ def test_one_rendered_lane(tmp_path, queue, lane, minutes, skill):
     assert run_once(tmp_path, PROFILE, lambda: queue, runtime).status == "completed"
     [(prompt, directory, timeout, effort)] = runtime.calls
     assert f"Scheduled lane: {lane}" in prompt
+    command = "outreach" if lane == "contacts" else lane
+    assert f"sdr queue --lane {command}" in prompt
     assert f"name: {skill}" in prompt
     assert "{{" not in prompt
     assert not directory.exists()

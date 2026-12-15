@@ -5,7 +5,7 @@ description: Use for every message in replies and every deal reminder in the que
 
 # Handling replies
 
-Read the `voice` skill, the whole thread, and the latest message in `replies`.
+Use `sdr queue --lane replies`. Read the `voice` skill, the whole thread, and the latest message in `replies`.
 Use the actual sender (`email`) and message `id`. Only `agent` rows are yours.
 Review ambiguous mail before acting. Never answer an `owner` or `closed` row.
 If `preparedId` is present, reuse that draft.

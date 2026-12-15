@@ -60,13 +60,14 @@ class Message:
     subject: str
     date: datetime | None  # None when missing or without a timezone
     body: str  # text/plain parts, truncated to the adapter's limit
-    body_truncated: bool
+    body_truncated: bool  # also true for previews and unverifiable MIME text
     auto_headers: Mapping[str, str]  # Auto-Submitted, X-Autoreply, Precedence when present
     bcc: tuple[str, ...] = ()
     ambiguous_headers: bool = False
     incomplete_headers: bool = False
     extra_subjects: tuple[str, ...] = ()
     extra_message_ids: tuple[str, ...] = ()
+    delivery_status: tuple[tuple[str, str], ...] = ()  # final recipient and DSN status
 
 
 @dataclass(frozen=True)

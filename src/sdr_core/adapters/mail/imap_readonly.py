@@ -207,7 +207,9 @@ class ImapReadOnlySource:
             )
         after = cursor.after_uid if cursor else 0
         found = _ok(conn.uid("SEARCH", "UID", f"{after + 1}:*"), "UID SEARCH")
-        tokens = b" ".join(d for d in found if isinstance(d, bytes)).split()
+        if not found or not all(isinstance(d, bytes) for d in found):
+            raise MailError(f"{folder}: missing UID SEARCH evidence")
+        tokens = b" ".join(found).split()
         if not all(t.isdigit() for t in tokens):
             raise MailError(f"{folder}: UID SEARCH returned something other than UIDs")
         # For n:* a server returns the highest UID even when it is below n.
@@ -290,13 +292,13 @@ def html_to_text(html: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def _decoded(part: EmailMessage) -> str:
+def _decoded(part: EmailMessage) -> tuple[str, bool]:
     payload = part.get_payload(decode=True) or b""
     try:
-        return payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+        return payload.decode(part.get_content_charset() or "utf-8", errors="replace"), True
     except (LookupError, ValueError):
-        # An unknown charset, or a codec that is not a text encoding.
-        return payload.decode("utf-8", errors="replace")
+        # Retain a diagnostic preview without certifying a guessed decoding.
+        return payload.decode("utf-8", errors="replace"), False
 
 
 def _header(message: EmailMessage, name: str) -> str:
@@ -344,19 +346,100 @@ def _ambiguous_headers(message: EmailMessage) -> bool:
         return True
 
 
+def _delivery_status(part: EmailMessage) -> list[tuple[str, str]]:
+    # RFC 3464 starts with one server block followed by one block per recipient.
+    blocks = list(part.iter_parts())[1:]
+    if part.defects or not blocks:
+        raise ValueError("missing delivery evidence")
+    statuses = {}
+    for block in blocks:
+        recipients = block.get_all("Final-Recipient", [])
+        codes = block.get_all("Status", [])
+        if len(recipients) != 1 or len(codes) != 1 or block.defects:
+            raise ValueError("ambiguous delivery evidence")
+        kind, _, address = recipients[0].partition(";")
+        address = address.strip().lower()
+        code = codes[0].strip()
+        if (
+            kind.strip().lower() != "rfc822"
+            or not re.fullmatch(r"[245]\.\d{1,3}\.\d{1,3}", code)
+            or statuses.setdefault(address, code) != code
+        ):
+            raise ValueError("conflicting delivery evidence")
+    return list(statuses.items())
+
+
+def _content(message: EmailMessage, limit: int) -> tuple[str, list[tuple[str, str]], bool]:
+    plain: list[str] = []
+    html: list[str] = []
+    statuses: list[tuple[str, str]] = []
+    incomplete = False
+
+    def visit(part: EmailMessage) -> None:
+        nonlocal incomplete
+        mime = part.get_content_type()
+        if part.get_filename() or part.is_attachment():
+            return
+        if mime.startswith("multipart/"):
+            for child in part.iter_parts():
+                visit(child)
+        elif mime in ("text/plain", "text/html"):
+            transfer = part.get("Content-Transfer-Encoding", "7bit").lower()
+            if transfer not in ("7bit", "8bit", "binary", "quoted-printable", "base64"):
+                incomplete = True
+            if transfer == "quoted-printable" and re.search(
+                r"=(?![a-fA-F0-9]{2}|\r?\n)", part.get_payload()
+            ):
+                incomplete = True
+            text, verified = _decoded(part)
+            if not verified or "\ufffd" in text or len(text) > limit:
+                incomplete = True
+            if text.strip():
+                (plain if mime == "text/plain" else html).append(text)
+        # The email parser can report base64 defects only after decoding the payload.
+        if part.defects or any(
+            len(part.get_all(name, [])) > 1
+            for name in ("Content-Type", "Content-Transfer-Encoding")
+        ):
+            incomplete = True
+
+    if (
+        message.get_content_type() == "multipart/report"
+        and str(message.get_param("report-type")).lower() == "delivery-status"
+    ):
+        parts = list(message.iter_parts())
+        if len(parts) < 2 or parts[1].get_content_type() != "message/delivery-status":
+            return "", [], True
+        statuses = _delivery_status(parts[1])
+        # Only the first part is human-readable. The optional third is the returned mail.
+        visit(parts[0])
+        incomplete |= bool(message.defects)
+    else:
+        visit(message)
+    body = "\n".join(plain) if plain else html_to_text("\n".join(html))
+    return body, statuses, incomplete or not body.strip() or len(body) > limit
+
+
 def parse_message(uid: int, raw: bytes, raw_size: int, max_body_chars: int) -> Message:
     message = email.message_from_bytes(raw, policy=policy.default)
     assert isinstance(message, EmailMessage)
-    plain: list[str] = []
-    html: list[str] = []
-    for part in message.walk():
-        if part.is_multipart() or part.get_filename() or part.is_attachment():
-            continue
-        if part.get_content_type() == "text/plain":
-            plain.append(_decoded(part))
-        elif part.get_content_type() == "text/html":
-            html.append(_decoded(part))
-    body = "\n".join(plain) if plain else html_to_text("\n".join(html))
+    try:
+        body, statuses, incomplete = _content(message, max_body_chars)
+    except (LookupError, TypeError, ValueError, RecursionError):
+        body, statuses, incomplete = "", [], True
+    evidence_headers = (
+        "From",
+        "To",
+        "Cc",
+        "Date",
+        "Message-ID",
+        "Subject",
+        "In-Reply-To",
+        "References",
+        *AUTO_HEADERS,
+    )
+    names = [name.lower() for name in message]
+    duplicate = any(names.count(name.lower()) > 1 for name in evidence_headers)
     auto = {name: _header(message, name) for name in AUTO_HEADERS}
     return Message(
         uid=uid,
@@ -374,6 +457,7 @@ def parse_message(uid: int, raw: bytes, raw_size: int, max_body_chars: int) -> M
         subject=_header(message, "Subject"),
         date=_date(message),
         body=body[:max_body_chars],
-        body_truncated=len(body) > max_body_chars or raw_size > len(raw),
+        body_truncated=incomplete or duplicate or raw_size != len(raw),
+        delivery_status=tuple(statuses),
         auto_headers={name: value for name, value in auto.items() if value},
     )

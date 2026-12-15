@@ -20,7 +20,7 @@ from sdr_core.adapters.mail.base import (
 )
 from sdr_core.adapters.mail.base import MessageId as WireId
 from sdr_core.core.commands import Command, Ledger
-from sdr_core.core.inbound import IngestMessage
+from sdr_core.core.inbound import DeliveryStatus, IngestMessage
 from sdr_core.core.model import (
     CommandId,
     CrmState,
@@ -58,7 +58,10 @@ def ingest(message: Message, direction: Direction, thread: ThreadId | None = Non
         len(message.sender) != 1
         or not message.date
         or message.date.utcoffset() is None
+        or message.incomplete_headers
         or message.body_truncated
+        or not message.body.strip()
+        or "\ufffd" in message.body
         or not message.message_id
     ):
         raise IncompleteMail("incomplete mail cannot certify a fresh mailbox")
@@ -75,6 +78,11 @@ def ingest(message: Message, direction: Direction, thread: ThreadId | None = Non
         in_reply_to=copy_id(message.in_reply_to) if message.in_reply_to else None,
         references=tuple(map(copy_id, message.references)),
         headers=message.auto_headers,
+        delivery_status=tuple(
+            DeliveryStatus(EmailAddress(address), status)
+            for address, status in message.delivery_status
+        ),
+        is_delivery_report=bool(message.delivery_status),
     )
 
 
@@ -86,6 +94,11 @@ class Hold(StrEnum):
 
 
 Held = tuple[MailboxId, str, int, int, Hold]  # mailbox, folder, UIDVALIDITY, UID, reason
+
+
+def _anchor(ledger: Ledger) -> tuple[int, str]:
+    last = max(ledger.values(), key=lambda entry: entry.revision, default=None)
+    return (last.revision, last.command.command_id) if last else (0, "")
 
 
 def _key(row: Outreach) -> str:
@@ -182,8 +195,7 @@ class Receipts:
         held: Iterable[tuple[int, Hold]],
     ) -> None:
         """Move past a saved page. Its unsaved messages enter quarantine in the same commit."""
-        last = max(ledger.values(), key=lambda entry: entry.revision, default=None)
-        anchor = (last.revision, last.command.command_id) if last else (0, "")
+        anchor = _anchor(ledger)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.executemany(
                 "INSERT OR REPLACE INTO quarantine VALUES (?, ?, ?, ?, ?)",
@@ -200,18 +212,28 @@ class Receipts:
             for table in ("cursors", "quarantine"):
                 db.execute(f"DELETE FROM {table} WHERE mailbox=? AND folder=?", (mailbox, folder))
 
-    def release(self, held: Held) -> None:
+    def release(self, held: Held, ledger: Ledger) -> None:
+        # A repaired message was ingested after the last page. A restore that loses
+        # that write must invalidate the cursor even though its UID did not change.
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute(
+                "UPDATE cursors SET revision=?, anchor=? "
+                "WHERE mailbox=? AND folder=? AND validity=?",
+                (*_anchor(ledger), *held[:3]),
+            )
             db.execute(
                 "DELETE FROM quarantine WHERE mailbox=? AND folder=? AND validity=? AND uid=?",
                 held[:4],
             )
 
+    def rotate(self, held: Held) -> None:
+        """Move this hold to the back before I/O, even if the process dies during fetch."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT OR REPLACE INTO quarantine VALUES (?, ?, ?, ?, ?)", held)
+
     def quarantined(self) -> tuple[Held, ...]:
         with closing(sqlite3.connect(self.path)) as db:
-            rows = db.execute(
-                "SELECT * FROM quarantine ORDER BY mailbox, folder, validity, uid"
-            ).fetchall()
+            rows = db.execute("SELECT * FROM quarantine ORDER BY rowid").fetchall()
         return tuple((MailboxId(m), f, v, u, Hold(r)) for m, f, v, u, r in rows)
 
     def conversation(self, message: Message) -> str | None:

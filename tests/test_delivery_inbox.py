@@ -128,3 +128,12 @@ def test_restarted_mailbox_uses_inbound_id_for_answer_and_root_for_followup(tmp_
         assert prepared(mail.sender, follow, parent).thread.in_reply_to == first.message_id
     with pytest.raises(ValueError):
         journal.parent(crm, replace(reply, to="different@buyer.test"))
+
+
+def test_truncated_sent_copy_cannot_prove_acceptance_even_when_text_matches(tmp_path):
+    store, now, row, fake, mail = _open(tmp_path)
+    fake.send(prepared(mail.sender, row, None))
+    messages = fake._folders[mail.sender, "Sent"].messages
+    messages[0] = replace(messages[0], body_truncated=True)
+    assert read_mail(store, mail, now) == 0
+    assert Receipts(tmp_path).get(row) is None

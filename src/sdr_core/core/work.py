@@ -162,6 +162,11 @@ class FinishSourceLot(RecordSourceLot):
     opened_at: datetime
 
 
+@dataclass(frozen=True)
+class RecoverSourceLot(FinishSourceLot):
+    """Reviewed results without proof of market coverage."""
+
+
 def admit_source_lot(crm: CrmState, payload: RecordSourceLot) -> None:
     for admission in payload.admissions:
         admit_prospect(crm, admission)
@@ -179,6 +184,19 @@ def record_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime):
         added.append(result["prospectId"])
     if sorted(added) != sorted(payload.block.prospect_ids):
         raise CommandRejected("the block must list exactly the prospects the lot admits")
+    if isinstance(payload, RecoverSourceLot):
+        rules = rules_of(crm)
+        if payload.opened_at > at:
+            raise CommandRejected("future source review")
+        errors = prospecting.admit_prospecting(
+            rules.profile,
+            [b for b in crm.prospecting if b.at <= payload.opened_at],
+            payload.block,
+            payload.opened_at,
+        )
+        if errors:
+            raise CommandRejected("; ".join(errors))
+        return prospecting.record_prospecting(crm, payload.block, at, partial=True)
     if isinstance(payload, FinishSourceLot):
         rules = rules_of(crm)
         if payload.block.day >= rules.profile.calendar.local_date(at):

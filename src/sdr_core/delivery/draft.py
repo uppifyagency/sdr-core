@@ -15,6 +15,8 @@ class Brief:
     last: bool
     labels: dict[str, dict[str, str]]
 
+    evidence: dict | None = field(default=None, metadata={"omit_empty": True})
+
     def prompt(self) -> str:
         return (
             "Write one plain-text outreach email for an acoustic design studio. "

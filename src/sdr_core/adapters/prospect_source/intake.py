@@ -35,9 +35,12 @@ class Lot:
 
     request: SourceRequest
     candidates: tuple[Candidate, ...]
+    partial: bool = False
 
     @property
     def close_id(self) -> CommandId:
+        if self.partial:
+            return CommandId(f"partial:{self.request.id}")
         return CommandId(f"source:{self.request.id}")
 
 
@@ -137,7 +140,10 @@ def _settle(
     }
     payload = {"admissions": admissions, "block": block}
     kind = "record_source_lot"
-    if opened_at and request.day < rules.profile.calendar.local_date(now):
+    if lot.partial:
+        kind = "recover_source_lot"
+        payload["openedAt"] = (opened_at or now).isoformat()
+    elif opened_at and request.day < rules.profile.calendar.local_date(now):
         kind = "finish_source_lot"
         payload["openedAt"] = opened_at.isoformat()
     command = Command(lot.close_id, kind, now, payload)

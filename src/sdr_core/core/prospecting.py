@@ -134,7 +134,7 @@ def admit_prospecting(
 
 
 def record_prospecting(
-    crm: CrmState, payload: RecordProspecting, at: datetime
+    crm: CrmState, payload: RecordProspecting, at: datetime, *, partial: bool = False
 ) -> tuple[CrmState, JsonObject]:
     if not payload.evidence.strip():
         raise CommandRejected("search evidence must not be blank")
@@ -170,6 +170,8 @@ def record_prospecting(
     }
     if payload.request_id is not None:
         result["contactChecks"] = len(payload.contact_checks)
+    if partial:
+        return replace(crm, contact_checks=checks), result | {"partial": True}
     return replace(crm, prospecting=(*crm.prospecting, completed), contact_checks=checks), result
 
 

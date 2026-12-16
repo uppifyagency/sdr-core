@@ -1,12 +1,49 @@
 # ![sdr-core](assets/logo.svg)
 
-**A Python core for B2B sales agents.** Give an agent a queue of replies, follow-ups
-and research. Let it draft an email while your application keeps control of who can
-receive it and when.
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/cover.svg">
+  <img src="assets/static/cover.svg" alt="SDR Core with Ghost Map 2. Open-source Python software for B2B sales agents." width="100%">
+</picture>
 
-Suppose a restaurant asks to stop hearing from you while a follow-up is waiting.
-Once the CRM records the opt-out, it can refuse the send even if the agent still
-has the old draft.
+**Find companies, check their websites and follow up in the same conversation.**
+SDR Core runs the sales queue in Python. Ghost Map 2 searches the areas you choose.
+The CRM checks each proposed send against the latest replies, opt-outs and limits.
+
+[Quickstart](#quickstart) · [Ghost Map 2](#ghost-map-2) · [Offline demo](#rehearse-a-delivery-offline) · [Architecture](#architecture)
+
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/workflow.svg">
+  <img src="assets/static/workflow.svg" alt="Research the company, draft from evidence, enforce sending rules and prioritize replies." width="100%">
+</picture>
+
+## Ghost Map 2
+
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/ghost-map.svg">
+  <img src="assets/static/ghost-map.svg" alt="An area search finds companies inside the radius. Selected sites are checked before CRM review." width="100%">
+</picture>
+
+When a market is due, the research lane runs [Ghost Map 2](https://github.com/uppifyagency/ghost-map-2)
+in isolated Chromium. It checks the CRM before visiting sites and sends candidates to
+review. A listing alone never triggers an email. A partial batch can yield qualified
+companies while the market stays open.
+
+From a checkout with a Python virtual environment, install and test the worker:
+
+```text
+python -m pip install '.[ghost]'
+python -m playwright install chromium
+sdr ghost --setup --data-dir .venv/ghost-check
+```
+
+The check uses a synthetic website in a temporary browser profile. It needs no
+mailbox, API key or model. [Connect your search areas to a delivery host](docs/ghost-map.md)
+for automatic collection, or [review a places export](docs/decisions/port-recovery.md).
+
+## How sending works
+
+A restaurant asks to stop while a follow-up is waiting. The CRM records the opt-out
+and refuses the send even if the agent still has the old draft.
 
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/rules-in-code.svg">
@@ -17,7 +54,7 @@ has the old draft.
 
 Inspect the queue for [Corvino Labs](profiles/corvino-labs/context.md), a fictional
 acoustic design studio. Start in the root of a fresh clone with Python 3.11 or
-later, venv, pip and a POSIX shell. The package has no runtime dependencies
+later, venv, pip and a POSIX shell. The base install has no runtime dependencies
 (on Windows it adds `tzdata` for time zones).
 Installation may download build tools.
 

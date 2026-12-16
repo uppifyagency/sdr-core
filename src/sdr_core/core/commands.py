@@ -86,6 +86,7 @@ class Command:
         """Use for HTTP and model inputs. Only the local administrator binds a profile."""
         if isinstance(data, dict) and data.get("type") in (
             "classify_prospect",
+            "recover_source_lot",
             "finish_source_lot",
             "configure_operations",
             "configure_sending",
@@ -271,6 +272,9 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "record_dossier": Handler(RecordDossier, work.record_dossier),
     "record_prospecting": Handler(RecordProspecting, work.record_prospecting),
     "close_contact_check": Handler(CloseContactCheck, close_contact_check),
+    "recover_source_lot": Handler(
+        work.RecoverSourceLot, work.record_source_lot, work.admit_source_lot
+    ),
     "finish_source_lot": Handler(
         work.FinishSourceLot, work.record_source_lot, work.admit_source_lot
     ),

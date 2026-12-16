@@ -69,6 +69,15 @@ def run(args: argparse.Namespace) -> int:
                 result = build_queue(crm, rules, now).as_json()
                 if args.lane:
                     result = lane_queue(result, args.lane)
+                    if args.lane == Lane.OUTREACH:
+                        from sdr_core.delivery.evidence import follow_evidence
+
+                        result["followUps"] = [
+                            row | {"evidence": proof}
+                            if (proof := follow_evidence(snapshot, row))
+                            else row
+                            for row in result["followUps"]
+                        ]
             elif args.command == "contact-checks":
                 from sdr_core.core.prospecting import pending_contact_checks
 

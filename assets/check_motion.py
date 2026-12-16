@@ -33,7 +33,7 @@ def image_page(readme):
 def check(browser, url, width, theme, motion):
     # Keep every image visible. Chromium can suspend offscreen SVG animations.
     page = browser.new_page(
-        viewport={"width": width, "height": 3200 if width > 800 else 1600},
+        viewport={"width": width, "height": 4800 if width > 800 else 2300},
         is_mobile=width == 390,
         color_scheme=theme,
         reduced_motion=motion,

@@ -165,9 +165,7 @@ def run(
     items = {i.lot.request.id: i for i in checkpoint.pending(store, initial, start)}
     sources = {key: tuple(c.key for c in i.remaining(initial)) for key, i in items.items()}
     batch = assign(store.directory, queue, limit, sources)
-    if not batch:
-        return blocked
-    item = items.get(batch.request)
+    item = items.get(batch.request) if batch else None
     expires = start.astimezone(UTC) + timeout(quota)
 
     def current():
@@ -188,6 +186,10 @@ def run(
         return snap, now, view
 
     try:
+        if not batch:
+            from sdr_core.ghost_browser import search
+
+            return RunResult(0) if search(store, queue, current) else blocked
         answers = {}
         if batch.ids:
             result = runtime.run(_prompt(initial, batch, item), workdir, timeout(quota), None)
@@ -213,6 +215,6 @@ def run(
                 store.execute(
                     snap.revision, Command(command.command_id, command.type, now, command.payload)
                 )
-    except (ValueError, RevisionConflict, RecursionError):
+    except (OSError, ValueError, RevisionConflict, RecursionError):
         return blocked
     return RunResult(0)

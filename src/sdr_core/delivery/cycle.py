@@ -206,12 +206,15 @@ class Delivery:
                 labels = dict(queue.details["labels"]) if step == 1 else {}
                 for dimension, arm in row.get("arms", {}).items():
                     labels[dimension] = {arm["label"]: arm["rule"]}
+                from .evidence import follow_evidence
+
                 brief = Brief(
                     facts.notes,
                     facts.language,
                     step,
                     step == len(self.rules.profile.sequence.step_days),
                     labels,
+                    follow_evidence(snap, row) if step > 1 else None,
                 )
                 result = runtime.run(brief.prompt(), workdir, LANES[lane][0], None)
                 calls.append(result)

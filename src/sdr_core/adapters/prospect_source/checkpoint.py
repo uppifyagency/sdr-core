@@ -57,10 +57,35 @@ def stage(
     """Host supplies the DONE reply for this request while its market slot is due."""
     if state.status != SourceStatus.DONE:
         raise CommandRejected("only finished searches can enter review")
+    _stage(store, Lot(request, state.candidates), now, region_reason)
+
+
+def stage_partial(
+    store: Store,
+    request: SourceRequest,
+    candidates: tuple[Candidate, ...],
+    now: datetime,
+    *,
+    region_reason: str | None = None,
+) -> None:
+    """The host checked individual results but cannot attest complete coverage."""
+    if not candidates or len({c.key for c in candidates}) != len(candidates):
+        raise CommandRejected("expected distinct partial results")
+    if any(
+        c.contact_status == "blocked" or (c.emails and c.contact_status != "found")
+        for c in candidates
+    ):
+        raise CommandRejected("blocked or unverified partial result")
+    _stage(store, Lot(request, candidates, partial=True), now, region_reason)
+
+
+def _stage(store: Store, lot: Lot, now: datetime, region_reason: str | None) -> None:
+    request = lot.request
     snap = store.read()
     rules = snap.crm.operations
-    lot = Lot(request, state.candidates)
     if lot.close_id in snap.ledger:
+        if lot.partial:
+            raise CommandRejected("partial review already settled, use a new attempt")
         return
     if not rules:
         raise CommandRejected("configure operations before review")

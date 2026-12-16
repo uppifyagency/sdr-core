@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="292" viewBox="0 0 800 292" role="img" aria-labelledby="t">
+<title id="t">Ghost Map 2 · Area search, website checks and CRM review</title>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:#f7f6ff;font-size:16px}
+.tag{font:600 12px ui-monospace,monospace;letter-spacing:1.5px;fill:#bcb6ff}
+.big{font-size:58px;font-weight:720;letter-spacing:-2px}
+.head{font-size:23px;font-weight:650}
+.label{font-size:17px;font-weight:650}
+.note{fill:#bcc5da;font-size:14px}
+.mint{fill:#66f4c8}
+.run{animation:flow 6s linear infinite}
+.pulse{animation:light 4s ease-in-out infinite}
+@keyframes flow{from{stroke-dashoffset:64}to{stroke-dashoffset:0}}
+@keyframes light{0%,100%{opacity:.38}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<defs>
+<linearGradient id="bg" x2="1" y2=".5"><stop stop-color="#101525"/><stop offset="1" stop-color="#211d45"/></linearGradient>
+<pattern id="grid" width="21" height="21" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#aaa0ff" opacity=".23"/></pattern>
+<g id="pin"><path d="M0 0C-4-7-15-16-15-26a15 15 0 1 1 30 0C15-16 4-7 0 0" fill="#65efc5"/><circle cy="-26" r="5" fill="#13243a"/></g>
+</defs>
+<rect width="800" height="292" rx="18" fill="url(#bg)"/>
+<text x="28" y="40" class="head">Ghost Map 2</text>
+<text x="772" y="38" text-anchor="end" class="tag mint">RESEARCH LANE</text>
+<clipPath id="frame"><rect x="28" y="62" width="328" height="203" rx="12"/></clipPath>
+<g clip-path="url(#frame)"><rect x="28" y="62" width="328" height="203" fill="#262b4f"/>
+<path d="M0 231Q134 208 165 130T360 95" stroke="#387a9f" stroke-width="20" fill="none"/>
+<g stroke="#62688b" stroke-width="4" fill="none"><path d="M47 48L222 285M100 37L257 275M188 50L364 215M7 140L350 227M26 256L324 45M118 281L361 98M33 115L340 268M62 43L359 153"/></g>
+<circle cx="192" cy="164" r="93" fill="#8876ff" fill-opacity=".22" stroke="#b8aaff" stroke-width="2" stroke-dasharray="9 7" class="run"/>
+<use href="#pin" x="141" y="165"/><use href="#pin" x="230" y="144"/><use href="#pin" x="207" y="228"/>
+<path d="M306 224l14 14m0-14l-14 14" stroke="#f6a8a6" stroke-width="4" stroke-linecap="round"/></g>
+<path d="M402 86V236" stroke="#7467d4" stroke-width="2"/>
+<circle cx="402" cy="83" r="15" fill="#393664" stroke="#a29afa"/>
+<text x="402" y="88" text-anchor="middle" class="tag">1</text>
+<text x="432" y="83" class="label">Search the selected area</text><text x="432" y="106" class="note">Match a region, segment and query.</text>
+<circle cx="402" cy="155" r="15" fill="#393664" stroke="#a29afa"/>
+<text x="402" y="160" text-anchor="middle" class="tag">2</text>
+<text x="432" y="155" class="label">Check company websites</text><text x="432" y="178" class="note">Keep public role addresses with a source.</text>
+<circle cx="402" cy="227" r="15" fill="#393664" stroke="#a29afa"/>
+<text x="402" y="232" text-anchor="middle" class="tag">3</text>
+<text x="432" y="227" class="label">Review before admission</text><text x="432" y="250" class="note">A failed site leaves coverage open.</text>
+
+</svg>

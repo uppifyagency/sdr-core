@@ -21,6 +21,8 @@ from sdr_core.delivery.cycle import Delivery
 from sdr_core.delivery.mail import Receipts, copy_id
 from sdr_core.lanes.queue import Lane
 
+OTHER = "front@other.example"
+
 
 def setup(directory, profile=EXAMPLE, now=demo.NOW):
     store = Store(directory)
@@ -347,3 +349,56 @@ def test_cli_manual_steps_and_adapter_only_outcome(tmp_path, capsys, monkeypatch
 def test_demo_runtime_will_not_forward_any_other_brief(tmp_path):
     with pytest.raises(ValueError, match="built-in example"):
         demo.DemoRuntime().run("anything else", tmp_path, timedelta(seconds=1))
+
+
+def test_reply_lane_sends_the_ready_answer_behind_one_without_a_draft(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    service.dispatch("first")
+    later = demo.NOW + timedelta(days=1)
+    service.clock = box._clock = lambda: later
+    sender = service.mail.sender
+    other = dict(name="Other", country="IT", segment="restaurants", contacts=[{"email": OTHER}])
+    service.store.execute(
+        service.store.read().revision, Command("other", "add_prospect", later, other)
+    )
+    open_question = box.deliver(
+        sender,
+        "INBOX",
+        message_id="<early@other.example>",
+        sender=(OTHER,),
+        to=(sender,),
+        date=later - timedelta(hours=1),
+        body="Who are you?",
+        subject="Dining room",
+    )
+    incoming = box.deliver(
+        sender,
+        "INBOX",
+        message_id="<reply@glass-bay.example>",
+        sender=(box.sent[0].to,),
+        to=(sender,),
+        date=later,
+        in_reply_to=box.sent[0].message_id,
+        body="Can you tell us more?",
+        subject="Dining room",
+    )
+    runtime = demo.offline()
+    assert service.cycle(runtime).status == "blocked"
+    snap = service.store.read()
+    payload = {
+        "outreachId": "answer",
+        "prospectId": snap.crm.outbox["first"].prospect_id,
+        "messageId": copy_id(incoming.message_id),
+        "body": "We can suggest a layout.",
+        "to": box.sent[0].to,
+    }
+    service.store.execute(snap.revision, Command("reply", "prepare_reply", later, payload))
+    rows = service._lane_queue(service.checked(), later).details["replies"]
+    assert [(r["id"], r["preparedId"]) for r in rows if r["state"] == "agent"] == [
+        (copy_id(open_question.message_id), None),
+        (copy_id(incoming.message_id), "answer"),
+    ]
+    assert service.cycle(runtime).status == "completed"
+    assert not runtime.calls and box.sent[1].thread.in_reply_to == incoming.message_id
+    assert service.cycle(runtime).status in {"blocked", "stalled"} and len(box.sent) == 2

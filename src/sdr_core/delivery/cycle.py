@@ -192,6 +192,9 @@ class Delivery:
             if not rows or not has_work(queue, lane):
                 return RunResult(0, "BLOCKED: no permitted action")
             row = rows[0]
+            if lane == Lane.REPLIES:
+                # An answer that still waits for an operator must not stop a ready one.
+                row = next((r for r in rows if r["preparedId"]), row)
             key = row["preparedId"]
             if not key:
                 if lane != Lane.OUTREACH:

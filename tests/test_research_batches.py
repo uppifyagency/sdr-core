@@ -18,6 +18,7 @@ from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command, rebuild
 from sdr_core.core.model import CommandRejected
 from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.delivery import cycle
 from sdr_core.lanes.batches import Category, assign
 from sdr_core.lanes.queue import PendingReply, ReplyState, Snapshot
 
@@ -266,33 +267,48 @@ def test_a_held_follow_up_is_studied_and_goes_on(tmp_path):
     assert [r["prospectId"] for r in view["followUps"]] == [flow.buyer]
 
 
-@pytest.mark.parametrize("during", [True, False])
-def test_mail_found_during_the_study_keeps_its_hold(tmp_path, monkeypatch, during):
+@pytest.mark.parametrize("found", ["before", "after the first read", "during"])
+def test_mail_found_during_the_study_keeps_its_hold(tmp_path, monkeypatch, found):
     both = rules(lambda d: d["follow_up"].update(hold_after=["failed_attempt", "auto_reply"]))
     monkeypatch.setattr(OperationsProfile, "load", lambda *_: both)
     flow, service, runtime = held_host(tmp_path, both)
-    start, model = service.clock(), runtime.run
-    found = start + timedelta(seconds=10 if during else -10)
+    start, model, study = service.clock(), runtime.run, cycle.research.run
 
-    def run(*args):
-        service.clock = lambda: start + timedelta(seconds=20)
-        if during:
-            away()
-        return model(*args)
-
-    def away():
+    def away(at):
         mailboxes = both.profile.mailboxes
         mail = dict(id="away", direction="inbound", sender=BUYER, to=[mailboxes.send])
         mail |= dict(subject="Automatic reply", body="Pat no longer works here.", headers=AUTO)
-        execute(service.store, "ingest_message", found, at=found.isoformat(), **mail)
+        execute(service.store, "ingest_message", at, at=at.isoformat(), **mail)
 
-    if not during:
-        away()
+    def begin(*args):
+        read = service.checked
+
+        def first_read():
+            snap = read()
+            service.checked = read
+            away(start)
+            service.clock = lambda: start + timedelta(seconds=1)
+            return snap
+
+        if found == "after the first read":
+            service.checked = first_read
+        return study(*args)
+
+    def run(*args):
+        if found == "during":
+            away(start + timedelta(seconds=10))
+        service.clock = lambda: start + timedelta(seconds=20)
+        return model(*args)
+
+    if found == "before":
+        away(start - timedelta(seconds=10))
+    monkeypatch.setattr(cycle.research, "run", begin)
     runtime.run = run
     assert service.cycle(runtime).status == "completed"
     view = host_queue(service)
-    assert [r["prospectId"] for r in view["followUps"]] == ([] if during else [flow.buyer])
-    assert [r["hold"] for r in view["toResearch"]] == (["auto_reply"] if during else [])
+    held = found != "before"
+    assert [r["prospectId"] for r in view["followUps"]] == ([] if held else [flow.buyer])
+    assert [r["hold"] for r in view["toResearch"]] == (["auto_reply"] if held else [])
 
 
 def host_queue(service):

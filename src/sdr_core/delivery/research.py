@@ -158,8 +158,8 @@ def run(
     blocked = RunResult(0, "BLOCKED: no permitted research action")
     store = host.store
     active = store.directory / "active"
+    start = host.clock()  # Before the read: a scan that begins in between is dated later.
     initial = host.checked()
-    start = host.clock()
     queue = host._lane_queue(initial, start)
     limit = size(quota)
     if not limit or not _allowed(queue) or not active.is_file():

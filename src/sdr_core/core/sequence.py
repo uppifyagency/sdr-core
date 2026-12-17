@@ -14,6 +14,7 @@ from sdr_core.core import activity, content_policy, experiments, inbound, send_p
 from sdr_core.core.codec import JsonObject, encode
 from sdr_core.core.deals import Assignee, DealStage
 from sdr_core.core.model import (
+    OPEN,
     Attempt,
     AttemptId,
     AttemptOutcome,
@@ -37,7 +38,6 @@ from sdr_core.core.model import (
 )
 
 REPLY_PREFIX = re.compile(r"(?:re|aw|sv|antw)\s*:", re.I)
-OPEN = (OutreachStatus.SENDING, OutreachStatus.UNKNOWN)
 
 
 class SequenceStatus(StrEnum):

@@ -83,7 +83,8 @@ A scheduled run may give you one lane. Do only the steps of your lane:
 
 - `replies`: use `sdr queue --lane replies` for steps 1, 2 and 3.
 - `contacts` (scheduler name `outreach`): use `sdr queue --lane outreach` for steps 1, 5 and 6.
-  If `repliesPending` is true, send nothing and end the run. The replies lane runs next.
+  The rows already leave out every prospect that waits for our reply. Send only to listed
+  rows, also when `repliesPending` is true. The replies lane answers the others.
 - `research`: use `sdr queue --lane research` for steps 1, 4, 7 and 8. Send nothing.
 
 Only a run without a lane reads the full queue with `sdr queue` and does every step.

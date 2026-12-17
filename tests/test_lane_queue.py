@@ -18,7 +18,7 @@ def test_waiting_message_is_not_necessarily_actionable(state):
     assert fingerprint(queue, Lane.REPLIES) == fingerprint(Snapshot(), Lane.REPLIES)
 
 
-def test_stalled_replies_block_sending_but_not_research():
+def test_stalled_replies_let_the_next_lane_with_work_run():
     queue = decode(
         Snapshot,
         {
@@ -29,8 +29,9 @@ def test_stalled_replies_block_sending_but_not_research():
         },
     )
     assert choose_lane(queue) is Lane.REPLIES
-    assert choose_lane(queue, {Lane.REPLIES}) is Lane.RESEARCH
-    assert choose_lane(queue, {Lane.REPLIES, Lane.RESEARCH}) is None
+    assert choose_lane(queue, {Lane.REPLIES}) is Lane.OUTREACH
+    assert choose_lane(queue, {Lane.REPLIES, Lane.OUTREACH}) is Lane.RESEARCH
+    assert choose_lane(queue, set(Lane)) is None
 
 
 @pytest.mark.parametrize(

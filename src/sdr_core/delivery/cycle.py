@@ -18,7 +18,7 @@ from sdr_core.core.store import Snapshot, Store
 from sdr_core.lanes.capacity import Band
 from sdr_core.lanes.cycle import Outcome, run_once
 from sdr_core.lanes.prompt import LANES
-from sdr_core.lanes.queue import Lane, choose_lane
+from sdr_core.lanes.queue import Lane, has_work
 
 from . import research
 from .binding import MailBinding
@@ -130,9 +130,7 @@ class Delivery:
         lane = Lane.REPLIES if isinstance(row.purpose, Reply) else Lane.OUTREACH
         now = self.clock()
         queue = self._lane_queue(snap, now)
-        if choose_lane(queue) != lane or not any(
-            r["preparedId"] == key for r in _rows(queue, lane)
-        ):
+        if not has_work(queue, lane) or not any(r["preparedId"] == key for r in _rows(queue, lane)):
             raise CommandRejected("draft is not in the active queue")
         journal = Receipts(self.store.directory)
         parent = journal.parent(snap.crm, row)
@@ -191,7 +189,7 @@ class Delivery:
             if lane == Lane.OUTREACH and selected.band == Band.PRIORITY:
                 # The last due follow-up may have disappeared since selection.
                 rows = queue.details["followUps"]
-            if not rows or choose_lane(queue) != lane:
+            if not rows or not has_work(queue, lane):
                 return RunResult(0, "BLOCKED: no permitted action")
             row = rows[0]
             key = row["preparedId"]

@@ -125,8 +125,9 @@ examples for a particular setup.
 
 ### Pick the next task
 
-Handle replies that need the agent before starting outreach. Research can fill
-a quiet period. The owner can pause new runs.
+Handle replies that need the agent before starting outreach. An open reply holds
+only its own prospect, so the others still hear from you. Research can fill a
+quiet period. The owner can pause new runs.
 
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/lanes.svg">

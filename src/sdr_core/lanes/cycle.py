@@ -75,8 +75,6 @@ def _select(
         and record.digest == fingerprint(queue, lane, follow_ups_only=band == Band.PRIORITY)
     }
     restricted = excluded(band, queue, now)
-    if quota and batches.priority(queue):
-        restricted.add(Lane.RESEARCH)
     lane = choose_lane(queue, stalled | restricted)
     if lane:
         return Outcome("running", lane, band=band, quota=quota)

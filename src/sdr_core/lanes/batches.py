@@ -10,7 +10,7 @@ from sdr_core.core.codec import decode, encode
 
 from .capacity import Band
 from .prompt import LANES
-from .queue import Lane, QueueSummary, ReplyState
+from .queue import Lane, QueueSummary
 from .quota import ObservedQuota
 
 
@@ -46,10 +46,6 @@ class Assignment:
     request: str | None = None
 
 
-def priority(queue: QueueSummary) -> bool:
-    return bool(queue.reminders) or any(row.state == ReplyState.AGENT for row in queue.replies)
-
-
 def _rotate(rows, last):
     if last not in rows:
         return rows
@@ -60,7 +56,7 @@ def _rotate(rows, last):
 def assign(
     directory: Path, queue: QueueSummary, limit: int, sources: dict[str, tuple[str, ...]]
 ) -> Assignment | None:
-    if priority(queue) or not 1 <= limit <= 4:
+    if not 1 <= limit <= 4:
         return None
     path = directory / "research-cursor.json"
     try:

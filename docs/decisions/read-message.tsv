@@ -1,0 +1,5 @@
+decision	why	evidence	result
+A separate read-only command, sdr read-message	Queue rows had no text, and no other view gave it for replies or reminders	tests/test_read_message.py	Queue JSON stays unchanged, so message text never enters saved queue snapshots
+Last send by recipient mailbox, on any thread	Two contacts can share a thread, and the text sent to one must not pass for the text sent to the other	test_last_send_is_the_one_to_the_person_who_wrote, test_alias_is_the_same_person	null when we never wrote to that person. A cc does not count
+Include Sent mail that the outbox does not know	A person can write from the mailbox, and a resumed historical send has an empty body	test_mail_sent_outside_the_outbox_counts_but_not_when_only_copied, test_resumed_historical_send_shows_its_mailbox_copy	Text comes from the ledger. Known copies are skipped by receipt
+Fail when a text is missing	An empty field reads like an empty message	test_missing_text_is_an_explicit_error_without_any_text	Exit code 2. Errors name IDs, never text

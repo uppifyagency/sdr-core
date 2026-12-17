@@ -33,6 +33,7 @@ COMMANDS = {
     "record-report": "acknowledge a delivered report with a receipt",
     "close-contact-check": "close a contact check with checkId and outcome",
     "contact-checks": "list the contact addresses an operator must still verify",
+    "read-message": "show one customer message and our last send to the same person",
 }
 
 
@@ -44,6 +45,8 @@ def add_parsers(commands: argparse._SubParsersAction) -> None:
             parser.add_argument("--profile", type=Path, help="default: DATA_DIR/profile")
         if name == "queue":
             parser.add_argument("--lane", type=Lane, choices=list(Lane))
+        if name == "read-message":
+            parser.add_argument("--message-id", required=True, help="id or replyTo of a queue row")
         if name in WRITES:
             parser.add_argument("--command-id", required=True)
             parser.add_argument("--payload", required=True, help="JSON object")
@@ -82,6 +85,10 @@ def run(args: argparse.Namespace) -> int:
                 from sdr_core.core.prospecting import pending_contact_checks
 
                 result = encode(pending_contact_checks(crm))
+            elif args.command == "read-message":
+                from sdr_core.core.conversation import read_message
+
+                result = read_message(snapshot, args.message_id)
             elif args.command == "report":
                 from sdr_core.core.report import report
 

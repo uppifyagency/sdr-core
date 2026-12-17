@@ -16,7 +16,8 @@ can have no deal.
 ## Reminders
 
 `deals.reminders` lists reminders and the deals that come back after nurture. Reread the
-thread and reply to the prospect's latest message.
+prospect's latest message and our last send with `sdr read-message --message-id`, using the
+reminder's `replyTo`. Then reply to that message.
 
 A reminder is two or three lines with a new fact or question, tied to what the prospect
 wrote. Never write "I wanted to check if you read my email". The second reminder leaves the

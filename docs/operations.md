@@ -48,6 +48,21 @@ waits for our reply is never among them. In the replies lane, `holds` names the
 prospects that each message holds.
 If a required field is missing, stop and inspect the producer.
 
+### Read the text behind a row
+
+Rows carry no message text. Read it with the `id` of a reply row or the `replyTo` of a
+deal reminder:
+
+```sh
+sdr read-message --message-id ID --profile profiles/corvino-labs --data-dir .sdr-demo
+```
+
+`message` is what the customer wrote. `lastSent` is the latest accepted send to that same
+person, on any thread. It is `null` when we never wrote to them, for example when a
+colleague of the contact replies. The command fails with exit code 2 when the CRM does
+not have one of the two texts, and names which one. It changes nothing. The output holds
+private mail, so do not save it in logs.
+
 ## During a model usage pause
 
 The heartbeat keeps `outcome.status` at `paused` and preserves `resumeAt`.

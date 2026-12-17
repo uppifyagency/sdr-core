@@ -55,7 +55,8 @@ the `id` of a reply row or the `replyTo` of a deal reminder.
 
 `message` is what the customer wrote. `lastSent` is the latest accepted send to that same
 person, on any thread. It is `null` when we never wrote to them, for example when a
-colleague of the contact replies. The command fails with exit code 2 when the CRM does
+colleague of the contact replies. It covers the sending mailbox only, so mail the owner
+wrote from their own mailbox does not appear. The command fails with exit code 2 when the CRM does
 not have one of the two texts, and names which one. It changes nothing. The output holds
 private mail, so do not save it in logs.
 

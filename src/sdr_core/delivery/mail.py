@@ -121,6 +121,42 @@ def prepared(sender: MailboxId, row: Outreach, first: SendReceipt | None) -> Pre
     return PreparedMessage(sender, row.to, row.subject, row.body, wire_id(sender, row), thread)
 
 
+def _entry(row: Outreach, receipt: SendReceipt) -> tuple[str, str, str, str, str]:
+    if not MESSAGE_ID.fullmatch(receipt.message_id) or not receipt.thread_id:
+        raise ValueError("incomplete acceptance receipt")
+    return (
+        _key(row),
+        _digest(receipt.provider_id),
+        receipt.thread_id,
+        receipt.message_id,
+        receipt.accepted_at.isoformat(),
+    )
+
+
+def outcome(row: Outreach, receipt: SendReceipt | None, now: datetime) -> Command:
+    """The one command for an open attempt, with a receipt or without."""
+    if row.status not in (OutreachStatus.SENDING, OutreachStatus.UNKNOWN):
+        raise ValueError("no open attempt")
+    status = "sent" if receipt else "unknown"
+    return Command(
+        CommandId(f"outcome:{_key(row)}:{status}"),
+        "outcome",
+        now,
+        {
+            "outreachId": row.id,
+            "attemptId": row.attempts[-1].id,
+            "outcome": status,
+            "receipt": {
+                "providerId": copy_id(receipt.message_id),
+                "threadId": thread_id(receipt.thread_id),
+                "acceptedAt": receipt.accepted_at.isoformat(),
+            }
+            if receipt
+            else None,
+        },
+    )
+
+
 class Receipts:
     """Durably remember acceptance before recording outcome. No body or raw SMTP diagnostic."""
 
@@ -131,6 +167,10 @@ class Receipts:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS receipts (attempt TEXT PRIMARY KEY, "
                 "provider TEXT, thread TEXT, wire TEXT UNIQUE, accepted TEXT)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS copies (attempt TEXT PRIMARY KEY, "
+                "provider TEXT, thread TEXT, wire TEXT, accepted TEXT)"
             )
             db.execute(
                 "CREATE TABLE IF NOT EXISTS inbound (id TEXT PRIMARY KEY, "
@@ -298,16 +338,27 @@ class Receipts:
                     return first
         raise ValueError("missing or inconsistent parent message")
 
+    def observe(self, row: Outreach, receipt: SendReceipt) -> None:
+        """Note a Sent copy before its outcome. Alone it confirms nothing, so a process lost
+        here leaves the attempt uncertain and the next scan judges it again."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT OR REPLACE INTO copies VALUES (?, ?, ?, ?, ?)", _entry(row, receipt))
+
+    def settle(self, crm: CrmState) -> None:
+        """Turn the noted copies that the CRM accepted into receipts. Forget the others."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            noted = {entry[0]: entry for entry in db.execute("SELECT * FROM copies")}
+            if not noted:
+                return
+            for row in crm.outbox.values():
+                entry = noted.get(_key(row)) if row.receipt else None
+                if entry and row.receipt.provider_id == copy_id(entry[3]):
+                    # A receipt saved by the sender itself stays as it is.
+                    db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?, ?, ?, ?)", entry)
+            db.execute("DELETE FROM copies")
+
     def save(self, row: Outreach, receipt: SendReceipt) -> None:
-        if not MESSAGE_ID.fullmatch(receipt.message_id) or not receipt.thread_id:
-            raise ValueError("incomplete acceptance receipt")
-        entry = (
-            _key(row),
-            _digest(receipt.provider_id),
-            receipt.thread_id,
-            receipt.message_id,
-            receipt.accepted_at.isoformat(),
-        )
+        entry = _entry(row, receipt)
         with closing(sqlite3.connect(self.path)) as db, db:
             # Dispatch and a concurrent Sent scan may observe the same acceptance.
             db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?, ?, ?, ?)", entry)
@@ -327,24 +378,4 @@ class Receipts:
 
     def outcome(self, row: Outreach, now: datetime) -> Command:
         """Reconcile only an open attempt. Missing evidence never means safe to retry."""
-        if row.status not in (OutreachStatus.SENDING, OutreachStatus.UNKNOWN):
-            raise ValueError("no open attempt")
-        receipt = self.get(row)
-        status = "sent" if receipt else "unknown"
-        return Command(
-            CommandId(f"outcome:{_key(row)}:{status}"),
-            "outcome",
-            now,
-            {
-                "outreachId": row.id,
-                "attemptId": row.attempts[-1].id,
-                "outcome": status,
-                "receipt": {
-                    "providerId": copy_id(receipt.message_id),
-                    "threadId": thread_id(receipt.thread_id),
-                    "acceptedAt": receipt.accepted_at.isoformat(),
-                }
-                if receipt
-                else None,
-            },
-        )
+        return outcome(row, self.get(row), now)

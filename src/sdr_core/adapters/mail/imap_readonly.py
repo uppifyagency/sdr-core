@@ -14,7 +14,7 @@ import logging
 import re
 import ssl
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from email import policy
 from email.message import EmailMessage
@@ -44,9 +44,11 @@ AUTO_HEADERS = ("Auto-Submitted", "X-Autoreply", "Precedence")
 
 SIMPLE_COMMANDS = frozenset({"CAPABILITY", "LOGIN", "EXAMINE", "NOOP", "LOGOUT"})
 UID_COMMANDS = frozenset({"SEARCH", "FETCH"})
-FETCH_ITEM = r"(?:UID|FLAGS|RFC822\.SIZE|BODY\.PEEK\[[^\]]*\](?:<\d+\.\d+>)?)"
+FETCH_ITEM = r"(?:UID|FLAGS|X-GM-THRID|RFC822\.SIZE|BODY\.PEEK\[[^\]]*\](?:<\d+\.\d+>)?)"
 FETCH_ITEMS = re.compile(rf"\({FETCH_ITEM}(?: {FETCH_ITEM})*\)")
 FETCH_HEADER = re.compile(rb"\(.*\bUID (\d+)\b.*\bRFC822\.SIZE (\d+)\b", re.S)
+# Gmail states its thread as the decimal form of the hexadecimal threadId of its API.
+GMAIL_THREAD = re.compile(rb"\(.*\bX-GM-THRID (\d+)\b", re.S)
 FETCH_HEADER_SIZE_FIRST = re.compile(rb"\(.*\bRFC822\.SIZE (\d+)\b.*\bUID (\d+)\b", re.S)
 
 
@@ -230,7 +232,8 @@ class ImapReadOnlySource:
         )
 
     def _fetch_one(self, conn: ReadOnlyIMAP4, uid: int) -> Message:
-        items = f"(UID RFC822.SIZE BODY.PEEK[]<0.{self.config.max_raw_bytes}>)"
+        gmail = "X-GM-THRID " if "X-GM-EXT-1" in conn.capabilities else ""
+        items = f"(UID {gmail}RFC822.SIZE BODY.PEEK[]<0.{self.config.max_raw_bytes}>)"
         data = _ok(conn.uid("FETCH", str(uid), items), f"UID FETCH {uid}")
         for item in data:
             if not (isinstance(item, tuple) and len(item) == 2):
@@ -244,7 +247,9 @@ class ImapReadOnlySource:
             else:
                 continue
             if got == uid:
-                return parse_message(uid, raw, size, self.config.max_body_chars)
+                message = parse_message(uid, raw, size, self.config.max_body_chars)
+                thread = GMAIL_THREAD.search(header) if gmail else None
+                return replace(message, thread_id=f"{int(thread[1]):x}") if thread else message
         raise MailError(f"UID FETCH {uid}: the server did not return that message")
 
 

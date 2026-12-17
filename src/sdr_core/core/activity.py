@@ -1,6 +1,7 @@
 """One interpretation of classified mail, deal ownership and prospect eligibility."""
 
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -16,6 +17,7 @@ from sdr_core.core import (
 )
 from sdr_core.core.deals import Assignee, Deal, DealStage
 from sdr_core.core.model import (
+    OPEN,
     AttemptOutcome,
     Category,
     CommandRejected,
@@ -63,12 +65,74 @@ def bound(crm: CrmState) -> OperationsProfile:
 
 def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
     humans = {key for key, c in crm.classifications.items() if c.category == Category.REPLY}
-    return owner.owner_index(
+    owners = owner.owner_index(
         crm,
         rules.profile.mailboxes,
         humans,
         mailbox_providers=frozenset(rules.profile.caps.shared_domains),
     )
+    holds = _holds(crm, rules)
+    unconfirmed = {
+        o.prospect_id
+        for o in crm.outbox.values()
+        if isinstance(o.purpose, Reply) and o.status in OPEN
+    }
+    waiting = frozenset(unconfirmed.union(*holds.values()))
+    return replace(owners, holds=holds, waiting=waiting)
+
+
+def _holds(crm: CrmState, rules: OperationsProfile) -> Mapping[MessageId, tuple[ProspectId, ...]]:
+    """The prospects that each open message holds. A hold never reaches anyone else.
+
+    A linked message holds its prospects. An unlinked one that may be a reply holds the
+    prospects it may come from: those with the sender's address, and those already
+    contacted at the sender's company.
+    """
+    holds: dict[MessageId, tuple[ProspectId, ...]] = {}
+    unlinked = []
+    for msg in crm.messages.values():
+        item = crm.classifications.get(msg.id)
+        if not item or msg.direction != Direction.INBOUND or msg.id in crm.reviewed:
+            continue
+        if item.category not in (*REVIEW, Category.REPLY):
+            continue
+        if not msg.prospect_ids:
+            if item.category in (Category.REPLY, Category.NEEDS_REVIEW):
+                unlinked.append(msg)
+            continue
+        # After a reply, the next action of its deal says who moves.
+        pids = tuple(p for p in msg.prospect_ids if item.category in REVIEW or p not in crm.deals)
+        if pids:
+            holds[msg.id] = pids
+    if not unlinked:
+        return holds
+    providers = frozenset(rules.profile.caps.shared_domains)
+    contacted: dict[ProspectId, datetime] = {}
+    for item in crm.outbox.values():
+        if item.receipt:
+            at = item.receipt.accepted_at
+            contacted[item.prospect_id] = min(at, contacted.get(item.prospect_id, at))
+    by_mailbox, by_site, by_domain = defaultdict(set), defaultdict(set), defaultdict(set)
+    for prospect in crm.prospects.values():
+        for contact in prospect.contacts:
+            by_mailbox[suppression._mailbox(contact.email)].add(prospect.id)
+            by_domain[contact.email.rsplit("@", 1)[1]].add(prospect.id)
+        if host := owner._company_host(prospect, frozenset(), providers):
+            by_site[host].add(prospect.id)
+    for msg in unlinked:
+        company = set()
+        for host in owner._hosts(msg.sender):
+            if host in providers:
+                break
+            company |= by_site.get(host, set())
+            # Several prospects on one mail domain suggest an unlisted mail provider.
+            if len(by_domain.get(host, ())) == 1:
+                company |= by_domain[host]
+        pids = {p for p in company if p in contacted and contacted[p] < msg.at}
+        pids |= by_mailbox.get(suppression._mailbox(msg.sender), set())
+        if pids:
+            holds[msg.id] = tuple(sorted(pids))
+    return holds
 
 
 def _event(crm: CrmState, msg: Message) -> CrmState:
@@ -133,9 +197,11 @@ class ResolveNonCommercial:
 def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: datetime):
     key = payload.message_id
     item = crm.classifications.get(key)
+    # A human reply needs an answer, unless nothing links it to a prospect.
+    unlinked = item and item.category == Category.REPLY and not crm.messages[key].prospect_ids
     if (
         not item
-        or item.category not in REVIEW
+        or not (item.category in REVIEW or unlinked)
         or not payload.evidence.strip()
         or key in crm.reviewed
     ):
@@ -216,6 +282,8 @@ def check_step(
     at: datetime,
 ) -> None:
     check_target(crm, rules, owners, pid, to, at)
+    if pid in owners.waiting:
+        raise CommandRejected("prospect waits for our reply: handle it before any other step")
     if pid in crm.deals:
         raise CommandRejected("deal already exists: use a reply")
     if work.requalify_pending(crm, pid):

@@ -14,7 +14,7 @@ from sdr_core.core.commands import HANDLERS, Command
 from sdr_core.core.model import CommandId, CommandRejected
 from sdr_core.core.queue import DailyQueue
 from sdr_core.core.store import RevisionConflict, Snapshot, Store
-from sdr_core.lanes.batches import Assignment, Category, assign, priority, size, timeout
+from sdr_core.lanes.batches import Assignment, Category, assign, size, timeout
 from sdr_core.lanes.prompt import SKILLS
 from sdr_core.lanes.queue import _unique_keys
 from sdr_core.lanes.quota import ObservedQuota, capacity
@@ -130,12 +130,7 @@ def _commands(batch: Assignment, answers: JsonObject, now: datetime) -> list[Com
 
 
 def _allowed(queue: DailyQueue) -> bool:
-    return (
-        queue.details["inWindow"]
-        and queue.details["mailboxFresh"]
-        and not priority(queue)
-        and not queue.uncertain
-    )
+    return queue.details["inWindow"] and queue.details["mailboxFresh"]
 
 
 def with_sources(store: Store, snap: Snapshot, now: datetime, queue: DailyQueue) -> DailyQueue:
@@ -205,16 +200,20 @@ def run(
                 return blocked
             checkpoint.accept(store, snap, item, answers, now)
         else:
+            saved = False
             for command in _commands(batch, answers, start):
                 snap, now, view = current()
                 pid = command.payload["prospectId"]
                 if snap.crm.prospects.get(pid) != initial.crm.prospects[pid] or not any(
                     r["prospectId"] == pid for r in view.details[batch.category]
                 ):
-                    return blocked
+                    continue  # This company changed or wrote to us. The others still count.
                 store.execute(
                     snap.revision, Command(command.command_id, command.type, now, command.payload)
                 )
+                saved = True
+            if not saved:
+                return blocked
     except (OSError, ValueError, RevisionConflict, RecursionError):
         return blocked
     return RunResult(0)

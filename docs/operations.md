@@ -43,6 +43,9 @@ limits, window and mailbox freshness. Rows keep their original order and content
 
 Outreach and research see `repliesPending` instead of message and reminder rows.
 An agent reply or a due reminder sets it. Owner and closed rows do not.
+The flag is informational. Keep sending to the listed rows, because a prospect that
+waits for our reply is never among them. In the replies lane, `holds` names the
+prospects that each message holds.
 If a required field is missing, stop and inspect the producer.
 
 ## During a model usage pause
@@ -223,7 +226,14 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
 2. Call `build_queue(snapshot.crm, rules, now)` from `sdr_core.core.queue`. Pass the result
    to `choose_lane` or serialize `queue.as_json()`. The scheduler accepts that same
    `sdr-queue/1` document via `load_queue`. The outreach lane is called contacts in the skills.
-   Only `agent` replies block outreach. Review suppressions before answering.
+   Replies run first, but they stop only their own prospects. If the replies lane stalls,
+   the next lane with work runs. `prepare_step` and `reserve` refuse every step, to any
+   contact, for a prospect with an open message or an answer without a confirmed result.
+   An open message without a link holds the prospect with the sender's address. It also
+   holds prospects already contacted at the sender's company, matched by website or by a
+   mail domain that only one prospect uses. List webmail domains in `caps.shared_domains`.
+   `resolve_non_commercial` releases mail under review and unlinked replies.
+   Review suppressions before answering.
    `deferred` lists prospects that wait for a review instead of a date. Its counts per
    reason are complete, its sample is capped and moves each day, and it never creates
    lane work. First contacts wait as `excluded`, `research`, `monitor` or `requalify`.
@@ -307,8 +317,9 @@ After the quota and scheduling gates admit research, the smaller remaining
 percentage sets the batch size. At 70 or above the limit is four companies,
 at 50 through 69 it is two, and in the reduced band it is one. Reduced turns
 expire after five minutes and normal turns after twenty. The host also stops
-at a local date change, suspension, closed window, uncertain send, stale mailbox,
-pending agent reply or due reminder. It checks the current CRM between writes.
+at a local date change, suspension, closed window or stale mailbox. An uncertain send,
+an open reply or a reminder keeps only its own prospect out of the batch. The host checks
+the current CRM between writes and drops a company that writes during the turn.
 An incoming message must have reached the CRM for this check to see it.
 
 One turn covers one category. The cursor in the private state directory rotates

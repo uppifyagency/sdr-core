@@ -319,6 +319,10 @@ TRANSITIONS: Mapping[OutreachStatus, frozenset[OutreachStatus]] = {
 }
 
 
+# Reserved, with no confirmed result yet.
+OPEN = (OutreachStatus.SENDING, OutreachStatus.UNKNOWN)
+
+
 class IllegalTransition(ValueError):
     pass
 

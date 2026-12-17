@@ -71,15 +71,15 @@ def test_current_observation_bounds_rows(host, tmp_path, short, long, count):
     assert "@" not in prompt
 
 
-def test_rotation_and_priority(tmp_path):
+def test_rotation_ignores_replies_and_reminders(tmp_path):
     queue = Snapshot(to_classify=("c",), to_review=("r",), to_research=("a", "b"))
     sources = {"R-1": ("q", "w"), "R-2": ("z",)}
     batches = [assign(tmp_path, queue, 1, sources) for _ in range(8)]
     assert [b.category for b in batches] == list(Category) * 2
     assert [b.ids[0] for b in batches] == ["r", "q", "a", "c", "r", "z", "b", "c"]
-    assert not assign(tmp_path, replace(queue, reminders=("other",)), 4, sources)
     reply = PendingReply("message", ReplyState.AGENT)
-    assert not assign(tmp_path, replace(queue, replies=(reply,)), 4, sources)
+    busy = replace(queue, reminders=("other",), replies=(reply,), uncertain=("sent",))
+    assert assign(tmp_path, busy, 1, sources).ids == ("r",)
 
 
 def test_partial_classification_then_research(host):
@@ -121,10 +121,8 @@ def test_extra_id_and_duplicate_key_reject_whole_response(host):
     assert not host.store.read().crm.prospects[pid].segment
 
 
-@pytest.mark.parametrize(
-    "change", ["expiry", "suspend", "park", "quota", "stale", "reminder", "reply"]
-)
-def test_reread_before_write(host, tmp_path, change, monkeypatch):
+@pytest.mark.parametrize("change", ["expiry", "suspend", "park", "quota", "stale"])
+def test_reread_before_write(host, tmp_path, change):
     pid = add(host)
     runtime = answer({pid: CLASSIFY})
     run = runtime.run
@@ -142,14 +140,6 @@ def test_reread_before_write(host, tmp_path, change, monkeypatch):
             publish(tmp_path, sample(now=NOW, reached=True))
         if change == "stale":
             host.clock = lambda: NOW + timedelta(seconds=61)
-        if change in ("reminder", "reply"):
-            original = host._lane_queue
-            updates = (
-                {"reminders": ("other",)}
-                if change == "reminder"
-                else {"replies": (PendingReply("mail", ReplyState.AGENT),)}
-            )
-            monkeypatch.setattr(host, "_lane_queue", lambda *a: replace(original(*a), **updates))
         return run(*args)
 
     runtime.run = intervene

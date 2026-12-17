@@ -13,6 +13,8 @@ from sdr_core.core.model import MessageId, OutreachId, ProspectId
 
 
 class Lane(StrEnum):
+    """In priority order."""
+
     REPLIES = "replies"
     OUTREACH = "outreach"
     RESEARCH = "research"
@@ -192,28 +194,25 @@ def _agent_replies(queue: QueueSummary) -> list[MessageId]:
     return [r.id for r in queue.replies if r.state is ReplyState.AGENT]
 
 
-def choose_lane(queue: QueueSummary, excluded: Set[Lane] = frozenset()) -> Lane | None:
-    replies = _agent_replies(queue)
-    if Lane.REPLIES not in excluded and (replies or queue.reminders or queue.report_due):
-        return Lane.REPLIES
-    # Even stalled replies block sends, but never block research.
-    if (
-        Lane.OUTREACH not in excluded
-        and not replies
-        and queue.sendable_now > 0
-        and (queue.follow_ups or queue.new_contacts)
-    ):
-        return Lane.OUTREACH
-    if Lane.RESEARCH not in excluded and (
+def has_work(queue: QueueSummary, lane: Lane) -> bool:
+    """The producer already leaves out every prospect that waits for our reply."""
+    if lane is Lane.REPLIES:
+        return bool(_agent_replies(queue) or queue.reminders or queue.report_due)
+    if lane is Lane.OUTREACH:
+        return queue.sendable_now > 0 and bool(queue.follow_ups or queue.new_contacts)
+    return bool(
         queue.source_reviews
         or queue.to_classify
         or queue.to_research
         or queue.to_review
         or queue.prospecting_due
         or queue.need_prospects
-    ):
-        return Lane.RESEARCH
-    return None
+    )
+
+
+def choose_lane(queue: QueueSummary, excluded: Set[Lane] = frozenset()) -> Lane | None:
+    """The first lane with work, in priority order. Replies come first but stop no other lane."""
+    return next((x for x in Lane if x not in excluded and has_work(queue, x)), None)
 
 
 def fingerprint(queue: QueueSummary, lane: Lane, *, follow_ups_only: bool = False) -> str:

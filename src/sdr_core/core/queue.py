@@ -22,6 +22,7 @@ from sdr_core.core import (
 )
 from sdr_core.core.codec import JsonObject, encode
 from sdr_core.core.model import (
+    OPEN,
     Category,
     CommandRejected,
     CrmState,
@@ -97,6 +98,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
                 else None,
                 deal=encode(deal),
                 suppression=suppression.is_suppressed(crm, msg.sender),
+                holds=owners.holds.get(msg.id, msg.prospect_ids),
             )
         )
     reminders = []
@@ -217,7 +219,9 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         if window and fresh and crm.operations
         else 0
     )
-    busy = {o.to for o in crm.outbox.values() if o.status in sequence.OPEN}
+    in_flight = [o for o in crm.outbox.values() if o.status in OPEN]
+    busy = {o.to for o in in_flight}
+    held = owners.waiting | {o.prospect_id for o in in_flight}
     prepared = {}
     for draft in crm.outbox.values():
         if draft.status != OutreachStatus.READY:
@@ -282,6 +286,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         if (
             p.stage != Stage.TO_CONTACT
             or pid in crm.deals
+            or pid in held
             or to in busy
             or (p.segment is not None and rules.registry.closed_reason(p.segment))
             or inbound.sequence_halt(crm, pid)
@@ -476,7 +481,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
                 for k in rules.registry.open_ids()
             ],
             labels=experiments.vocabulary(crm, profile) if new else {},
-            uncertain=[o.id for o in crm.outbox.values() if o.status in sequence.OPEN],
+            uncertain=[o.id for o in in_flight],
         )
     )
     return DailyQueue(details=data, **vars(summarize(data)))

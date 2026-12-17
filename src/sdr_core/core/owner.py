@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from ipaddress import ip_address
 from types import MappingProxyType
@@ -19,6 +19,9 @@ _Key = tuple[str, str]
 class OwnerIndex:
     contacts: Mapping[_Key, datetime]
     replies: Mapping[_Key, datetime]
+    # Filled by activity.index: the prospects each open message holds, and everyone held.
+    holds: Mapping[MessageId, tuple[ProspectId, ...]] = field(default_factory=dict)
+    waiting: frozenset[ProspectId] = frozenset()
 
 
 def _hosts(address: str):

@@ -257,9 +257,10 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    Follow-ups wait as `review`, `timing`, `contact`, `requalify`, `failed_attempt` or
    `auto_reply`. A complete dossier recorded after the event lifts the last three.
    `toResearch` also offers held follow-ups, with the reason in `hold`, so a new check can
-   lift the hold. `failed_attempt` and `auto_reply` are offered at once. `review`, `timing`
-   and `contact` are offered when the dossier is missing or expired. They take at most half
-   of the list. Nothing is lifted by time alone, and `requalify` is not offered there.
+   lift the hold. `failed_attempt` and `auto_reply` are offered as soon as the list has room.
+   `review`, `timing` and `contact` are offered when the dossier is missing or expired. They
+   take at most half of the list, rounded up. A dossier from the research lane has the time
+   when its study began, so mail found during the study still needs a new check. Nothing is lifted by time alone, and `requalify` is not offered there.
    Replies are never deferred. `historicalFollowUps` is internal review only. A trusted operator may adopt a verified
    earlier outbound with `resume_history` using prospectId, messageId and outreachId.
 3. For each write use `Store.execute(snapshot.revision, command)`, then read a fresh snapshot.

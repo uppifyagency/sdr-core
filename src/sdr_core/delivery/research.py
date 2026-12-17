@@ -104,6 +104,8 @@ def _prompt(
         )
         if "park" in ACTIONS[category]:
             guide += "To park supply only a verified reason in reason. "
+        if any(row.get("hold") for row in context["rows"]):
+            guide += "Always answer a row with hold. Park it if you cannot confirm. "
     return (
         guide
         + "\n"
@@ -214,8 +216,10 @@ def run(
                     r["prospectId"] == pid for r in view.details[batch.category]
                 ):
                     continue  # This company changed or wrote to us. The others still count.
+                # A dossier is as old as its study: mail found meanwhile still needs a new one.
+                at = start if command.type == "record_dossier" else now
                 store.execute(
-                    snap.revision, Command(command.command_id, command.type, now, command.payload)
+                    snap.revision, Command(command.command_id, command.type, at, command.payload)
                 )
                 saved = True
             if not saved:

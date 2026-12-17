@@ -611,6 +611,16 @@ def test_holds_leave_room_for_new_research():
     assert {row["prospectId"] for row in rows} <= {*held, *new}
 
 
+def test_the_last_study_of_the_day_goes_to_a_hold():
+    flow = begun()
+    fail_second(flow)
+    for n in range(59):
+        study(flow, flow.prospect(f"d{n}@done{n}.example"), DUE, access="generic")
+    flow.prospect("new@fresh.example")
+    (row,) = queue(flow)["toResearch"]
+    assert row["prospectId"] == flow.buyer and row["hold"] == "failed_attempt"
+
+
 def test_a_later_dossier_lifts_a_hold_from_mail_dated_ahead():
     flow = answered_automatically(threadId=THREAD, at="2030-01-01T10:00:00+00:00")
     assert stuck(flow, LATER) == [(flow.buyer, "auto_reply")]

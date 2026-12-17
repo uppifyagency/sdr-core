@@ -237,6 +237,30 @@ def test_reply_written_during_the_scan_still_holds():
     assert offered(flow) == {flow.other}
 
 
+@pytest.mark.parametrize("year", ["0001-01-01", "9999-12-31"])
+def test_extreme_mail_dates_stop_nothing(year):
+    flow = two_due()
+    writes(flow, "promo@nobody.test", at=f"{year}T23:59:59+00:00")
+    flow.sync(DUE)
+    assert offered(flow) == {flow.buyer, flow.other}
+
+
+@pytest.mark.parametrize("ahead", [timedelta(0), timedelta(hours=2), timedelta(days=365)])
+def test_first_contact_after_the_message_does_not_release_the_hold(ahead):
+    flow = Flow()
+    pid = flow.prospect("info@acme.test")
+    flow.send("first", pid, "info@acme.test", 1, START)
+    scan = local(START) + timedelta(hours=1)
+    writes(flow, "chef@acme.test", when=scan.isoformat(), at=(scan + ahead).isoformat())
+    sales = flow.prospect("sales@acme.test", scan.isoformat())
+    later = (scan + timedelta(hours=1)).isoformat()
+    flow.send("second", sales, "sales@acme.test", 1, later, body=STAGE)
+    flow.sync(DUE)
+    assert pid not in offered(flow)
+    with pytest.raises(CommandRejected, match="waits for our reply"):
+        flow.prepare("next", pid, "info@acme.test", 2, DUE)
+
+
 def related(*rows):
     flow = Flow()
     bodies = (STAGE, "Glass walls near the kitchen ring loudly. Could we sketch some panels?")

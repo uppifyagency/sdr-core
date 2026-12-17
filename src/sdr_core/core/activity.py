@@ -117,21 +117,27 @@ def _holds(crm: CrmState, rules: OperationsProfile) -> Mapping[MessageId, tuple[
             by_mailbox[suppression._mailbox(contact.email)].add(prospect.id)
     confirmed, possible = _companies(crm, shared)
     for msg in unlinked:
-        # `received_at` is when a scan found the message, so old mail can carry a late one.
-        before = min(max(msg.at, msg.received_at or msg.at), msg.at + DATE_TOLERANCE)
         hosts = list(owner._hosts(msg.sender))
         pids = set(by_mailbox.get(suppression._mailbox(msg.sender), ()))
         if hosts and shared.isdisjoint(hosts):
             for host in hosts:
-                pids.update(pid for at, pid in confirmed.get(host, ()) if at < before)
+                pids.update(pid for _, pid in _contacted_before(msg, confirmed.get(host, ())))
             for key in [*(("at", host) for host in hosts), ("under", hosts[0])]:
-                # A second contacted prospect on one name suggests an unlisted shared platform.
-                found = [pid for at, pid in possible.get(key, ()) if at < before]
-                if len(found) == 1:
-                    pids.update(found)
+                # A second prospect on one name suggests an unlisted shared platform. One
+                # contacted after the scan proves nothing, so it never releases a hold.
+                found = _contacted_before(msg, possible.get(key, ()))
+                if sum(at < (msg.received_at or msg.at) for at, _ in found) < 2:
+                    pids.update(pid for _, pid in found[:1])
         if pids:
             holds[msg.id] = tuple(sorted(pids))
     return holds
+
+
+def _contacted_before(msg: Message, rows):
+    """Rows of first contact time and prospect that this message may answer, in order."""
+    # `received_at` is when a scan found the message, so old mail can carry a late one.
+    latest = max(msg.at, msg.received_at or msg.at)
+    return [(at, pid) for at, pid in rows if at < latest and at - DATE_TOLERANCE < msg.at]
 
 
 def _companies(crm: CrmState, shared: frozenset[str]):

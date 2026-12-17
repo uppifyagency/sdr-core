@@ -48,7 +48,9 @@ FORMATS = {
 }
 
 
-def _prompt(snap: Snapshot, batch: Assignment, item: checkpoint.Checkpoint | None) -> str:
+def _prompt(
+    snap: Snapshot, queue: DailyQueue, batch: Assignment, item: checkpoint.Checkpoint | None
+) -> str:
     rules = snap.crm.operations
     category = batch.category
     context = {"excluded": rules.profile.screening.excluded_companies}
@@ -58,6 +60,7 @@ def _prompt(snap: Snapshot, batch: Assignment, item: checkpoint.Checkpoint | Non
         segments = [item.lot.request.segment]
     else:
         rows = []
+        holds = {r["prospectId"]: r.get("hold") for r in queue.details["toResearch"]}
         for pid in batch.ids:
             p = snap.crm.prospects[pid]
             row = dict(
@@ -68,6 +71,8 @@ def _prompt(snap: Snapshot, batch: Assignment, item: checkpoint.Checkpoint | Non
                 country=p.country,
                 segment=p.segment,
             )
+            if category == Category.RESEARCH and holds.get(pid):
+                row.update(hold=holds[pid])
             if category == Category.REVIEW:
                 row.update(
                     dossierAt=p.dossier.at,
@@ -187,7 +192,8 @@ def run(
             return RunResult(0) if search(store, queue, current) else blocked
         answers = {}
         if batch.ids:
-            result = runtime.run(_prompt(initial, batch, item), workdir, timeout(quota), None)
+            prompt = _prompt(initial, queue, batch, item)
+            result = runtime.run(prompt, workdir, timeout(quota), None)
             calls.append(result)
             if result.returncode or result.blocked:
                 return result

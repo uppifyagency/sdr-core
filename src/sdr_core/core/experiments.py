@@ -93,11 +93,14 @@ def assign(crm: CrmState, prospect: Prospect) -> CrmState:
 
 
 def arms_of(running: Iterable[Experiment], prospect: Prospect) -> dict[str, dict[str, str]]:
+    """The assigned arm per dimension. Refuse a label that its experiment does not define."""
     arms = {}
     for item in running:
         assignment = item.assignments.get(prospect.id)
         if assignment:
-            variant = next(v for v in item.variants if v.label == assignment.label)
+            variant = next((v for v in item.variants if v.label == assignment.label), None)
+            if variant is None:
+                raise CommandRejected(f"unknown variant assigned in {item.id}")
             arms[item.dimension] = {
                 "experiment": item.id,
                 "label": variant.label,

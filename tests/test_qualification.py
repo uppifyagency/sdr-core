@@ -528,3 +528,92 @@ def test_deferred_follow_ups_do_not_take_the_slots_of_the_ones_that_continue():
     assert data["sendableNow"] == 4
     assert data["deferred"]["followUp"]["counts"] == {"timing": 4}
     assert sorted(row["prospectId"] for row in data["followUps"]) == sorted(ids[4:])
+
+
+def stuck(flow, when):
+    return [(row["prospectId"], row["hold"]) for row in queue(flow, when)["toResearch"]]
+
+
+def test_a_hold_after_an_event_is_offered_until_a_later_dossier():
+    flow = begun()
+    assert queue(flow)["toResearch"] == []
+    fail_second(flow)
+    data = queue(flow)
+    assert stuck(flow, DUE) == [(flow.buyer, "failed_attempt")]
+    assert choose_lane(summarize(data)) is Lane.RESEARCH
+    assert data["deferred"]["followUp"]["counts"] == {"failed_attempt": 1}
+    # Time alone lifts nothing.
+    assert stuck(flow, "2027-05-05 10:00") == [(flow.buyer, "failed_attempt")]
+    study(flow, flow.buyer, LATER)
+    data = queue(flow, LATER)
+    assert data["toResearch"] == []
+    assert [row["prospectId"] for row in data["followUps"]] == [flow.buyer]
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"), [({"timing": "later"}, "timing"), ({"access": "generic"}, "contact")]
+)
+def test_a_held_dossier_is_offered_only_once_it_has_expired(changes, reason):
+    flow = begun()
+    study(flow, flow.buyer, DUE, **changes)
+    assert queue(flow)["deferred"]["followUp"]["counts"] == {reason: 1}
+    assert stuck(flow, DUE) == []
+    expired = local(DUE) + RULES.dossier.max_age
+    while not RULES.profile.calendar.in_send_window(expired):
+        expired += timedelta(days=1)
+    when = expired.isoformat()
+    assert stuck(flow, when) == [(flow.buyer, reason)]
+    study(flow, flow.buyer, when, **changes)
+    flow.sync(when)
+    assert stuck(flow, when) == [] and queue(flow, when)["followUps"] == []
+    study(flow, flow.buyer, when)
+    assert queue(flow, when)["followUps"]
+
+
+@pytest.mark.parametrize("closed", ["opt_out", "refusal", "bounce", "reply", "parked"])
+def test_a_hold_is_not_offered_when_something_else_stops_the_prospect(closed):
+    flow = begun()
+    fail_second(flow)
+    assert stuck(flow, DUE)
+    if closed == "parked":
+        flow.run("park", dict(prospectId=flow.buyer, reason="Closed", until="2027-03-01"), DUE)
+    elif closed == "bounce":
+        ingest(
+            flow,
+            "bounce",
+            "mailer-daemon@acme.example",
+            subject="Undelivered Mail Returned to Sender",
+            body=f"550 5.1.1 {BUYER} user unknown",
+            deliveryStatus=[{"recipient": BUYER, "status": "5.1.1"}],
+        )
+    else:
+        bodies = dict(
+            opt_out="unsubscribe", refusal="Grazie, non siamo interessati.", reply="Can we talk?"
+        )
+        assert ingest(flow, "answer", body=bodies[closed])["category"] == closed
+    assert stuck(flow, LATER) == []
+
+
+def test_holds_leave_room_for_new_research():
+    flow = Flow()
+    held = [flow.prospect(f"b{n}@company{n}.example") for n in range(12)]
+    for n, pid in enumerate(held):
+        when = (local(START) + timedelta(minutes=20 * n)).isoformat()
+        flow.send(f"o{n}", pid, f"b{n}@company{n}.example", 1, when)
+        study(flow, pid, when, access="generic")
+    new = [flow.prospect(f"new{n}@fresh{n}.example") for n in range(12)]
+    when = local("2027-02-02 10:00") + RULES.dossier.max_age
+    while not RULES.profile.calendar.in_send_window(when):
+        when += timedelta(days=1)
+    rows = queue(flow, when.isoformat())["toResearch"]
+    assert len(rows) == 20
+    assert [("hold" in row) for row in rows] == [True] * 10 + [False] * 10
+    assert {row["prospectId"] for row in rows} <= {*held, *new}
+
+
+def test_a_later_dossier_lifts_a_hold_from_mail_dated_ahead():
+    flow = answered_automatically(threadId=THREAD, at="2030-01-01T10:00:00+00:00")
+    assert stuck(flow, LATER) == [(flow.buyer, "auto_reply")]
+    study(flow, flow.buyer, LATER)
+    assert stuck(flow, LATER) == []
+    assert [row["prospectId"] for row in queue(flow, LATER)["followUps"]] == [flow.buyer]

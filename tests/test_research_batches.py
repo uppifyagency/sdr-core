@@ -5,10 +5,12 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+from samples import research
 from test_delivery_cycle import setup
 from test_prospect_source import admit, candidate, execute, request
+from test_qualification import LATER, begun, fail_second
 from test_quota import publish, sample
-from test_sequence import local
+from test_sequence import CHOICES, local
 
 from sdr_core.adapters.prospect_source import SourceState, SourceStatus, stage
 from sdr_core.adapters.runtime import FakeRuntime, RunResult
@@ -233,3 +235,30 @@ def test_estimate_and_stale_heartbeat_cannot_authorize(host, tmp_path):
     (tmp_path / "heartbeat.json").write_text(json.dumps({"outcome": {"quota": sample(now=NOW)}}))
     assert host.cycle(runtime).status == "blocked"
     assert not runtime.calls and not host.store.read().crm.prospects[pid].segment
+
+
+def test_a_held_follow_up_is_studied_and_goes_on(tmp_path):
+    flow = begun()
+    fail_second(flow)
+    now = local(LATER)
+    service, _ = setup(tmp_path, now=now)
+    for revision, entry in enumerate(flow.ledger.values()):
+        service.store.execute(revision, entry.command)
+    (tmp_path / "active").touch()
+    (tmp_path / "quota.json").write_text('{"enabled":true}')
+    publish(tmp_path, sample(now=now))
+    dossier = dict(research=encode(research()), choices=CHOICES)
+    runtime = answer({flow.buyer: {"type": "record_dossier", "payload": dossier}})
+    assert host_queue(service)["followUps"] == []
+    assert service.cycle(runtime).status == "completed"
+    ((prompt, *_),) = runtime.calls
+    (row,) = json.loads(prompt.splitlines()[-1])["rows"]
+    assert row["prospectId"] == flow.buyer and row["hold"] == "failed_attempt"
+    assert "@" not in prompt
+    view = host_queue(service)
+    assert view["toResearch"] == []
+    assert [r["prospectId"] for r in view["followUps"]] == [flow.buyer]
+
+
+def host_queue(service):
+    return service._lane_queue(service.checked(), service.clock()).as_json()

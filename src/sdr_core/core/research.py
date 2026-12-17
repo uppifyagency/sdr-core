@@ -66,6 +66,7 @@ class Hold(StrEnum):
     REQUALIFY = "requalify"
     FAILED_ATTEMPT = "failed_attempt"
     AUTO_REPLY = "auto_reply"
+    EXPERIMENT = "experiment"
 
 
 Levels = Mapping[str, tuple[str, ...]]  # axis -> levels
@@ -461,6 +462,16 @@ def follow_up(policy: DossierPolicy, prospect: Prospect) -> FollowUp:
     if _off(rule.require, dossier.choices, inside=False):
         return FollowUp.CONTACT
     return FollowUp.CONTINUE
+
+
+def lifts_hold(policy: DossierPolicy, dossier: Dossier | None, reason: StrEnum, now: datetime):
+    """Whether new research can lift this hold today.
+
+    A hold after an event waits for any later dossier. A hold judged from the dossier itself
+    waits until that dossier is missing or expired, or the same study would repeat every day.
+    """
+    after_event = reason in (Hold.FAILED_ATTEMPT, Hold.AUTO_REPLY)
+    return after_event or _research_needed(policy, dossier, now) is not None
 
 
 def to_research(policy: DossierPolicy, crm: CrmState, now: datetime) -> tuple[ProspectId, ...]:

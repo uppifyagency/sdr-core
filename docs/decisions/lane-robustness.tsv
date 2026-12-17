@@ -1,0 +1,9 @@
+decision	why	evidence	result
+Offer held follow-ups in toResearch	A later dossier lifted the hold, but nothing asked for one	test_a_hold_after_an_event_is_offered_until_a_later_dossier, test_a_held_follow_up_is_studied_and_goes_on	The research lane gives them a new check. No hold falls by time alone
+Offer review, timing and contact only with a missing or expired dossier	The dossier itself is the reason, so the same study would repeat every day	test_a_held_dossier_is_offered_only_once_it_has_expired	Same age rule as first contacts
+Held rows take at most half of the list and ignore segment quotas	A closed segment must not hide a started sequence, and new accounts must advance	test_holds_leave_room_for_new_research	The research limit is unchanged
+Keep requalify out of toResearch	An earlier decision leaves that parking to an operator	test_counts_are_never_truncated_and_the_sample_moves_each_day	Open limit. It stays visible in deferred
+Compare the review of an automatic reply with the scan time alone	The scan time is our own clock	test_a_later_dossier_lifts_a_hold_from_mail_dated_ahead	The review must still follow the scan. Legacy records without it use the mail date
+Hold one prospect when its assigned variant is unknown	An inconsistent state file stopped the whole queue	test_an_assignment_to_an_unknown_variant_holds_only_its_prospect	Listed as experiment in deferred.firstContact. Commands cannot produce this state
+Replies lane takes the first row with a ready draft	A row that waits for an operator came first	test_reply_lane_sends_the_ready_answer_behind_one_without_a_draft	Without any ready draft the lane still asks for an operator
+Handle mail dates near the calendar limits	One conversion rule for every mail date	test_mail_dates_near_the_calendar_limits_are_handled, test_instants_near_the_calendar_limits_have_a_day	profile/calendar.py uses the nearest limit. Stored messages keep their own date

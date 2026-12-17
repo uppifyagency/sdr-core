@@ -180,10 +180,9 @@ def _history(crm, rules, owners, now):
             continue
         if len(rules.profile.sequence.step_days) < 2:
             continue
-        due = rules.profile.calendar.local_date(msg.at) + timedelta(
-            days=rules.profile.sequence.step_days[1]
-        )
-        if due > day:
+        sent = rules.profile.calendar.local_date(msg.at)
+        wait = timedelta(days=rules.profile.sequence.step_days[1])
+        if sent > day - wait:
             continue
         try:
             activity.check_target(crm, rules, owners, pid, msg.to[0], now)
@@ -191,7 +190,7 @@ def _history(crm, rules, owners, now):
             continue
         if work.requalify_pending(crm, pid):
             continue
-        rows.append(dict(prospectId=pid, messageId=msg.id, due=due))
+        rows.append(dict(prospectId=pid, messageId=msg.id, due=sent + wait))
     return sorted(rows, key=lambda row: (row["due"], row["messageId"]))
 
 
@@ -241,6 +240,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         deferred[kind][reason.value].append(pid)
 
     follows = []
+    held_rows = {}
     for to, view in sequence.sequences(crm).items():
         pid = view.prospect_id
         if (
@@ -263,6 +263,11 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             activity.check_step(crm, rules, owners, pid, to, view.next_step, now)
         except activity.StepDeferred as waiting:
             defer("followUp", waiting.reason, pid)
+            p = crm.prospects[pid]
+            if research.lifts_hold(rules.dossier, p.dossier, waiting.reason, now):
+                row = dict(prospectId=pid, email=to, name=p.name, segment=p.segment)
+                row |= dict(website=p.website, country=p.country, hold=waiting.reason)
+                held_rows.setdefault(pid, (view.next_due, row))
             continue
         except CommandRejected:
             continue
@@ -373,6 +378,11 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         if decision.reason:
             defer("firstContact", decision.outcome, pid)
         else:
+            try:
+                arms = experiments.arms_of(running, p)
+            except CommandRejected:
+                defer("firstContact", research.Hold.EXPERIMENT, pid)
+                continue
             score = research.score(rules.dossier, rules.registry, p, p.dossier)
             facts = p.dossier.research
             ready[p.segment].append(
@@ -383,7 +393,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
                     notes=facts.notes,
                     persona=facts.persona,
                     language=facts.language,
-                    arms=experiments.arms_of(running, p),
+                    arms=arms,
                     preparedId=prepared.get((pid, to, SequenceStep(1))),
                 )
             )
@@ -430,7 +440,11 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     research_limit = (
         min(20, 60 - studied) if window and sum(counts.values()) < remaining + cap else 0
     )
-    todo = _rotate(research_rows, rules.registry, counts, cap, research_limit, lambda _: True)
+    # Held follow-ups take at most half, whatever their segment, so new accounts still advance.
+    held_first = sorted(held_rows.values(), key=lambda item: (item[0], item[1]["prospectId"]))
+    todo = [row for _, row in held_first[: max(0, research_limit + 1) // 2]]
+    new_rows = research_limit - len(todo)
+    todo += _rotate(research_rows, rules.registry, counts, cap, new_rows, lambda _: True)
     review_slots = 0
     if policy_evidence and window:
         remaining_reviews = policy_evidence.reviews_per_day - evidence.reviews_today(

@@ -5,16 +5,20 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+from samples import research
 from test_delivery_cycle import setup
 from test_prospect_source import admit, candidate, execute, request
+from test_qualification import AUTO, LATER, begun, fail_second, rules
 from test_quota import publish, sample
-from test_sequence import local
+from test_sequence import BUYER, CHOICES, local
 
 from sdr_core.adapters.prospect_source import SourceState, SourceStatus, stage
 from sdr_core.adapters.runtime import FakeRuntime, RunResult
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command, rebuild
 from sdr_core.core.model import CommandRejected
+from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.delivery import cycle
 from sdr_core.lanes.batches import Category, assign
 from sdr_core.lanes.queue import PendingReply, ReplyState, Snapshot
 
@@ -233,3 +237,79 @@ def test_estimate_and_stale_heartbeat_cannot_authorize(host, tmp_path):
     (tmp_path / "heartbeat.json").write_text(json.dumps({"outcome": {"quota": sample(now=NOW)}}))
     assert host.cycle(runtime).status == "blocked"
     assert not runtime.calls and not host.store.read().crm.prospects[pid].segment
+
+
+def held_host(tmp_path, profile=None):
+    flow = begun(profile)
+    fail_second(flow)
+    now = local(LATER)
+    service, _ = setup(tmp_path, now=now)
+    service.rules = profile or service.rules
+    for revision, entry in enumerate(flow.ledger.values()):
+        service.store.execute(revision, entry.command)
+    (tmp_path / "active").touch()
+    (tmp_path / "quota.json").write_text('{"enabled":true}')
+    publish(tmp_path, sample(now=now))
+    dossier = dict(research=encode(research()), choices=CHOICES)
+    return flow, service, answer({flow.buyer: {"type": "record_dossier", "payload": dossier}})
+
+
+def test_a_held_follow_up_is_studied_and_goes_on(tmp_path):
+    flow, service, runtime = held_host(tmp_path)
+    assert host_queue(service)["followUps"] == []
+    assert service.cycle(runtime).status == "completed"
+    ((prompt, *_),) = runtime.calls
+    (row,) = json.loads(prompt.splitlines()[-1])["rows"]
+    assert row["prospectId"] == flow.buyer and row["hold"] == "failed_attempt"
+    assert "@" not in prompt and "Always answer a row with hold" in prompt
+    view = host_queue(service)
+    assert view["toResearch"] == []
+    assert [r["prospectId"] for r in view["followUps"]] == [flow.buyer]
+
+
+@pytest.mark.parametrize("found", ["before", "after the first read", "during"])
+def test_mail_found_during_the_study_keeps_its_hold(tmp_path, monkeypatch, found):
+    both = rules(lambda d: d["follow_up"].update(hold_after=["failed_attempt", "auto_reply"]))
+    monkeypatch.setattr(OperationsProfile, "load", lambda *_: both)
+    flow, service, runtime = held_host(tmp_path, both)
+    start, model, study = service.clock(), runtime.run, cycle.research.run
+
+    def away(at):
+        mailboxes = both.profile.mailboxes
+        mail = dict(id="away", direction="inbound", sender=BUYER, to=[mailboxes.send])
+        mail |= dict(subject="Automatic reply", body="Pat no longer works here.", headers=AUTO)
+        execute(service.store, "ingest_message", at, at=at.isoformat(), **mail)
+
+    def begin(*args):
+        read = service.checked
+
+        def first_read():
+            snap = read()
+            service.checked = read
+            away(start)
+            service.clock = lambda: start + timedelta(seconds=1)
+            return snap
+
+        if found == "after the first read":
+            service.checked = first_read
+        return study(*args)
+
+    def run(*args):
+        if found == "during":
+            away(start + timedelta(seconds=10))
+        service.clock = lambda: start + timedelta(seconds=20)
+        return model(*args)
+
+    if found == "before":
+        away(start - timedelta(seconds=10))
+    monkeypatch.setattr(cycle.research, "run", begin)
+    runtime.run = run
+    assert service.cycle(runtime).status == "completed"
+    view = host_queue(service)
+    held = found != "before"
+    assert [r["prospectId"] for r in view["followUps"]] == ([] if held else [flow.buyer])
+    assert [r["hold"] for r in view["toResearch"]] == (["auto_reply"] if held else [])
+
+
+def host_queue(service):
+    return service._lane_queue(service.checked(), service.clock()).as_json()

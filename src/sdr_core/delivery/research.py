@@ -48,7 +48,9 @@ FORMATS = {
 }
 
 
-def _prompt(snap: Snapshot, batch: Assignment, item: checkpoint.Checkpoint | None) -> str:
+def _prompt(
+    snap: Snapshot, queue: DailyQueue, batch: Assignment, item: checkpoint.Checkpoint | None
+) -> str:
     rules = snap.crm.operations
     category = batch.category
     context = {"excluded": rules.profile.screening.excluded_companies}
@@ -58,6 +60,7 @@ def _prompt(snap: Snapshot, batch: Assignment, item: checkpoint.Checkpoint | Non
         segments = [item.lot.request.segment]
     else:
         rows = []
+        holds = {r["prospectId"]: r.get("hold") for r in queue.details["toResearch"]}
         for pid in batch.ids:
             p = snap.crm.prospects[pid]
             row = dict(
@@ -68,6 +71,8 @@ def _prompt(snap: Snapshot, batch: Assignment, item: checkpoint.Checkpoint | Non
                 country=p.country,
                 segment=p.segment,
             )
+            if category == Category.RESEARCH and holds.get(pid):
+                row.update(hold=holds[pid])
             if category == Category.REVIEW:
                 row.update(
                     dossierAt=p.dossier.at,
@@ -99,6 +104,8 @@ def _prompt(snap: Snapshot, batch: Assignment, item: checkpoint.Checkpoint | Non
         )
         if "park" in ACTIONS[category]:
             guide += "To park supply only a verified reason in reason. "
+        if any(row.get("hold") for row in context["rows"]):
+            guide += "Always answer a row with hold. Park it if you cannot confirm. "
     return (
         guide
         + "\n"
@@ -151,8 +158,8 @@ def run(
     blocked = RunResult(0, "BLOCKED: no permitted research action")
     store = host.store
     active = store.directory / "active"
+    start = host.clock()  # Before the read: a scan that begins in between is dated later.
     initial = host.checked()
-    start = host.clock()
     queue = host._lane_queue(initial, start)
     limit = size(quota)
     if not limit or not _allowed(queue) or not active.is_file():
@@ -187,7 +194,8 @@ def run(
             return RunResult(0) if search(store, queue, current) else blocked
         answers = {}
         if batch.ids:
-            result = runtime.run(_prompt(initial, batch, item), workdir, timeout(quota), None)
+            prompt = _prompt(initial, queue, batch, item)
+            result = runtime.run(prompt, workdir, timeout(quota), None)
             calls.append(result)
             if result.returncode or result.blocked:
                 return result
@@ -208,8 +216,10 @@ def run(
                     r["prospectId"] == pid for r in view.details[batch.category]
                 ):
                     continue  # This company changed or wrote to us. The others still count.
+                # A dossier is as old as its study: mail found meanwhile still needs a new one.
+                at = start if command.type == "record_dossier" else now
                 store.execute(
-                    snap.revision, Command(command.command_id, command.type, now, command.payload)
+                    snap.revision, Command(command.command_id, command.type, at, command.payload)
                 )
                 saved = True
             if not saved:

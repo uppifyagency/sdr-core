@@ -251,9 +251,16 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    Review suppressions before answering.
    `deferred` lists prospects that wait for a review instead of a date. Its counts per
    reason are complete, its sample is capped and moves each day, and it never creates
-   lane work. First contacts wait as `excluded`, `research`, `monitor` or `requalify`.
+   lane work. First contacts wait as `excluded`, `research`, `monitor`, `requalify` or
+   `experiment`. The last one means that a running experiment assigns them a variant it
+   does not define. Declare a new experiment on that dimension to assign them again.
    Follow-ups wait as `review`, `timing`, `contact`, `requalify`, `failed_attempt` or
    `auto_reply`. A complete dossier recorded after the event lifts the last three.
+   `toResearch` also offers held follow-ups, with the reason in `hold`, so a new check can
+   lift the hold. `failed_attempt` and `auto_reply` are offered as soon as the list has room.
+   `review`, `timing` and `contact` are offered when the dossier is missing or expired. They
+   take at most half of the list, rounded up. A dossier from the research lane has the time
+   when its study began, so mail found during the study still needs a new check. Nothing is lifted by time alone, and `requalify` is not offered there.
    Replies are never deferred. `historicalFollowUps` is internal review only. A trusted operator may adopt a verified
    earlier outbound with `resume_history` using prospectId, messageId and outreachId.
 3. For each write use `Store.execute(snapshot.revision, command)`, then read a fresh snapshot.
@@ -350,7 +357,7 @@ command ID and time. Only these actions are available.
 | Queue | Actions |
 | --- | --- |
 | toReview | review_dossier with the current version and dossier time |
-| toResearch | record_dossier or park with a reason |
+| toResearch, including held follow-ups with `hold` | record_dossier or park with a reason |
 | toClassify | classify_prospect with an open segment and evidence, or park with a reason |
 
 Classification covers unsegmented source records in a country served by an open

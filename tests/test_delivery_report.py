@@ -1,6 +1,6 @@
 """The daily report uses the host clock, journal and Sent folder without a model."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -292,4 +292,26 @@ def test_window_expires_during_search(setup, monkeypatch):
     host.clock = lambda: NOW
     monkeypatch.setattr(host.mail, "fetch", fetch)
     run_report(host)
+    assert len(box.sent) == 1
+
+
+@pytest.mark.parametrize("date", [datetime.min, datetime.max])
+def test_report_of_a_day_with_mail_dated_near_the_calendar_limits(setup, date):
+    host, box, path = setup
+    zone = timezone(timedelta(hours=14 if date.year == 1 else -12))
+    box.deliver(
+        SENDER,
+        "INBOX",
+        message_id="<limit@nobody.example>",
+        sender=("promo@nobody.example",),
+        to=(SENDER,),
+        date=date.replace(tzinfo=zone),
+        subject="Hello",
+        body="Hello",
+    )
+    host.sync()
+    assert len(host.checked().crm.messages) == 1
+    cycle(host)
+    assert path.exists() and [m.subject for m in box.sent] == [SUBJECT]
+    cycle(host)
     assert len(box.sent) == 1

@@ -1,11 +1,24 @@
 """The business calendar: which days are workdays and when mail may go out. Pure, no I/O."""
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import MAXYEAR, UTC, date, datetime, time, timedelta, tzinfo
 from functools import cache
 from zoneinfo import ZoneInfo
 
 from sdr_core.profile.holidays import NATIONAL_SETS
+
+
+def _convert(instant: datetime, zone: tzinfo) -> datetime:
+    """Convert to a zone. An instant outside the calendar there becomes its nearest limit."""
+    try:
+        return instant.astimezone(zone)
+    except OverflowError:
+        edge = datetime.min if instant.year == 1 else datetime.max
+        return edge.replace(tzinfo=zone)
+
+
+def utc(instant: datetime) -> datetime:
+    return _convert(instant, UTC)
 
 
 @dataclass(frozen=True)
@@ -24,7 +37,8 @@ def _holidays(
     # An observed holiday can move across New Year (US: Saturday 1 Jan is observed on
     # Friday 31 Dec), so next year's rules are resolved too and filtered by year.
     rules = [rule for name in national for rule in NATIONAL_SETS[name]]
-    national_days = {rule.on(y) for rule in rules for y in (year, year + 1)}
+    years = (year, min(year + 1, MAXYEAR))
+    national_days = {rule.on(y) for rule in rules for y in years}
     return frozenset(
         {day for day in national_days if day is not None and day.year == year}
         | {date(year, month, day) for month, day in closures_yearly}
@@ -48,10 +62,13 @@ class BusinessCalendar:
         return day.weekday() in self.workdays and day not in self.holidays(day.year)
 
     def add_workdays(self, day: date, count: int) -> date:
-        """Step forward one day at a time, counting workdays only; `day` itself need not be one."""
+        """Step forward one day at a time, counting workdays only; `day` itself need not be one.
+
+        The last date of the calendar ends the count.
+        """
         if count < 0:
             raise ValueError("count must be >= 0")
-        while count > 0:
+        while count > 0 and day < date.max:
             day += timedelta(days=1)
             if self.is_workday(day):
                 count -= 1
@@ -75,19 +92,19 @@ class BusinessCalendar:
         """
         first, last = self._local(start), self._local(end)
         # Compare instants in UTC: two local times in one zone compare as wall clock time.
-        begin, finish = start.astimezone(UTC), end.astimezone(UTC)
+        begin, finish = utc(start), utc(end)
         if finish < begin:
             raise ValueError("end precedes start")
         total = timedelta()
         for offset in range((last.date() - first.date()).days + 1):
             day = first.date() + timedelta(days=offset)
             if self.is_workday(day):
-                opening = datetime.combine(day, self.window.start, self.tz).astimezone(UTC)
-                closing = datetime.combine(day, self.window.end, self.tz).astimezone(UTC)
+                opening = utc(datetime.combine(day, self.window.start, self.tz))
+                closing = utc(datetime.combine(day, self.window.end, self.tz))
                 total += max(min(finish, closing) - max(begin, opening), timedelta())
         return total.total_seconds() / 60
 
     def _local(self, instant: datetime) -> datetime:
         if instant.tzinfo is None:
             raise ValueError("instant must be timezone-aware")
-        return instant.astimezone(self.tz)
+        return _convert(instant, self.tz)

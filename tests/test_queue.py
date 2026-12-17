@@ -301,3 +301,32 @@ def test_old_preparation_must_be_reviewed_even_if_dossier_is_fresh():
     assert snapshot(flow, later).as_json()["newContacts"][0]["preparedId"] is None
     with pytest.raises(CommandRejected, match="expired"):
         flow.reserve("draft", later)
+
+
+def test_an_assignment_to_an_unknown_variant_holds_only_its_prospect():
+    flow = Flow()
+    pid, other = flow.prospect(BUYER), flow.prospect("staff@other.example")
+    flow.research(pid, START)
+    flow.research(other, START)
+    spec = dict(
+        id="open",
+        dimension="opening",
+        variants=[
+            dict(label="fact", rule="Open on a dated fact"),
+            dict(label="ask", rule="Ask a short question first"),
+        ],
+        eligible=[pid, other],
+    )
+    flow.run("declare_experiment", spec, START)
+    flow.sync(START)
+    (item,) = flow.crm.experiments
+    broken = replace(item.assignments[pid], label="removed")
+    item = replace(item, assignments={**item.assignments, pid: broken})
+    flow.crm = replace(flow.crm, experiments=(item,))
+    data = snapshot(flow, START).as_json()
+    assert [row["prospectId"] for row in data["newContacts"]] == [other]
+    assert data["deferred"]["firstContact"]["counts"] == {"experiment": 1}
+    # A new experiment on the same dimension assigns the prospect again.
+    flow.run("declare_experiment", spec | dict(id="again"), START)
+    rows = snapshot(flow, START).as_json()["newContacts"]
+    assert {row["prospectId"] for row in rows} == {pid, other}

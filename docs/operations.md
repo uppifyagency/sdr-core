@@ -230,8 +230,10 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    the next lane with work runs. `prepare_step` and `reserve` refuse every step, to any
    contact, for a prospect with an open message or an answer without a confirmed result.
    An open message without a link holds the prospect with the sender's address. It also
-   holds prospects already contacted at the sender's company, matched by website or by a
-   mail domain that only one prospect uses. List webmail domains in `caps.shared_domains`.
+   holds prospects already contacted at the sender's company. A website counts for all of
+   them when they also have a mailbox on it. Any other website or mail domain counts only
+   if a single contacted prospect uses it. List webmail and shared website platforms in
+   `caps.shared_domains`, so their mail holds nobody by domain.
    `resolve_non_commercial` releases mail under review and unlinked replies.
    Review suppressions before answering.
    `deferred` lists prospects that wait for a review instead of a date. Its counts per

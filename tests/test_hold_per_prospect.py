@@ -141,6 +141,100 @@ def test_webmail_domain_is_not_a_company(listed):
     assert {row["prospectId"] for row in rows} == prospects
 
 
+def website(flow, pid, email, site):
+    flow.run(
+        "edit_prospect",
+        dict(
+            prospectId=pid,
+            name="Acme",
+            country="IT",
+            segment="restaurants",
+            website=site,
+            contacts=[{"email": email}],
+        ),
+        START,
+    )
+
+
+@pytest.mark.parametrize("listed", [(), ("webmail.test",), ("webmail.test", "pages.example")])
+def test_platform_mail_holds_nobody(listed):
+    policy = replace(POLICY, shared_domains=listed)
+    flow = Flow(policy)
+    prospects = set()
+    for name in "ab":
+        email = f"{name}@webmail.test"
+        pid = flow.prospect(email)
+        website(flow, pid, email, f"https://www.pages.example/{name}")
+        flow.send(f"to-{name}", pid, email, 1, START)
+        prospects.add(pid)
+    writes(flow, "no-reply@mail.pages.example")
+    flow.sync(DUE)
+    rows = build_queue(flow.crm, rules_for(policy), local(DUE)).as_json()["followUps"]
+    assert {row["prospectId"] for row in rows} == prospects
+
+
+@pytest.mark.parametrize(
+    ("email", "site"),
+    [("info@acme-group.test", "https://www.acme.test"), ("info@events.acme.test", None)],
+)
+def test_company_is_matched_by_any_website_and_by_a_parent_domain(email, site):
+    flow = Flow()
+    pid = flow.prospect(email)
+    website(flow, pid, email, site)
+    flow.send("first", pid, email, 1, START)
+    flow.sync(DUE)
+    assert offered(flow) == {pid}
+    writes(flow, "chef@acme.test")
+    assert not offered(flow)
+    with pytest.raises(CommandRejected, match="waits for our reply"):
+        flow.prepare("second", pid, email, 2, DUE)
+
+
+def test_venues_that_share_a_company_website_are_all_held():
+    flow = Flow()
+    for email in (BUYER, SECOND):
+        pid = flow.prospect(email)
+        website(flow, pid, email, "https://acme.example")
+        flow.send(f"to-{email}", pid, email, 1, START)
+    flow.sync(DUE)
+    assert len(offered(flow)) == 2
+    writes(flow, COLLEAGUE)
+    assert not offered(flow)
+
+
+def test_new_prospect_on_the_domain_does_not_release_the_hold():
+    flow = two_due()
+    flow.prepare("second", flow.buyer, BUYER, 2, DUE)
+    flow.sync(DUE)
+    writes(flow, COLLEAGUE)
+    flow.prospect("hotel@acme.example", DUE)
+    assert flow.buyer not in offered(flow)
+    with pytest.raises(CommandRejected, match="waits for our reply"):
+        flow.reserve("second", DUE)
+
+
+def test_company_mail_holds_despite_a_wrong_date():
+    flow = two_due()
+    early = (local(START) - timedelta(minutes=1)).isoformat()
+    writes(flow, COLLEAGUE, at=early)
+    flow.sync(DUE)
+    assert offered(flow) == {flow.other}
+
+
+def test_waiting_prospect_is_not_a_historical_follow_up():
+    flow = Flow()
+    flow.buyer = flow.prospect(BUYER)
+    contacts(flow, BUYER, SECOND)
+    ingest(
+        flow, "old", AGENT, when=START, direction="outbound", to=[BUYER],
+        threadId="TH", inReplyTo=None,
+    )  # fmt: skip
+    flow.sync(DUE)
+    assert snapshot(flow, DUE).as_json()["historicalFollowUps"]
+    writes(flow, SECOND)
+    assert not snapshot(flow, DUE).as_json()["historicalFollowUps"]
+
+
 def test_never_contacted_prospect_is_held_by_its_own_address_not_by_its_domain():
     for sender, held in ((BUYER, True), (COLLEAGUE, False)):
         flow = Flow()

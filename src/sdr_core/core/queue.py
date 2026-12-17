@@ -176,7 +176,9 @@ def _history(crm, rules, owners, now):
         ):
             continue
         pid = msg.prospect_ids[0]
-        if pid in recorded or pid in crm.deals or len(rules.profile.sequence.step_days) < 2:
+        if pid in recorded or pid in owners.waiting or pid in crm.deals:
+            continue
+        if len(rules.profile.sequence.step_days) < 2:
             continue
         due = rules.profile.calendar.local_date(msg.at) + timedelta(
             days=rules.profile.sequence.step_days[1]

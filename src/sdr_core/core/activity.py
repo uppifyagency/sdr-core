@@ -106,33 +106,55 @@ def _holds(crm: CrmState, rules: OperationsProfile) -> Mapping[MessageId, tuple[
             holds[msg.id] = pids
     if not unlinked:
         return holds
-    providers = frozenset(rules.profile.caps.shared_domains)
+    shared = frozenset(rules.profile.caps.shared_domains)
+    by_mailbox = defaultdict(set)
+    for prospect in crm.prospects.values():
+        for contact in prospect.contacts:
+            by_mailbox[suppression._mailbox(contact.email)].add(prospect.id)
+    contacted, confirmed, possible = _companies(crm, shared)
+    for msg in unlinked:
+        # The sender writes the mail date, so arrival decides what came after our send.
+        arrived = msg.received_at or msg.at
+        hosts = list(owner._hosts(msg.sender))
+        pids = set(by_mailbox.get(suppression._mailbox(msg.sender), ()))
+        if shared.isdisjoint(hosts):
+            keys = [*(("at", h) for h in hosts), ("under", hosts[0])] if hosts else []
+            sure, maybe = (
+                {p for key in keys for p in names.get(key, ()) if contacted[p] < arrived}
+                for names in (confirmed, possible)
+            )
+            # Several contacted prospects on one name suggest an unlisted shared platform.
+            pids |= sure | (maybe if len(maybe) == 1 else set())
+        if pids:
+            holds[msg.id] = tuple(sorted(pids))
+    return holds
+
+
+def _companies(crm: CrmState, shared: frozenset[str]):
+    """First contact times, and contacted prospects by website and mail domain.
+
+    A website is confirmed when a contact has a mailbox on it. Every other name may belong
+    to a platform. Names match a sender on the same domain, below it or above it.
+    """
     contacted: dict[ProspectId, datetime] = {}
     for item in crm.outbox.values():
         if item.receipt:
             at = item.receipt.accepted_at
             contacted[item.prospect_id] = min(at, contacted.get(item.prospect_id, at))
-    by_mailbox, by_site, by_domain = defaultdict(set), defaultdict(set), defaultdict(set)
-    for prospect in crm.prospects.values():
-        for contact in prospect.contacts:
-            by_mailbox[suppression._mailbox(contact.email)].add(prospect.id)
-            by_domain[contact.email.rsplit("@", 1)[1]].add(prospect.id)
-        if host := owner._company_host(prospect, frozenset(), providers):
-            by_site[host].add(prospect.id)
-    for msg in unlinked:
-        company = set()
-        for host in owner._hosts(msg.sender):
-            if host in providers:
-                break
-            company |= by_site.get(host, set())
-            # Several prospects on one mail domain suggest an unlisted mail provider.
-            if len(by_domain.get(host, ())) == 1:
-                company |= by_domain[host]
-        pids = {p for p in company if p in contacted and contacted[p] < msg.at}
-        pids |= by_mailbox.get(suppression._mailbox(msg.sender), set())
-        if pids:
-            holds[msg.id] = tuple(sorted(pids))
-    return holds
+    confirmed, possible = defaultdict(set), defaultdict(set)
+    for pid in contacted:
+        prospect = crm.prospects[pid]
+        site = owner._site_host(prospect)
+        own = any(site in owner._hosts(c.email) for c in prospect.contacts)
+        for name in {site, *(c.email.rsplit("@", 1)[1] for c in prospect.contacts)} - {None}:
+            hosts = list(owner._hosts("@" + name))
+            if not shared.isdisjoint(hosts):
+                continue
+            names = confirmed if own and name == site else possible
+            names["at", name].add(pid)
+            for parent in hosts[1:]:
+                names["under", parent].add(pid)
+    return contacted, confirmed, possible
 
 
 def _event(crm: CrmState, msg: Message) -> CrmState:

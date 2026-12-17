@@ -1,6 +1,7 @@
 decision	why	evidence	result
 An open reply holds only its prospect	One open reply stopped every send and all research	tests/test_hold_per_prospect.py, test_stalled_replies_let_the_next_lane_with_work_run	choose_lane no longer vetoes outreach. This replaces the vetoes noted in pr9.tsv and port-research-batches.tsv
 One criterion for the queue and the engine	A step prepared before the message must not leave	activity._holds, OwnerIndex.waiting, check_step used by prepare and reserve	Covers linked mail under review, possible replies and answers in flight or unknown
-Match unlinked mail by website or by a mail domain of one prospect	An unlisted webmail domain must not hold many prospects	test_webmail_domain_is_not_a_company	Only prospects already contacted are matched by company
+Match unlinked mail by a website with its own mailbox, or by a name one contacted prospect uses	An unlisted webmail domain or website platform must not hold many prospects	test_webmail_domain_is_not_a_company, test_platform_mail_holds_nobody	Prospects contacted after the message do not count, so adding one never releases a hold
+Compare our first send with the arrival time	The sender writes the mail date and it can be wrong	test_company_mail_holds_despite_a_wrong_date	received_at, or the mail date when it is missing
 Allow resolve_non_commercial on an unlinked reply	Without it the hold had no release	test_unlinked_reply_can_be_dismissed_but_a_linked_one_cannot	Linked replies still need an answer
 Dispatch checks the lane's own work	A stalled reply selected outreach, then dispatch refused it	test_stalled_reply_lets_the_next_lane_dispatch	has_work replaces a second choose_lane

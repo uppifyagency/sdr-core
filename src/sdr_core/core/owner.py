@@ -30,10 +30,7 @@ def _hosts(address: str):
         yield ".".join(labels[start:])
 
 
-def _company_host(
-    prospect: Prospect, shared_hosts: frozenset[str], mailbox_providers: frozenset[str]
-) -> str | None:
-    """Use only a company website, never a shared platform or an inferred email domain."""
+def _site_host(prospect: Prospect) -> str | None:
     site = (prospect.website or "").strip()
     try:
         url = urlsplit(site if "://" in site else "//" + site)
@@ -42,15 +39,24 @@ def _company_host(
         return None
     if "." not in host or url.username or url.scheme not in ("", "http", "https"):
         return None
-    if any(h in shared_hosts or h in mailbox_providers for h in _hosts("@" + host)):
-        return None
     try:
         ip_address(host)
     except ValueError:
-        if any(host in _hosts(c.email) for c in prospect.contacts) or all(
-            c.email.rsplit("@", 1)[1] in mailbox_providers for c in prospect.contacts
-        ):
-            return host
+        return host
+    return None
+
+
+def _company_host(
+    prospect: Prospect, shared_hosts: frozenset[str], mailbox_providers: frozenset[str]
+) -> str | None:
+    """Use only a company website, never a shared platform or an inferred email domain."""
+    host = _site_host(prospect)
+    if not host or any(h in shared_hosts or h in mailbox_providers for h in _hosts("@" + host)):
+        return None
+    if any(host in _hosts(c.email) for c in prospect.contacts) or all(
+        c.email.rsplit("@", 1)[1] in mailbox_providers for c in prospect.contacts
+    ):
+        return host
     return None
 
 

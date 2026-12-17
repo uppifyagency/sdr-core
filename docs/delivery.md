@@ -147,8 +147,8 @@ these hold:
 - the copy is dated between the reservation and the scan
 - every folder was read and the quarantine is empty
 - nothing about the prospect changed after the reservation: no mail from or to its contacts
-  or company, no bounce without a recipient, no change of stage, deal, suppression or
-  erasure, and no other send
+  or company, no bounce without a recipient, no change of stage, deal, experiment,
+  suppression or erasure, and no other send
 
 The result equals an outcome recorded at once. The acceptance time comes from the Date
 header, so it has whole seconds. In every other case the attempt stays unknown, including

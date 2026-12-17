@@ -132,6 +132,7 @@ def _surroundings(crm: CrmState, outreach: Outreach, ours: set[str], thread: Thr
         prospect,
         crm.deals.get(pid),
         crm.parked.get(pid),
+        {e.id: e.assignments[pid] for e in crm.experiments if pid in e.assignments},
         {k: m for k, m in crm.suppressions.items() if near(k)},
         {
             k: task

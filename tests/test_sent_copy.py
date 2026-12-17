@@ -438,6 +438,13 @@ def parked(world):
     world.run("park", prospectId=world.pid, reason="Closed for works")
 
 
+def experiment_declared(world):
+    """An immediate outcome would leave this contacted prospect out of the experiment."""
+    variants = [{"label": "a", "rule": "Open with A."}, {"label": "b", "rule": "Open with B."}]
+    world.run("declare_experiment", id="exp", dimension="opening", variants=variants)
+    assert world.pid in world.crm.experiments[0].assignments
+
+
 def colleague_erased(world):
     world.run(
         "record_erasure_request", address="boss@acme.example", request="Erase", evidence="By phone"
@@ -458,6 +465,7 @@ def colleague_erased(world):
         colleague_in_copy,
         buyer_refused,
         parked,
+        experiment_declared,
         colleague_erased,
     ],
     ids=lambda event: event.__name__,

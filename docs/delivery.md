@@ -139,9 +139,21 @@ scan drops every cursor and reads all folders from the start, so restoring an ol
 backup cannot skip mail. A cursor is tied to the mailbox address, not to its server.
 Delete the `cursors` rows if an address moves to another mail server.
 After a crash run the cycle again. A journaled receipt can complete a pending outcome.
-A unique, matching Sent copy also needs confirmation from the adapter. Missing evidence
-leaves the attempt unknown, including loss of an in-memory mailbox before journaling.
-Investigate manually. Never create a replacement to resolve uncertainty.
+Without a journaled receipt, a scan closes the attempt from its Sent copy when all of
+these hold:
+
+- exactly one Sent message has the attempt's Message-ID, or its recipient, subject and body
+- sender, recipient, subject, body, reply headers and thread match, with no Cc or Bcc
+- the copy is dated between the reservation and the scan
+- every folder was read and the quarantine is empty
+- nothing about the prospect changed after the reservation: no mail from or to its contacts
+  or company, no bounce without a recipient, no change of stage, deal, experiment,
+  suppression or erasure, and no other send
+
+The result equals an outcome recorded at once. The acceptance time comes from the Date
+header, so it has whole seconds. In every other case the attempt stays unknown, including
+loss of an in-memory mailbox before journaling. Investigate manually. Never create a
+replacement to resolve uncertainty.
 
 For programmatic binding, pass a trusted Profile and FakeMailbox to MailBinding.
 The alternative Gmail and SMTP constructors require external Secret references and

@@ -86,6 +86,7 @@ class FakeImap:
     context: ssl.SSLContext
     messages: dict[int, bytes]
     uid_validity: int = 77
+    gmail_thread: int | None = None
     commands: list[str] = field(default_factory=list)  # whole command lines, tag removed
 
     def __post_init__(self) -> None:
@@ -138,7 +139,8 @@ class FakeImap:
 
     def _answer(self, verb: str, args: list[str], line: str) -> bytes:
         if verb == "CAPABILITY":
-            return b"* CAPABILITY IMAP4rev1 AUTH=PLAIN\r\nTAG OK done\r\n"
+            gmail = b"" if self.gmail_thread is None else b" X-GM-EXT-1"
+            return b"* CAPABILITY IMAP4rev1 AUTH=PLAIN" + gmail + b"\r\nTAG OK done\r\n"
         if verb == "NOOP":
             return b"TAG OK done\r\n"
         if verb == "LOGIN":
@@ -168,7 +170,10 @@ class FakeImap:
             full = self.messages[uid]
             part = full[:limit]
             seq = sorted(self.messages).index(uid) + 1
-            head = f"* {seq} FETCH (UID {uid} RFC822.SIZE {len(full)} BODY[]<0> {{{len(part)}}}"
+            gmail = f"X-GM-THRID {self.gmail_thread} " if "X-GM-THRID" in line else ""
+            head = (
+                f"* {seq} FETCH ({gmail}UID {uid} RFC822.SIZE {len(full)} BODY[]<0> {{{len(part)}}}"
+            )
             return head.encode() + b"\r\n" + part + b")\r\nTAG OK done\r\n"
         return b"TAG BAD unsupported\r\n"
 
@@ -240,6 +245,14 @@ def test_full_fetch_reads_every_message_without_writing(imap, server):
     assert html.body == "Hello there\n\nSecond & last"
 
     assert long.body == "x" * 200 and long.body_truncated
+
+
+def test_gmail_states_the_thread_of_each_message(imap, server):
+    assert imap.fetch(MAILBOX, "Sent", None, limit=1).messages[0].thread_id is None
+    assert not any("X-GM-THRID" in line for line in server.commands)
+    server.gmail_thread = 0x18C0000000000ABC
+    (message,) = imap.fetch(MAILBOX, "Sent", None, limit=1).messages
+    assert (message.uid, message.thread_id) == (3, "18c0000000000abc")
 
 
 def test_paging_reads_each_message_once_and_repeats_for_the_same_cursor(imap, server):

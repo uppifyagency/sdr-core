@@ -15,9 +15,11 @@ For a provider integration, construct [MailBinding](../src/sdr_core/delivery/bin
 with the profile, a Gmail or SMTP configuration and one IMAP configuration
 for **each** sender and read-only mailbox. The owner address alone does not
 require a reader. Match the SMTP username to the sender. Gmail accepts the
-sender or `me`. A Sent copy over IMAP alone cannot establish the provider's
-acceptance time and thread ID. Keep the receipt journal and investigate any
-unresolved attempt. The examples below exercise only the fake adapters.
+sender or `me`. `MailBinding.recovered` rebuilds a lost receipt from a Sent
+copy. Gmail needs the thread ID that its IMAP server adds to each message. SMTP
+needs the copy under the Message-ID we sent. Other copies prove nothing. Keep the
+receipt journal. The scan closes an attempt only under the conditions in
+[recovery and trust](delivery.md#recovery-and-trust). The examples below exercise only the fake adapters.
 
 ## Read a mailbox one page at a time
 

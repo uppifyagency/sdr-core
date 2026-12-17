@@ -12,10 +12,11 @@ from sdr_core.adapters.mail.base import (
 )
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command
-from sdr_core.core.model import CommandId, Direction, OutreachStatus
+from sdr_core.core.model import OPEN, CommandId, Direction
 from sdr_core.core.store import Store
 
 from .binding import MailBinding
+from .copies import close_from_copy, same_text
 from .mail import Hold, IncompleteMail, Receipts, copy_id, ingest, thread_id, wire_id
 
 PAGE = 100
@@ -44,7 +45,7 @@ def _page(
 
 
 def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
-    """Return the number of new messages. Reconcile only exact, unique, confirmed copies.
+    """Return the number of new messages. Close open attempts from exact, unique Sent copies.
 
     The caller may certify freshness only when this returns and the quarantine is empty.
     """
@@ -83,12 +84,10 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
         count += int(not result.replayed)
         return None
 
-    pending = {
-        wire_id(mail.sender, row): row
-        for row in store.read().crm.outbox.values()
-        if row.status in (OutreachStatus.SENDING, OutreachStatus.UNKNOWN) and not journal.get(row)
-    }
-    candidates: dict[str, Message | None] = {}
+    crm = store.read().crm
+    journal.settle(crm)
+    pending = [row for row in crm.outbox.values() if row.status in OPEN and not journal.get(row)]
+    found: dict[str, list[Message]] = {row.id: [] for row in pending}
 
     def scan(mailbox: MailboxId, folder: str, direction: Direction, whole: bool) -> None:
         # A first scan and a whole rescan find their own quarantine again.
@@ -106,9 +105,12 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             unsaved = []
             for message in batch.messages:
                 reason = record(message, direction)
-                if folder == "Sent" and message.message_id in pending:
-                    key = message.message_id
-                    candidates[key] = None if reason or key in candidates else message
+                if folder == "Sent":
+                    for row in pending:
+                        if message.message_id == wire_id(mail.sender, row) or same_text(
+                            message, row
+                        ):
+                            found[row.id].append(message)
                 if reason:
                     unsaved.append((message.uid, reason))
             # The page is in the ledger, so a crash from here on rereads nothing it needs.
@@ -119,24 +121,6 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
 
     # An attempt without a receipt needs every Sent copy in view to prove one is unique.
     scan(mail.sender, "Sent", Direction.OUTBOUND, bool(pending))
-    for key, message in candidates.items():
-        row = pending[key]
-        receipt = mail.receipt(key)
-        if (
-            message
-            and receipt
-            and receipt.message_id == key
-            and message.sender == (mail.sender,)
-            and message.to == (row.to,)
-            and not message.ambiguous_headers
-            and not message.bcc
-            and not message.cc
-            and message.subject == row.subject
-            and message.body == row.body
-            and row.attempts[-1].reserved_at <= receipt.accepted_at <= now
-        ):
-            journal.save(row, receipt)
-
     for mailbox, folder in inboxes:
         scan(mailbox, folder, Direction.INBOUND, False)
 
@@ -154,4 +138,9 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             or record(page.messages[0], direction) is None
         ):
             journal.release(held, store.read().ledger)
+
+    # Last, so that an answer read by this same scan is already in the CRM.
+    for row in pending:
+        if len(found[row.id]) == 1:
+            close_from_copy(store, mail, row, found[row.id][0], now)
     return count

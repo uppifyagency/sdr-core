@@ -4,11 +4,14 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from sdr_core.adapters.mail.base import (
+    MESSAGE_ID,
     Batch,
     Cursor,
     MailboxId,
     MailSender,
     MailSource,
+    Message,
+    MessageId,
     PreparedMessage,
     Secret,
     SendReceipt,
@@ -68,11 +71,23 @@ class MailBinding:
             raise ValueError("sender outside profile")
         return self._transport.send(msg)
 
-    def receipt(self, message_id: str) -> SendReceipt | None:
-        # Plain IMAP has no authoritative provider thread or acceptance time.
-        if isinstance(self._transport, FakeMailbox):
-            return self._transport.receipt(message_id)
-        return None
+    def recovered(self, msg: PreparedMessage, copy: Message) -> SendReceipt | None:
+        """The receipt send() would have returned for this Sent copy of msg. None when the
+        transport cannot tell the copy's conversation. The caller compares the contents."""
+        thread: str | None
+        if isinstance(self._transport, GmailApiSender):
+            thread = copy.thread_id  # Gmail may store another Message-ID
+        elif copy.message_id != msg.message_id:
+            return None
+        elif isinstance(self._transport, FakeMailbox):
+            receipt = self._transport.receipt(msg.message_id)
+            thread = receipt.thread_id if receipt else None
+        else:
+            thread = msg.thread.thread_id if msg.thread else msg.message_id
+        if not thread or not copy.date or not MESSAGE_ID.fullmatch(copy.message_id):
+            return None
+        # Our own clock wrote the date of the copy, as it writes the time of a receipt.
+        return SendReceipt(copy.message_id, thread, MessageId(copy.message_id), copy.date)
 
     def fetch(self, mailbox: MailboxId, folder: str, cursor: Cursor | None, limit: int) -> Batch:
         if mailbox not in self._sources:

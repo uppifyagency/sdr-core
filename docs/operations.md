@@ -50,12 +50,8 @@ If a required field is missing, stop and inspect the producer.
 
 ### Read the text behind a row
 
-Rows carry no message text. Read it with the `id` of a reply row or the `replyTo` of a
-deal reminder:
-
-```sh
-sdr read-message --message-id ID --profile profiles/corvino-labs --data-dir .sdr-demo
-```
+Rows carry no message text. Read it with `sdr read-message --message-id ID`, where `ID` is
+the `id` of a reply row or the `replyTo` of a deal reminder.
 
 `message` is what the customer wrote. `lastSent` is the latest accepted send to that same
 person, on any thread. It is `null` when we never wrote to them, for example when a

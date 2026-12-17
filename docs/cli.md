@@ -72,6 +72,7 @@ These commands default to `--data-dir ~/.sdr` and, except for `metrics`,
 | `record-report` | Receipt for a delivered report. |
 | `close-contact-check` | Check ID and outcome: `recovered`, `unreachable` or `excluded`. |
 | `contact-checks` | JSON list of companies whose contact address still needs a manual check. |
+| `read-message --message-id ID` | JSON text of one customer message and of our last send to the same person. Pass the `id` of a reply row or the `replyTo` of a reminder. |
 
 The seven writes from `experiment` through `close-contact-check` require configured
 rules, `--command-id ID` and `--payload JSON` (one JSON object). Use a new

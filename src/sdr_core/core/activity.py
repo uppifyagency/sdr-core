@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sdr_core.core import (
     experiments,
@@ -63,6 +63,10 @@ def bound(crm: CrmState) -> OperationsProfile:
     return rules
 
 
+# The sender writes the mail date. Accept an error up to this long.
+DATE_TOLERANCE = timedelta(days=1)
+
+
 def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
     humans = {key for key, c in crm.classifications.items() if c.category == Category.REPLY}
     owners = owner.owner_index(
@@ -111,38 +115,39 @@ def _holds(crm: CrmState, rules: OperationsProfile) -> Mapping[MessageId, tuple[
     for prospect in crm.prospects.values():
         for contact in prospect.contacts:
             by_mailbox[suppression._mailbox(contact.email)].add(prospect.id)
-    contacted, confirmed, possible = _companies(crm, shared)
+    confirmed, possible = _companies(crm, shared)
     for msg in unlinked:
-        # The sender writes the mail date, so arrival decides what came after our send.
-        arrived = msg.received_at or msg.at
+        # `received_at` is when a scan found the message, so old mail can carry a late one.
+        before = min(max(msg.at, msg.received_at or msg.at), msg.at + DATE_TOLERANCE)
         hosts = list(owner._hosts(msg.sender))
         pids = set(by_mailbox.get(suppression._mailbox(msg.sender), ()))
-        if shared.isdisjoint(hosts):
-            keys = [*(("at", h) for h in hosts), ("under", hosts[0])] if hosts else []
-            sure, maybe = (
-                {p for key in keys for p in names.get(key, ()) if contacted[p] < arrived}
-                for names in (confirmed, possible)
-            )
-            # Several contacted prospects on one name suggest an unlisted shared platform.
-            pids |= sure | (maybe if len(maybe) == 1 else set())
+        if hosts and shared.isdisjoint(hosts):
+            for host in hosts:
+                pids.update(pid for at, pid in confirmed.get(host, ()) if at < before)
+            for key in [*(("at", host) for host in hosts), ("under", hosts[0])]:
+                # A second contacted prospect on one name suggests an unlisted shared platform.
+                found = [pid for at, pid in possible.get(key, ()) if at < before]
+                if len(found) == 1:
+                    pids.update(found)
         if pids:
             holds[msg.id] = tuple(sorted(pids))
     return holds
 
 
 def _companies(crm: CrmState, shared: frozenset[str]):
-    """First contact times, and contacted prospects by website and mail domain.
+    """Prospects with their first contact time, by website and mail domain.
 
     A website is confirmed when a contact has a mailbox on it. Every other name may belong
-    to a platform. Names match a sender on the same domain, below it or above it.
+    to a platform, so only its two earliest prospects matter. `under` lists the names below
+    a domain.
     """
     contacted: dict[ProspectId, datetime] = {}
     for item in crm.outbox.values():
         if item.receipt:
             at = item.receipt.accepted_at
             contacted[item.prospect_id] = min(at, contacted.get(item.prospect_id, at))
-    confirmed, possible = defaultdict(set), defaultdict(set)
-    for pid in contacted:
+    confirmed, possible = defaultdict(list), defaultdict(dict)
+    for pid, at in sorted(contacted.items(), key=lambda row: (row[1], row[0])):
         prospect = crm.prospects[pid]
         site = owner._site_host(prospect)
         own = any(site in owner._hosts(c.email) for c in prospect.contacts)
@@ -150,11 +155,15 @@ def _companies(crm: CrmState, shared: frozenset[str]):
             hosts = list(owner._hosts("@" + name))
             if not shared.isdisjoint(hosts):
                 continue
-            names = confirmed if own and name == site else possible
-            names["at", name].add(pid)
-            for parent in hosts[1:]:
-                names["under", parent].add(pid)
-    return contacted, confirmed, possible
+            keys = [("under", parent) for parent in hosts[1:]]
+            if own and name == site:
+                confirmed[name].append((at, pid))
+            else:
+                keys.append(("at", name))
+            for key in keys:
+                if len(possible[key]) < 2:
+                    possible[key][pid] = at
+    return confirmed, {key: [(at, p) for p, at in rows.items()] for key, rows in possible.items()}
 
 
 def _event(crm: CrmState, msg: Message) -> CrmState:

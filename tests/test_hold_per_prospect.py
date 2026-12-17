@@ -221,6 +221,50 @@ def test_company_mail_holds_despite_a_wrong_date():
     assert offered(flow) == {flow.other}
 
 
+def test_old_company_mail_found_late_holds_nobody():
+    flow = two_due()
+    writes(flow, COLLEAGUE, at=(local(START) - timedelta(days=300)).isoformat())
+    flow.sync(DUE)
+    assert offered(flow) == {flow.buyer, flow.other}
+
+
+def test_reply_written_during_the_scan_still_holds():
+    flow = two_due()
+    scan = local(START) - timedelta(minutes=1)
+    written = (local(START) + timedelta(minutes=1)).isoformat()
+    writes(flow, COLLEAGUE, when=scan.isoformat(), at=written)
+    flow.sync(DUE)
+    assert offered(flow) == {flow.other}
+
+
+def related(*rows):
+    flow = Flow()
+    bodies = (STAGE, "Glass walls near the kitchen ring loudly. Could we sketch some panels?")
+    for (email, site), body in zip(rows, bodies, strict=True):
+        pid = flow.prospect(email)
+        website(flow, pid, email, site)
+        flow.send(f"to-{email}", pid, email, 1, START, body=body)
+    flow.sync(DUE)
+    assert len(offered(flow)) == len(rows)
+    return flow
+
+
+@pytest.mark.parametrize("sender", ["chef@acme.test", "chef@events.acme.test"])
+def test_related_domains_do_not_cancel_each_other(sender):
+    flow = related(("info@acme.test", None), ("info@events.acme.test", None))
+    writes(flow, sender)
+    assert not offered(flow)
+
+
+def test_parent_domain_of_many_confirmed_sites_holds_nobody():
+    names = [f"{name}.hosting.example" for name in ("one", "two")]
+    flow = related(*((f"info@{name}", f"https://{name}") for name in names))
+    writes(flow, "no-reply@hosting.example")
+    assert len(offered(flow)) == 2
+    writes(flow, f"chef@{names[0]}", "second")
+    assert len(offered(flow)) == 1
+
+
 def test_waiting_prospect_is_not_a_historical_follow_up():
     flow = Flow()
     flow.buyer = flow.prospect(BUYER)

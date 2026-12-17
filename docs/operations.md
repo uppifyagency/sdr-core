@@ -232,7 +232,8 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    An open message without a link holds the prospect with the sender's address. It also
    holds prospects already contacted at the sender's company. A website counts for all of
    them when they also have a mailbox on it. Any other website or mail domain counts only
-   if a single contacted prospect uses it. List webmail and shared website platforms in
+   if a single contacted prospect uses it. Mail dated more than a day before our first
+   send holds nobody by company. List webmail and shared website platforms in
    `caps.shared_domains`, so their mail holds nobody by domain.
    `resolve_non_commercial` releases mail under review and unlinked replies.
    Review suppressions before answering.

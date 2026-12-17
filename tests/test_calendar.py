@@ -1,9 +1,11 @@
-from datetime import UTC, date, datetime, time
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from sdr_core.profile.calendar import BusinessCalendar, SendWindow
+from sdr_core.profile.calendar import utc as to_utc
 from sdr_core.profile.holidays import easter_sunday
 
 
@@ -193,3 +195,23 @@ def test_working_minutes_order_instants_not_wall_clocks_in_the_repeated_hour():
     assert night.working_minutes(at("2026-10-24T22:00+00:00"), at("2026-10-25T12:00+00:00")) == 300
     with pytest.raises(ValueError):
         ITALY.working_minutes(end.astimezone(rome), start.astimezone(rome))
+
+
+@pytest.mark.parametrize(
+    "zone", ["Europe/Rome", "America/Los_Angeles", "Pacific/Kiritimati", "UTC"]
+)
+@pytest.mark.parametrize("offset", [-12, 0, 14])
+@pytest.mark.parametrize("edge", [datetime.min, datetime.max])
+def test_instants_near_the_calendar_limits_have_a_day(zone, offset, edge):
+    plan = replace(calendar("IT", "US", closures=((12, 24),)), tz=ZoneInfo(zone))
+    instant = edge.replace(tzinfo=timezone(timedelta(hours=offset)))
+    assert abs((plan.local_date(instant) - edge.date()).days) <= 1
+    assert to_utc(instant).utcoffset() == timedelta(0)
+    plan.in_send_window(instant)
+    assert plan.add_workdays(plan.local_date(instant), 5) >= plan.local_date(instant)
+    assert plan.working_minutes(instant, instant) == 0
+
+
+def test_workdays_stop_at_the_last_date():
+    assert ITALY.add_workdays(date(9999, 12, 30), 5) == date.max
+    assert US.is_workday(date.max) and US.is_workday(date(1, 1, 2))

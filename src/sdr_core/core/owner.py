@@ -9,6 +9,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit
 
 from sdr_core.core.model import CrmState, Direction, EmailAddress, MessageId, Prospect, ProspectId
+from sdr_core.profile.calendar import utc
 from sdr_core.profile.schema import Mailboxes
 
 # Both identifiers are str subclasses; tag the namespace to avoid collisions.
@@ -123,7 +124,7 @@ def owner_index(
                 continue
             instant = datetime.max.replace(tzinfo=UTC)
         else:
-            instant = msg.at.astimezone(UTC)
+            instant = utc(msg.at)
         for key in keys:
             target[key] = max(target.get(key, instant), instant)
     return OwnerIndex(MappingProxyType(contacts), MappingProxyType(replies))

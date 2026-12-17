@@ -19,6 +19,7 @@ from sdr_core.core.model import (
     SequenceStep,
 )
 from sdr_core.profile import Profile
+from sdr_core.profile.calendar import utc
 
 
 def report_due(crm: CrmState, profile: Profile, now: datetime) -> bool:
@@ -202,7 +203,7 @@ def anonymous_metrics(crm: CrmState, now: datetime) -> JsonObject:
         if category != Category.REPLY or len(message.prospect_ids) != 1:
             continue
         pid = message.prospect_ids[0]
-        at = message.at.astimezone(UTC)
+        at = utc(message.at)
         if message.id in positive and pid in first and first[pid] < at:
             converted.add(pid)
         history = times.get(pid, [])

@@ -13,8 +13,11 @@ from test_sequence import AGENT, BUYER, POLICY, RULES, Flow, local, rules_for
 from test_sequence_integration import DUE, START, ingest
 
 from sdr_core.adapters.runtime import FakeRuntime, RunResult
+from sdr_core.core.codec import decode, encode
 from sdr_core.core.commands import CommandRejected, rebuild
+from sdr_core.core.model import CrmState
 from sdr_core.core.queue import build_queue
+from sdr_core.core.report import anonymous_metrics, report
 from sdr_core.core.store import Store
 from sdr_core.delivery import demo
 from sdr_core.lanes.queue import Lane
@@ -243,6 +246,40 @@ def test_extreme_mail_dates_stop_nothing(year):
     writes(flow, "promo@nobody.test", at=f"{year}T23:59:59+00:00")
     flow.sync(DUE)
     assert offered(flow) == {flow.buyer, flow.other}
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        "0001-01-01T00:00:00+14:00",
+        "0001-01-01T00:00:00+00:00",
+        "9999-12-31T23:59:59+00:00",
+        "9999-12-31T23:59:59-12:00",
+    ],
+)
+@pytest.mark.parametrize(
+    "mail",
+    [
+        dict(sender="promo@nobody.test"),
+        dict(sender=BUYER, inReplyTo="first"),
+        dict(sender=BUYER, body="unsubscribe"),
+        dict(sender=BUYER, headers={"Auto-Submitted": "auto-replied"}),
+        dict(sender=RULES.profile.mailboxes.owner, to=[BUYER]),
+        dict(sender=BUYER, to=[RULES.profile.mailboxes.owner], inReplyTo="first"),
+        dict(sender=RULES.profile.mailboxes.send, to=[BUYER], direction="outbound"),
+    ],
+    ids=["stranger", "reply", "opt-out", "automatic", "owner", "to owner", "our own"],
+)
+def test_mail_dates_near_the_calendar_limits_are_handled(at, mail):
+    flow = two_due()
+    writes(flow, **mail, at=at)
+    writes(flow, **mail, key="again", at=at)
+    flow.sync(DUE)
+    assert flow.other in offered(flow)
+    assert report(flow.crm, RULES.profile, local(DUE))["date"] == "2027-02-05"
+    anonymous_metrics(flow.crm, local(DUE))
+    assert flow.crm == rebuild(flow.ledger.values())
+    assert flow.crm == decode(CrmState, encode(flow.crm))
 
 
 @pytest.mark.parametrize("ahead", [timedelta(0), timedelta(hours=2), timedelta(days=365)])

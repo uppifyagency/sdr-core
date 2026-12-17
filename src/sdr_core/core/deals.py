@@ -2,11 +2,11 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from sdr_core.core.identity import MessageId, ProspectId
-from sdr_core.profile.calendar import BusinessCalendar
+from sdr_core.profile.calendar import BusinessCalendar, utc
 
 
 class DealStage(StrEnum):
@@ -81,7 +81,7 @@ class Deal:
     ) -> "Deal":
         """Only a strictly later human reply gives the agent the move."""
         day = calendar.local_date(at)
-        if previous and at.astimezone(UTC) <= previous.at.astimezone(UTC):
+        if previous and utc(at) <= utc(previous.at):
             return previous
         stage = previous._active_stage if previous else DealStage.DISCOVERY
         return cls(stage, at, NextAction(Assignee.AGENT, "Reply to prospect", day), message_id)
@@ -91,9 +91,7 @@ class Deal:
         cls, at: datetime, calendar: BusinessCalendar, previous: "Deal | None" = None
     ) -> "Deal":
         day = calendar.local_date(at)
-        if previous and (
-            not previous.next_action or at.astimezone(UTC) < previous.at.astimezone(UTC)
-        ):
+        if previous and (not previous.next_action or utc(at) < utc(previous.at)):
             return previous
         stage = previous._active_stage if previous else DealStage.DISCOVERY
         action = NextAction(Assignee.OWNER, "Record the outcome", calendar.add_workdays(day, 5))
@@ -102,7 +100,7 @@ class Deal:
     def _check_open(self, at: datetime) -> None:
         if not self.next_action:
             raise ValueError("deal is closed")
-        if at.utcoffset() is None or at.astimezone(UTC) < self.at.astimezone(UTC):
+        if at.utcoffset() is None or utc(at) < utc(self.at):
             raise ValueError("invalid or stale deal update")
 
     def handoff(self, at: datetime, calendar: BusinessCalendar, action: str) -> "Deal":

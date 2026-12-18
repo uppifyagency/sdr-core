@@ -8,13 +8,15 @@ b_from = 5
 [first_contact]
 require = { rooms = ["seen"], need = ["partial", "uncovered"], budget = ["hint", "documented"], access = ["decision_maker"] }
 monitor = { timing = ["unknown", "later"] }
+# When a good dossier lacks only these levels, research looks for them once, before it
+# studies new companies. If the search finds nothing, the company waits 30 days.
+search_first = ["access"]
 
-# Steps after the first ignore the thresholds above. They stop for review when a later
-# dossier shows an exclusion, says to wait, or loses a required level. `hold_after` lists
-# the events that also stop them: "failed_attempt" and "auto_reply" are available.
+# Steps after the first ignore the rules above: step 1 already went to that address at a
+# chosen moment. They stop for review when a later dossier shows an exclusion. `hold_after`
+# lists the events that also stop them: "failed_attempt" and "auto_reply" are available.
+# To make them wait for levels of their own, add `require` or `monitor` here.
 [follow_up]
-require = { access = ["decision_maker"] }
-monitor = { timing = ["unknown", "later"] }
 hold_after = ["failed_attempt"]
 
 # Choose one level per axis. The best levels must add up to 10.

@@ -60,7 +60,7 @@ def _prompt(
         segments = [item.lot.request.segment]
     else:
         rows = []
-        holds = {r["prospectId"]: r.get("hold") for r in queue.details["toResearch"]}
+        listed = {r["prospectId"]: r for r in queue.details["toResearch"]}
         for pid in batch.ids:
             p = snap.crm.prospects[pid]
             row = dict(
@@ -71,8 +71,12 @@ def _prompt(
                 country=p.country,
                 segment=p.segment,
             )
-            if category == Category.RESEARCH and holds.get(pid):
-                row.update(hold=holds[pid])
+            if category == Category.RESEARCH and listed[pid].get("hold"):
+                row.update(hold=listed[pid]["hold"])
+            if category == Category.RESEARCH and listed[pid].get("missing"):
+                d = p.dossier
+                known = dict(research=d.research, choices=d.choices, evidence=d.evidence)
+                row.update(missing=listed[pid]["missing"], dossier=known)
             if category == Category.REVIEW:
                 row.update(
                     dossierAt=p.dossier.at,
@@ -106,6 +110,10 @@ def _prompt(
             guide += "To park supply only a verified reason in reason. "
         if any(row.get("hold") for row in context["rows"]):
             guide += "Always answer a row with hold. Park it if you cannot confirm. "
+        if any(row.get("missing") for row in context["rows"]):
+            guide += (
+                "Always answer a row with missing: return its dossier again with what you found. "
+            )
     return (
         guide
         + "\n"

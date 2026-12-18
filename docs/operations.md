@@ -41,6 +41,9 @@ limits, window and mailbox freshness. Rows keep their original order and content
 - `--lane research` includes research, prospecting blocks, demand, segments and
   `deferred`. Those counts and samples are context only.
 
+Only the full queue has `stopped`, the number of prospects and sequences that each rule
+keeps out of the lists.
+
 Outreach and research see `repliesPending` instead of message and reminder rows.
 An agent reply or a due reminder sets it. Owner and closed rows do not.
 The flag is informational. Keep sending to the listed rows, because a prospect that
@@ -261,6 +264,15 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    `review`, `timing` and `contact` are offered when the dossier is missing or expired. They
    take at most half of the list, rounded up. A dossier from the research lane has the time
    when its study began, so mail found during the study still needs a new check. Nothing is lifted by time alone, and `requalify` is not offered there.
+   A fresh dossier that lacks only axes named in `first_contact.search_first` also enters
+   `toResearch`, with those axes in `missing`. These rows come after held follow-ups and
+   before new companies, highest score first. If a new dossier still lacks only those
+   axes, the CRM parks the prospect for 30 days, so one search never repeats every day.
+   Saving a correction to such a dossier counts as the search.
+   `stopped` counts the rest by reason, without IDs, under `firstContact` and `followUp`.
+   Reasons include `parked`, `suppressed`, `owner`, `waiting_for_reply`, `closed_segment`,
+   `in_flight`, `not_due`, `paused`, `no_thread` and the final status of a sequence.
+   It creates no work. Prospects past the first contact are not under `firstContact`.
    Replies are never deferred. `historicalFollowUps` is internal review only. A trusted operator may adopt a verified
    earlier outbound with `resume_history` using prospectId, messageId and outreachId.
 3. For each write use `Store.execute(snapshot.revision, command)`, then read a fresh snapshot.
@@ -357,7 +369,7 @@ command ID and time. Only these actions are available.
 | Queue | Actions |
 | --- | --- |
 | toReview | review_dossier with the current version and dossier time |
-| toResearch, including held follow-ups with `hold` | record_dossier or park with a reason |
+| toResearch, including held follow-ups with `hold` and targeted searches with `missing` | record_dossier or park with a reason |
 | toClassify | classify_prospect with an open segment and evidence, or park with a reason |
 
 Classification covers unsegmented source records in a country served by an open

@@ -55,7 +55,11 @@ class CommandId(Id):
 
 
 class CommandRejected(ValueError):
-    pass
+    """`code` names the rule for counters. The message is for the person who reads it."""
+
+    def __init__(self, message: str = "", code: str = "other") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class CommandIdReused(CommandRejected):

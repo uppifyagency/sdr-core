@@ -44,7 +44,8 @@ A fresh A or B dossier is necessary for step 1, and not enough. Step 1 also need
 level under `first_contact.require`. A level under `first_contact.monitor` means wait.
 Save the dossier in every case, including tier C.
 
-A missing or expired dossier comes back in `toResearch`. A fresh dossier that does not
+A missing or expired dossier comes back in `toResearch`. So does a fresh one when it lacks
+only a level worth one more search (see `missing` below). Any other fresh dossier that does not
 qualify goes to `deferred.firstContact` in `sdr queue --lane research`. Leave it there until you find a new
 fact. Do not research it again only because it is listed.
 
@@ -58,6 +59,12 @@ for a short time. Choose an end date tied to the occasion.
 A company listed as `requalify` was parked until someone studies it again. The end date
 alone does not reopen it. Look for the new fact, check the sources again and save a complete
 dossier. The same applies to a follow-up listed as `failed_attempt` or `auto_reply`.
+
+A row of `toResearch` with `missing` already qualifies on everything except the axes it
+names, usually who decides. Read its saved dossier and search only for those axes. Check
+that the occasion is still open. Then save the whole dossier again with what you found, even
+if the level did not change. If it is still missing, the CRM pauses the company for 30 days.
+If no source loads, park the company for a short time instead of saving.
 
 A row of `toResearch` with `hold` is a follow-up that waits for this check, and a saved
 dossier can send the next step. Check the reason first. For `failed_attempt` or `auto_reply`,

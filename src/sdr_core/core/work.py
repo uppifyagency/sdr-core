@@ -4,11 +4,19 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
-from sdr_core.core import experiments, prospecting, research
+from sdr_core.core import experiments, inbound, prospecting, research
 from sdr_core.core.codec import JsonObject, encode
 from sdr_core.core.deals import DealStage
 from sdr_core.core.experiment_types import DeclareExperiment
-from sdr_core.core.model import CommandRejected, CrmState, MessageId, Parked, ProspectId
+from sdr_core.core.model import (
+    OPEN,
+    CommandRejected,
+    CrmState,
+    MessageId,
+    Parked,
+    ProspectId,
+    Stage,
+)
 from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.prospects import AddProspect, add_prospect, admit_prospect
 
@@ -130,6 +138,31 @@ def declare_experiment(crm: CrmState, spec: DeclareExperiment, at: datetime):
     return experiments.declare(crm, spec, at)
 
 
+def targeted_search(
+    crm: CrmState, rules: OperationsProfile, pid: ProspectId, at: datetime
+) -> tuple[str, ...]:
+    """The required axes to search alone, when nothing else keeps the prospect from step 1.
+
+    The queue offers the search and `record_dossier` ends it with the same test, so a search
+    that found nothing always pauses and never comes back the same day.
+    """
+    prospect = crm.prospects[pid]
+    parked = crm.parked.get(pid)
+    if (
+        prospect.stage != Stage.TO_CONTACT
+        or pid in crm.deals
+        or (parked and rules.profile.calendar.local_date(at) < parked.until)
+        or requalify_pending(crm, pid)
+    ):
+        return ()
+    search = research.first_contact(rules.dossier, rules.registry, prospect, at).search
+    if not search or inbound.sequence_halt(crm, pid):
+        return ()
+    if any(o.prospect_id == pid and o.status in OPEN for o in crm.outbox.values()):
+        return ()
+    return search
+
+
 def record_dossier(crm: CrmState, payload: research.RecordDossier, at: datetime):
     rules = crm.operations
     if rules and (errors := research.admit_dossier(rules.dossier, payload)):
@@ -138,6 +171,14 @@ def record_dossier(crm: CrmState, payload: research.RecordDossier, at: datetime)
     prospect = updated.prospects[payload.prospect_id]
     if rules and not research.first_step_refusal(rules.dossier, rules.registry, prospect, at):
         updated = experiments.assign(updated, prospect)
+    if (
+        rules
+        and targeted_search(crm, rules, prospect.id, at)
+        and (missing := targeted_search(updated, rules, prospect.id, at))
+    ):
+        reason = f"searched again, still missing: {', '.join(missing)}"
+        updated, pause = park(updated, Park(prospect.id, reason), at)
+        result |= {"parkedUntil": pause["parkedUntil"]}
     return updated, result
 
 

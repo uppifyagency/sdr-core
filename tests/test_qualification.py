@@ -52,10 +52,26 @@ def rules(change) -> OperationsProfile:
     return OperationsProfile(RULES.version, document, _digest(RULES.version, document))
 
 
-def begun(profile=None):
+def _gated(dossier):
+    """A profile may still stop follow-ups on its own levels, and skip the targeted search."""
+    del dossier["first_contact"]["search_first"]
+    dossier["follow_up"].update(
+        require={"access": ["decision_maker"]}, monitor={"timing": ["unknown", "later"]}
+    )
+
+
+GATED = rules(_gated)
+
+
+def configured(profile=None):
     flow = Flow()
     if profile:
         flow.run("configure_operations", encode(profile), "2027-01-04 08:00")
+    return flow
+
+
+def begun(profile=None):
+    flow = configured(profile)
     flow.buyer = flow.prospect(BUYER)
     flow.send("first", flow.buyer, BUYER, 1, START)
     flow.sync(DUE)
@@ -95,10 +111,10 @@ def test_a_score_above_the_threshold_does_not_replace_a_required_level(changes):
 def test_wait_comes_before_missing_levels_and_after_exclusions(timing):
     waiting = lead(timing=timing, access="generic", rooms="unclear", budget="unknown")
     assert outcome(waiting) == FirstContact.MONITOR
-    assert follow_up(POLICY, waiting) == FollowUp.TIMING
+    assert follow_up(GATED.dossier, waiting) == FollowUp.TIMING
     excluded = lead(timing=timing, need="covered")
     assert outcome(excluded) == FirstContact.EXCLUDED
-    assert follow_up(POLICY, excluded) == FollowUp.REVIEW
+    assert follow_up(GATED.dossier, excluded) == FollowUp.REVIEW
 
 
 def test_a_check_nobody_made_is_not_a_check_that_found_nothing(tmp_path):
@@ -138,7 +154,7 @@ def test_follow_ups_ignore_threshold_age_and_segment():
     assert follow_up(strict, weak) == FollowUp.CONTINUE
     closed = replace(weak, segment=SegmentId("music-schools"), country="US")
     assert follow_up(strict, closed) == FollowUp.CONTINUE
-    assert follow_up(POLICY, lead(access="generic")) == FollowUp.CONTACT
+    assert follow_up(GATED.dossier, lead(access="generic")) == FollowUp.CONTACT
     assert follow_up(POLICY, replace(BISTRO, dossier=None)) == FollowUp.REVIEW
     assert follow_up(POLICY, lead(access="central")) == FollowUp.REVIEW
 
@@ -170,7 +186,7 @@ def test_rules_that_no_dossier_could_satisfy_are_refused():
     ],
 )
 def test_follow_up_is_judged_again_at_prepare_queue_and_reserve(changes, reason):
-    flow = begun()
+    flow = begun(GATED)
     flow.prepare("second", flow.buyer, BUYER, 2, DUE)
     study(flow, flow.buyer, DUE, **changes)
     with pytest.raises(StepDeferred, match=rf"deferred \({reason}\)"):
@@ -190,7 +206,7 @@ def test_follow_up_is_judged_again_at_prepare_queue_and_reserve(changes, reason)
     ("changes", "reason"), [({"timing": "later"}, "monitor"), ({"access": "generic"}, "research")]
 )
 def test_first_contact_draft_is_judged_again_before_reservation(changes, reason):
-    flow = Flow()
+    flow = configured(GATED)
     pid = flow.prospect(BUYER)
     flow.prepare("draft", pid, BUYER, 1, START)
     flow.sync(START)
@@ -457,7 +473,7 @@ def test_requalification_flag_is_typed_and_survives_store_and_replay(tmp_path):
 
 
 def test_deferrals_leave_before_burst_quota_and_domain_limits():
-    flow = Flow()
+    flow = configured(GATED)
     flow.sync(START)
     ids = [flow.prospect(f"b{n}@company{n % 2}.example") for n in range(8)]
     for n, pid in enumerate(ids):
@@ -498,7 +514,7 @@ def test_counts_are_never_truncated_and_the_sample_moves_each_day():
 
 
 def test_deferrals_alone_give_the_lanes_no_work(tmp_path):
-    flow = Flow()
+    flow = configured(GATED)
     pid = flow.prospect(BUYER)
     study(flow, pid, START, access="generic")
     saturday = "2027-02-06 10:00"
@@ -516,7 +532,7 @@ def test_deferrals_alone_give_the_lanes_no_work(tmp_path):
 
 
 def test_deferred_follow_ups_do_not_take_the_slots_of_the_ones_that_continue():
-    flow = Flow()
+    flow = configured(GATED)
     ids = [flow.prospect(f"b@company{n}.example") for n in range(8)]
     for n, pid in enumerate(ids):
         when = (local(START) + timedelta(minutes=20 * n)).isoformat()
@@ -554,12 +570,12 @@ def test_a_hold_after_an_event_is_offered_until_a_later_dossier():
     ("changes", "reason"), [({"timing": "later"}, "timing"), ({"access": "generic"}, "contact")]
 )
 def test_a_held_dossier_is_offered_only_once_it_has_expired(changes, reason):
-    flow = begun()
+    flow = begun(GATED)
     study(flow, flow.buyer, DUE, **changes)
     assert queue(flow)["deferred"]["followUp"]["counts"] == {reason: 1}
     assert stuck(flow, DUE) == []
-    expired = local(DUE) + RULES.dossier.max_age
-    while not RULES.profile.calendar.in_send_window(expired):
+    expired = local(DUE) + GATED.dossier.max_age
+    while not GATED.profile.calendar.in_send_window(expired):
         expired += timedelta(days=1)
     when = expired.isoformat()
     assert stuck(flow, when) == [(flow.buyer, reason)]
@@ -595,7 +611,7 @@ def test_a_hold_is_not_offered_when_something_else_stops_the_prospect(closed):
 
 
 def test_holds_leave_room_for_new_research():
-    flow = Flow()
+    flow = configured(GATED)
     held = [flow.prospect(f"b{n}@company{n}.example") for n in range(12)]
     for n, pid in enumerate(held):
         when = (local(START) + timedelta(minutes=20 * n)).isoformat()

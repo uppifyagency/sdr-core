@@ -17,6 +17,7 @@ below it. Do not write a new subject or paste the earlier text.
   were decided or started.
 - If something new happened since step 1 (the opening took place, a press release came
   out), start from that.
+- If the dossier does not say that the occasion is current, do not write that it is.
 - Keep the greeting and the form of address of step 1.
 
 ## The middle steps

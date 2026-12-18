@@ -185,7 +185,9 @@ def _check_sequence(
         m.direction == Direction.OUTBOUND and _addresses_mailbox(to, m.to + m.cc)
         for m in crm.messages.values()
     ):
-        raise CommandRejected(f"{to} was already contacted per sent mail: check the history")
+        raise CommandRejected(
+            f"{to} was already contacted per sent mail: check the history", "already_contacted"
+        )
     if any(
         isinstance(o.purpose, SequenceStep)
         and o.to == to
@@ -193,7 +195,9 @@ def _check_sequence(
         and o.status in (OutreachStatus.SENT, *OPEN)
         for o in crm.outbox.values()
     ):
-        raise CommandRejected(f"{to} is already in a sequence of another prospect")
+        raise CommandRejected(
+            f"{to} is already in a sequence of another prospect", "other_prospect"
+        )
     view = sequence_of(crm, to)
     if view is not None and view.status in (
         SequenceStatus.REPLIED,
@@ -202,13 +206,16 @@ def _check_sequence(
     ):
         raise CommandRejected(
             f"sequence to {to} stopped ({view.status}) at {view.stopped_at}: "
-            "write to this recipient only as a reply"
+            "write to this recipient only as a reply",
+            view.status.value,
         )
     if view is not None and view.status == SequenceStatus.COMPLETED:
-        raise CommandRejected(f"sequence to {to} is completed: no further step")
+        raise CommandRejected(f"sequence to {to} is completed: no further step", view.status.value)
     done = _step(view.sent[-1]) if view and view.sent else 0
     if step != done + 1:
-        raise CommandRejected(f"step {step} is out of order: the last step sent is {done}")
+        raise CommandRejected(
+            f"step {step} is out of order: the last step sent is {done}", "step_order"
+        )
     if view is not None and view.next_due is not None:
         today = _policy(crm).calendar().local_date(at)
         if today < view.next_due:

@@ -160,6 +160,21 @@ def _deferred(groups, day):
     return view
 
 
+def _follow_up_stop(crm, view, busy, day):
+    """The rule that keeps a started sequence out of today's list before its prospect is judged."""
+    if view.status != sequence.SequenceStatus.ACTIVE:
+        return view.status.value
+    if crm.follow_up_pause:
+        return "paused"
+    if view.to in busy:
+        return "in_flight"
+    if not view.next_due or not view.thread_id:
+        return "no_thread"
+    if view.to not in {c.email for c in crm.prospects[view.prospect_id].contacts}:
+        return "contact_removed"
+    return "not_due" if view.next_due > day else None
+
+
 def _history(crm, rules, owners, now):
     """Unimported first sends for internal review only. Never allocate a send slot."""
     day = rules.profile.calendar.local_date(now)
@@ -239,22 +254,21 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     def defer(kind, reason, pid):
         deferred[kind][reason.value].append(pid)
 
+    # Every row that leaves without work or a deferral is counted under the rule that stopped it.
+    stopped = {"firstContact": Counter(), "followUp": Counter()}
     follows = []
     held_rows = {}
     for to, view in sequence.sequences(crm).items():
         pid = view.prospect_id
-        if (
-            crm.follow_up_pause
-            or not view.next_due
-            or view.next_due > day
-            or not view.thread_id
-            or to in busy
-            or to not in {c.email for c in crm.prospects[pid].contacts}
-        ):
+        if not view.sent and view.status == sequence.SequenceStatus.ACTIVE:
+            continue  # No step went out: the prospect still counts as a first contact.
+        if stop := _follow_up_stop(crm, view, busy, day):
+            stopped["followUp"][stop] += 1
             continue
         try:
             activity.check_recipient(crm, owners, pid, to)
-        except CommandRejected:
+        except CommandRejected as refused:
+            stopped["followUp"][refused.code] += 1
             continue
         if work.requalify_pending(crm, pid):
             defer("followUp", research.Hold.REQUALIFY, pid)
@@ -269,7 +283,8 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
                 row |= dict(website=p.website, country=p.country, hold=waiting.reason)
                 held_rows.setdefault(pid, (view.next_due, row))
             continue
-        except CommandRejected:
+        except CommandRejected as refused:
+            stopped["followUp"][refused.code] += 1
             continue
         follows.append(
             dict(
@@ -286,25 +301,34 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     running = experiments.active(crm)
     classifications = []
     reviews = []
+    searches = []
     policy_evidence = rules.dossier.evidence if crm.operations else None
     stale = set(research.to_research(rules.dossier, crm, now))
     for p in sorted(crm.prospects.values(), key=lambda p: (p.created_at, p.id)):
         pid, to = p.id, p.contacts[0].email
-        if (
-            p.stage != Stage.TO_CONTACT
-            or pid in crm.deals
-            or pid in held
-            or to in busy
-            or (p.segment is not None and rules.registry.closed_reason(p.segment))
-            or inbound.sequence_halt(crm, pid)
-        ):
+        if p.stage != Stage.TO_CONTACT:
+            continue
+        stop = None
+        if pid in crm.deals:
+            stop = "deal"
+        elif pid in owners.waiting:
+            stop = "waiting_for_reply"
+        elif pid in held or to in busy:
+            stop = "in_flight"
+        elif p.segment is not None and rules.registry.closed_reason(p.segment):
+            stop = "closed_segment"
+        elif inbound.sequence_halt(crm, pid):
+            stop = "stopped_by_mail"
+        if stop:
+            stopped["firstContact"][stop] += 1
             continue
         parked = crm.parked.get(pid)
         try:
             # A prospect awaiting requalification stays visible while its date still runs.
             activity.check_recipient(crm, owners, pid, to)
             sequence._check_sequence(crm, pid, to, 1, now)
-        except CommandRejected:
+        except CommandRejected as refused:
+            stopped["firstContact"][refused.code] += 1
             continue
         if work.requalify_pending(crm, pid):
             defer("firstContact", research.Hold.REQUALIFY, pid)
@@ -328,12 +352,15 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
                         country=p.country,
                     )
                 )
+            else:
+                stopped["firstContact"]["parked" if paused else "no_segment"] += 1
             continue
         full_review = False
         if p.dossier and (policy_evidence or p.current_review):
             last = p.current_review
             if last:
                 if paused:
+                    stopped["firstContact"]["parked"] += 1
                     continue
                 outcome = last.review.outcome
                 if (
@@ -361,9 +388,12 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
                                 parked=paused,
                             )
                         )
+                    else:
+                        stopped["firstContact"]["not_reviewable"] += 1
                     continue
                 full_review = True
         if paused:
+            stopped["firstContact"]["parked"] += 1
             continue
         row = dict(prospectId=pid, email=to, name=p.name, segment=p.segment)
         if full_review:
@@ -375,7 +405,11 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
             continue
         decision = research.first_contact(rules.dossier, rules.registry, p, now)
-        if decision.reason:
+        if decision.search and work.targeted_search(crm, rules, pid, now):
+            points = research.score(rules.dossier, rules.registry, p, p.dossier).score
+            found = dict(website=p.website, country=p.country, missing=decision.search)
+            searches.append((-points, row | found))
+        elif decision.reason:
             defer("firstContact", decision.outcome, pid)
         else:
             try:
@@ -443,6 +477,9 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     # Held follow-ups take at most half, whatever their segment, so new accounts still advance.
     held_first = sorted(held_rows.values(), key=lambda item: (item[0], item[1]["prospectId"]))
     todo = [row for _, row in held_first[: max(0, research_limit + 1) // 2]]
+    # One missing axis is a shorter study than a new company, and it opens a first contact.
+    searches.sort(key=lambda item: item[0])
+    todo += [row for _, row in searches[: max(0, research_limit - len(todo))]]
     new_rows = research_limit - len(todo)
     todo += _rotate(research_rows, rules.registry, counts, cap, new_rows, lambda _: True)
     review_slots = 0
@@ -477,6 +514,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             deals=dict(reminders=reminders),
             followUps=due,
             deferred=_deferred(deferred, day),
+            stopped={kind: dict(sorted(rows.items())) for kind, rows in stopped.items()},
             historicalFollowUps=_history(crm, rules, owners, now),
             newContacts=new,
             followUpsPaused=bool(crm.follow_up_pause),

@@ -8,9 +8,10 @@ import pytest
 from samples import research
 from test_delivery_cycle import setup
 from test_prospect_source import admit, candidate, execute, request
-from test_qualification import AUTO, LATER, begun, fail_second, rules
+from test_qualification import AUTO, LATER, begun, configured, fail_second, rules, study
 from test_quota import publish, sample
 from test_sequence import BUYER, CHOICES, local
+from test_sequence_integration import START
 
 from sdr_core.adapters.prospect_source import SourceState, SourceStatus, stage
 from sdr_core.adapters.runtime import FakeRuntime, RunResult
@@ -265,6 +266,28 @@ def test_a_held_follow_up_is_studied_and_goes_on(tmp_path):
     view = host_queue(service)
     assert view["toResearch"] == []
     assert [r["prospectId"] for r in view["followUps"]] == [flow.buyer]
+
+
+def test_a_targeted_search_gets_its_gap_and_its_dossier_and_ends_when_nothing_is_found(tmp_path):
+    flow = configured()
+    pid = flow.prospect(BUYER)
+    study(flow, pid, START, access="generic")
+    now = local("2027-02-01 10:10")
+    service, _ = setup(tmp_path, now=now)
+    for revision, entry in enumerate(flow.ledger.values()):
+        service.store.execute(revision, entry.command)
+    (tmp_path / "active").touch()
+    (tmp_path / "quota.json").write_text('{"enabled":true}')
+    publish(tmp_path, sample(now=now))
+    same = dict(research=encode(research()), choices=CHOICES | {"access": "generic"})
+    runtime = answer({pid: {"type": "record_dossier", "payload": same}})
+    assert service.cycle(runtime).status == "completed"
+    ((prompt, *_),) = runtime.calls
+    (row,) = json.loads(prompt.splitlines()[-1])["rows"]
+    assert row["missing"] == ["access"] and row["dossier"]["choices"]["access"] == "generic"
+    assert "@" not in prompt and "Always answer a row with missing" in prompt
+    view = host_queue(service)
+    assert view["toResearch"] == [] and view["stopped"]["firstContact"] == {"parked": 1}
 
 
 @pytest.mark.parametrize("found", ["before", "after the first read", "during"])

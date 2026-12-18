@@ -164,14 +164,17 @@ def test_record_dossier_preserves_prior_state_and_separates_policy_from_replay()
         ('rooms = ["seen"]', 'rooms = ["seen", "seen"]', "first_contact.require.rooms"),
         ('["failed_attempt"]', '["failed_attempt", "failed_attempt"]', "hold_after"),
         (
-            'timing = ["unknown", "later"] }\n\n# Steps',
-            'timing = ["unknown", "later", "now"] }\n\n# Steps',
+            'timing = ["unknown", "later"] }',
+            'timing = ["unknown", "later", "now"] }',
             "first_contact.timing",
         ),
+        ("[follow_up]", '[follow_up]\nrequire = { access = ["generic"] }', "follow_up.access"),
+        ('search_first = ["access"]', 'search_first = ["timing"]', "first_contact.search_first"),
+        ('search_first = ["access"]', 'search_first = "access"', "first_contact.search_first"),
         (
-            'require = { access = ["decision_maker"] }',
-            'require = { access = ["generic"] }',
-            "follow_up.access",
+            'search_first = ["access"]',
+            'search_first = ["access", "access"]',
+            "first_contact.search_first",
         ),
     ],
 )

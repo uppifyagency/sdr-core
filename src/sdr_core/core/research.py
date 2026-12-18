@@ -76,6 +76,8 @@ Levels = Mapping[str, tuple[str, ...]]  # axis -> levels
 class FirstContactRule:
     require: Levels = field(default_factory=dict)
     monitor: Levels = field(default_factory=dict)
+    # Required axes worth one targeted search when they are all that a good dossier lacks.
+    search_first: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -196,6 +198,19 @@ def _check_reachable(policy: DossierPolicy) -> None:
         raise _invalid("first_contact.require", f"the best total is {best}, below b_from")
 
 
+def _first_contact(axes: Mapping[str, Axis], data: object) -> FirstContactRule:
+    require, monitor = _gate(axes, data, "first_contact", frozenset({"search_first"}))
+    assert isinstance(data, dict)
+    names = data.get("search_first", [])
+    if (
+        not isinstance(names, list)
+        or any(not isinstance(name, str) or name not in require for name in names)
+        or len(set(names)) != len(names)
+    ):
+        raise _invalid("first_contact.search_first", "expected a list of axes under require")
+    return FirstContactRule(require, monitor, tuple(names))
+
+
 def _follow_up(axes: Mapping[str, Axis], data: object) -> FollowUpRule:
     require, monitor = _gate(axes, data, "follow_up", frozenset({"hold_after"}))
     assert isinstance(data, dict)
@@ -245,7 +260,7 @@ def parse_dossier_policy(data: dict) -> DossierPolicy:
     if sum(max(axis.points.values()) for axis in axes) != 10:
         raise _invalid("axes", "maximum points must sum to 10")
     named = {axis.name: axis for axis in axes}
-    first = FirstContactRule(*_gate(named, data.get("first_contact", {}), "first_contact"))
+    first = _first_contact(named, data.get("first_contact", {}))
     follow = _follow_up(named, data["follow_up"]) if "follow_up" in data else None
     evidence = None
     if "decision_evidence" in data:
@@ -396,6 +411,7 @@ def _research_needed(policy: DossierPolicy, dossier: Dossier | None, now: dateti
 class FirstContactDecision:
     outcome: FirstContact
     reason: str | None = None  # None only for REVIEW
+    search: tuple[str, ...] = ()  # axes that alone keep this dossier from qualifying
 
 
 def _off(levels: Levels, choices: Mapping[str, str], inside: bool) -> str:
@@ -437,7 +453,12 @@ def first_contact(
     if result.tier == Tier.C:
         return FirstContactDecision(FirstContact.RESEARCH, f"tier C: score {result.score} below B")
     if missing := _off(policy.first_contact.require, choices, inside=False):
-        return FirstContactDecision(FirstContact.RESEARCH, f"required level missing: {missing}")
+        rule = policy.first_contact
+        gaps = tuple(a for a, listed in rule.require.items() if choices.get(a) not in listed)
+        search = gaps if set(gaps) <= set(rule.search_first) else ()
+        return FirstContactDecision(
+            FirstContact.RESEARCH, f"required level missing: {missing}", search
+        )
     return FirstContactDecision(FirstContact.REVIEW)
 
 

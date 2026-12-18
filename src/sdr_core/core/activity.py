@@ -250,9 +250,9 @@ def check_recipient(
     crm: CrmState, owners: owner.OwnerIndex, pid: ProspectId, to: EmailAddress
 ) -> None:
     if reason := suppression.is_suppressed(crm, to):
-        raise CommandRejected(f"{to} is suppressed ({reason})")
+        raise CommandRejected(f"{to} is suppressed ({reason})", "suppressed")
     if owner.owner_holds(owners, pid, to):
-        raise CommandRejected("owner holds this conversation")
+        raise CommandRejected("owner holds this conversation", "owner")
 
 
 def check_target(
@@ -265,7 +265,7 @@ def check_target(
 ) -> None:
     check_recipient(crm, owners, pid, to)
     if pid in crm.parked and rules.profile.calendar.local_date(at) < crm.parked[pid].until:
-        raise CommandRejected("prospect is parked")
+        raise CommandRejected("prospect is parked", "parked")
 
 
 def _auto_replied(crm: CrmState, pid: ProspectId, to: EmailAddress) -> bool:
@@ -323,9 +323,11 @@ def check_step(
 ) -> None:
     check_target(crm, rules, owners, pid, to, at)
     if pid in owners.waiting:
-        raise CommandRejected("prospect waits for our reply: handle it before any other step")
+        raise CommandRejected(
+            "prospect waits for our reply: handle it before any other step", "waiting_for_reply"
+        )
     if pid in crm.deals:
-        raise CommandRejected("deal already exists: use a reply")
+        raise CommandRejected("deal already exists: use a reply", "deal")
     if work.requalify_pending(crm, pid):
         raise StepDeferred(research.Hold.REQUALIFY, WAITING[research.Hold.REQUALIFY])
     if step > 1:

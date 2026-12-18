@@ -43,6 +43,10 @@ the send window, the daily cap and its ramp, the burst limit, the per-domain lim
 opt-outs, duplicates, the sequence days, the signature and the legal footer. When the CRM
 refuses an action, read the reason, move to the next task, and do not work around it.
 
+The queue has already applied scores, tiers, required levels and holds. Work on the rows it
+lists. Do not calculate them again and do not add conditions of your own. `deferred` and
+`stopped` explain what is missing from the list. They are not work.
+
 You never send mail yourself. The CRM sends what you prepare.
 
 ## Languages

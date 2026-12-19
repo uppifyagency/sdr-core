@@ -143,13 +143,24 @@ def test_invalid_signed_fields(tmp_path, changes):
     assert not store.path.exists()
 
 
+def test_pasted_text_and_long_accented_requests_are_accepted():
+    text = "First\r\nline\tand\u00a0space \u200bhere \U0001f469\u200d\U0001f4bb"
+    sent = decode(CONFIG, *signed(request=text, name="Sky\u00a0Pine"))
+    assert sent.request == "First\nline and space here \U0001f469\U0001f4bb"
+    assert sent.name == "Sky Pine"
+    for letter in ("\u00e8", "\U0001f600"):
+        block, signature = signed(request=letter * 3000, name=letter * 150)
+        assert len(block) > 20_000
+        assert decode(CONFIG, block, signature).request == letter * 3000
+
+
 def test_invalid_wire_format():
     duplicate = '{"version": 1,' + json.dumps(FORM)[1:]
     for raw in (b"{}", b"[]", b"{", b"\xff", duplicate.encode(), b"[" * 4000):
         block = base64.b64encode(raw).decode()
         with pytest.raises(ValueError):
             decode(CONFIG, block, sign(block))
-    for block in ("!", "a" * 20001, signed()[0] + "\n", signed()[0] + "="):
+    for block in ("!", "a" * 60001, signed()[0] + "\n", signed()[0] + "="):
         with pytest.raises(ValueError):
             decode(CONFIG, block, sign(block))
 

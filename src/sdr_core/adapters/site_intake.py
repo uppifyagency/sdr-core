@@ -16,6 +16,9 @@ from sdr_core.core.commands import Command
 from sdr_core.core.model import CommandId, CommandIdReused, CommandRejected, CrmState, EmailAddress
 from sdr_core.core.store import Executed, RevisionConflict, Store
 
+# A form of 3000 characters, when its JSON writes each one as an escape of up to 12 bytes.
+MAX_BLOCK = 60_000
+
 
 @dataclass(frozen=True)
 class SiteConfig:
@@ -66,6 +69,12 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return obj
 
 
+def _plain(value: str) -> str:
+    """Pasted text brings tabs, special spaces, invisible joiners and Windows line ends."""
+    value = re.sub(r"\r\n?", "\n", value)
+    return re.sub(r"[^\S\n]", " ", re.sub("[\u200b-\u200d\ufeff]", "", value))
+
+
 def _parse(config: SiteConfig, data: bytes) -> Submission:
     obj = json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
     if not isinstance(obj, dict) or obj.keys() != {
@@ -94,6 +103,7 @@ def _parse(config: SiteConfig, data: bytes) -> Submission:
         or obj["language"] not in config.languages
     ):
         raise ValueError
+    obj |= {key: _plain(obj[key]) for key in ("name", "request")}
     for key, limit in (("name", 150), ("email", 254), ("request", 3000)):
         value = obj[key]
         if not value.strip() or len(value) > limit or not value.replace("\n", " ").isprintable():
@@ -126,7 +136,7 @@ def _parse(config: SiteConfig, data: bytes) -> Submission:
 def decode(config: SiteConfig, block: str, signature: str) -> Submission:
     """Authenticate the exact single-line base64 block before interpreting its contents."""
     try:
-        if not isinstance(block, str) or not 0 < len(block) <= 20_000:
+        if not isinstance(block, str) or not 0 < len(block) <= MAX_BLOCK:
             raise ValueError
         if not isinstance(signature, str) or not re.fullmatch("[a-f0-9]{64}", signature):
             raise ValueError

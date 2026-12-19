@@ -7,6 +7,7 @@ import pytest
 from samples import research
 from test_sequence import CHOICES, LABELS, RULES
 
+from sdr_core.cli import main
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command
 from sdr_core.core.store import Store
@@ -66,6 +67,14 @@ def test_post_from_outside_is_refused_and_changes_nothing(server, headers):
     assert status == 403
     assert "error" in payload
     assert store.read().revision == 0
+
+
+def test_a_busy_port_is_one_line_and_not_a_traceback(server, tmp_path, capsys):
+    _, port = server
+    with pytest.raises(SystemExit) as stop:
+        main(["serve", "--data-dir", str(tmp_path / "second"), "--port", str(port)])
+    assert stop.value.code == 1
+    assert capsys.readouterr().err.startswith("sdr serve: ")
 
 
 def test_get_with_foreign_host_is_refused(server):

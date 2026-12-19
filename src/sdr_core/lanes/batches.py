@@ -61,7 +61,8 @@ def assign(
     path = directory / "research-cursor.json"
     try:
         cursor = decode(Cursor, json.loads(path.read_text(encoding="utf-8")))
-    except FileNotFoundError:
+    except (FileNotFoundError, ValueError):
+        # A damaged cursor only loses the turn order, so start the rotation again.
         cursor = Cursor()
     groups = {
         Category.REVIEW: queue.to_review,

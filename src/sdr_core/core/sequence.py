@@ -281,6 +281,7 @@ class PrepareStep:
 
 
 def admit_step(crm: CrmState, payload: PrepareStep, at: datetime) -> None:
+    content_policy.check_characters(f"{payload.subject or ''}\n{payload.body}")
     _admit_spacing(crm, payload.to, payload.step, at)
 
 
@@ -411,6 +412,7 @@ def _admit_reminder(crm: CrmState, pid: ProspectId) -> None:
 
 
 def admit_reply(crm: CrmState, payload: "PrepareReply", at: datetime) -> None:
+    content_policy.check_characters(payload.body)
     _admit_reminder(crm, payload.prospect_id)
 
 

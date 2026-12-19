@@ -163,6 +163,17 @@ def test_only_an_open_message_of_the_current_conversation_can_be_confirmed():
         confirm(flow, "unclear", evidence=" ")
 
 
+def test_lost_accents_are_refused_in_steps_and_replies():
+    flow = started()
+    flow.sync(DUE)
+    with pytest.raises(CommandRejected, match="accents are lost"):
+        flow.prepare("second", flow.buyer, BUYER, 2, DUE, body="Una sala in citt?, grande.")
+    ingest(flow, "human", body=QUESTION, threadId=THREAD)
+    payload = dict(outreachId="a", prospectId=flow.buyer, messageId="human", to=BUYER)
+    with pytest.raises(CommandRejected, match="accents are lost"):
+        flow.run("prepare_reply", payload | dict(body="Le scrivo perch? non so."), DUE)
+
+
 def test_a_replay_keeps_the_classification_recorded_on_arrival(monkeypatch):
     flow = started()
     ingest(flow, "human", body=QUESTION, threadId=THREAD, when=WEDNESDAY)

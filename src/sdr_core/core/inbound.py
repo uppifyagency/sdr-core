@@ -99,9 +99,38 @@ OPT_OUT = re.compile(
     r"|ne plus (?:me |nous )?contacter|ne m['\u2019][ée]crivez plus"
     r"|(?:me|nous) retirer de (?:votre |la )?liste|ne veux plus recevoir"
     r"|cessez de (?:m['\u2019]|nous )(?:envoyer|[ée]crire)"
+    # The same requests made by a company, "us" instead of "me".
+    r"|non (?:desideriamo|vogliamo) (?:pi[uù] )?(?:ricevere|essere contattat[ei])"
+    r"|(?:rimuover|toglier|cancellar|disiscriver)(?:mi|ci) d"
+    r"|remove us from|please remove us|unsubscribe us"
+    r"|don['\u2019]t (?:contact|email|write to) us|stop writing to (?:me|us)"
+    r"|ne nous (?:contactez|[ée]crivez) plus|ne (?:souhaitons|voulons) plus recevoir"
+    r"|(?:elim[ií]n(?:en|e|ad)|b[oó]rr(?:en|e|ad))nos de|(?:d[ae]r|den|de|dad)nos de baja"
+    r"|no nos (?:contacte[ns]?|escrib[ao]n?) m[aá]s|no (?:deseamos|queremos) recibir"
+    r"|remov(?:a|am)-nos|n[aã]o nos (?:contate|contactem?|escrevam?) mais"
+    r"|n[aã]o (?:queremos|desejamos) (?:mais )?receber|entfernen sie uns"
     r")"
     r"|^\W*(?:please\s+)?(?:unsubscribe|stop)\W*$",
     re.I | re.M,
+)
+# A contact stop can have a limit: "do not contact me by phone", "not before June". It is limited
+# only when the sentence names a limit and nothing that covers email or every message.
+CONTACT_STOP = re.compile(
+    r"contact|contat|send|writ|inviar|mandar|scriv|[ée]cri|envi|escrib|escrev|kontakt|schreib",
+    re.I,
+)
+STOP_LIMIT = re.compile(
+    r"\b(?:by|over the|on the|via) (?:tele)?phone\b|\bphone calls?\b"
+    r"|\b(?:per|al|via) telefono\b|\btelefonicamente\b|\b(?:par|au) t[ée]l[ée]phone\b"
+    r"|\bpor tel[ée]fon[oe]\b|\btelefonisch\b|\bper telefon\b"
+    r"|\b(?:before|until|till)\b|\bprima (?:di|del|dell|della|dei)\b|\bfino a"
+    r"|\bavant\b|\bjusqu|\bantes d[eo]l?\b|\bhasta\b|\bat[ée] (?:ao?|o)\b|\b(?:vor|bis) "
+    r"|\b(?:pdfs?|brochures?|attachments?|allegati|cataloghi|catalogues?|catalogs?)\b",
+    re.I,
+)
+STOP_EVERYTHING = re.compile(
+    r"mail|mess?a[gj]|nachricht|\bany(?!\s*more)|\b(?:or|nor|and|o|e|né|ou|oder|und|et|y|ni)\b",
+    re.I,
 )
 # "Only" guard: "not interested only in X, we also want Y" asks for more, it does not refuse.
 REFUSAL = re.compile(
@@ -135,7 +164,14 @@ DSN_RECIPIENT = re.compile(
     r"^(?:Final|Original)-Recipient:\s*rfc822;\s*([^\s<>]+@[^\s<>]+)", re.I | re.M
 )
 # The current text ends where the quoted conversation starts.
-QUOTE_START = re.compile(r"\s*(On .+wrote:|Il .+ha scritto:|Da:|From:|[-_]{3,})", re.I)
+QUOTE_START = re.compile(r"\s*(On .+wrote:|Il .+ha scritto:|(?:Da|From|Von|De) ?:|[-_]{3,})", re.I)
+# Other languages, and long headers that a mail client wrapped. They always carry a date.
+QUOTE_HEADER = re.compile(
+    r"\s*(?=.*\d)(?:On .+ wrote|Il .+ ha scritto|Am .+ schrieb(?: .+)?|Le .+ a [ée]crit"
+    r"|El .+ escribi[óo]|Em .+ escreveu)\s*:\s*",
+    re.I,
+)
+QUOTE_HEADER_LINES = 3
 STATUS_SHAPE = re.compile(r"\d\.\d{1,3}\.\d{1,3}")
 
 
@@ -174,8 +210,12 @@ class IngestMessage:
 def current_text(body: str) -> str:
     """The text the sender wrote now: quoted lines and the quoted conversation are dropped."""
     lines = []
-    for line in body.splitlines():
-        if QUOTE_START.match(line):
+    source = body.splitlines()
+    for number, line in enumerate(source):
+        if QUOTE_START.match(line) or any(
+            QUOTE_HEADER.fullmatch(" ".join(source[number : number + size]))
+            for size in range(1, QUOTE_HEADER_LINES + 1)
+        ):
             break
         if not line.lstrip().startswith(">"):
             lines.append(line)
@@ -196,6 +236,22 @@ def erasure_request(text: str) -> str | None:
         if not ERASURE_DENIED.search(clause):
             return match.group()
     return None
+
+
+def _stop_is_limited(text: str) -> bool:
+    """Every stop in the text has a limit, so a person must read what it leaves open."""
+    stops = list(OPT_OUT.finditer(text))
+    for stop in stops:
+        before = re.split(r"[.!?;]|\n\s*\n", text[: stop.start()])[-1]
+        after = re.split(r"[.!?;]|\n\s*\n", text[stop.end() :])[0]
+        sentence = before + stop.group() + after
+        if (
+            not CONTACT_STOP.search(stop.group())
+            or not STOP_LIMIT.search(sentence)
+            or STOP_EVERYTHING.search(stop.group() + after)
+        ):
+            return False
+    return bool(stops)
 
 
 def _is_auto_reply(message: IngestMessage, subject: str, text: str) -> bool:
@@ -242,17 +298,25 @@ def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress
             sender,
         )
     text = _request_text(message).lower()
+    if _stop_is_limited(text) and not STOP_WITHOUT_QUESTION.search(text):
+        return Category.NEEDS_REVIEW, "a request to stop that has a limit", sender
     if OPT_OUT.search(text) or ("?" not in text and STOP_WITHOUT_QUESTION.search(text)):
         return Category.OPT_OUT, "explicit request not to be contacted in the current text", sender
     if _is_auto_reply(message, subject, text) and not erasure_request(text):
         return Category.AUTO_REPLY, "automatic reply header or wording; not a person", sender
     if REFUSAL.search(text):
+        if "?" in text:
+            return Category.NEEDS_REVIEW, "a refusal beside a question", sender
         return Category.REFUSAL, "explicit refusal in the current text", sender
-    if ADMIN_SUBJECT.search(subject):
+    if "\ufffd" in text:
+        return Category.NEEDS_REVIEW, "some characters of the text are lost", sender
+    # Someone who answers us writes to us, whatever the subject says.
+    linked = message.in_reply_to or message.references
+    if not linked and ADMIN_SUBJECT.search(subject):
         return Category.ADMIN, "administrative subject", sender
-    if NON_COMMERCIAL.search(subject + "\n" + text[:300]):
+    if not linked and NON_COMMERCIAL.search(subject + "\n" + text[:300]):
         return Category.NON_COMMERCIAL, "newsletter, code or security notice", sender
-    if text.strip() and (message.in_reply_to or message.references):
+    if text.strip() and linked:
         return Category.REPLY, "inbound message linked to a conversation", sender
     return Category.NEEDS_REVIEW, "not enough to classify automatically", sender
 

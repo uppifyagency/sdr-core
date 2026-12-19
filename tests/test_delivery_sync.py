@@ -330,15 +330,25 @@ def test_only_one_sync_runs_at_a_time(tmp_path):
     assert service.sync() == 1
 
 
-@pytest.mark.parametrize(
-    "body,truncated", [("Unsubscribe", True), (" ", False), ("Stop\ufffd", False)]
-)
-def test_unverified_body_cannot_confirm_opt_out_or_freshness(tmp_path, body, truncated):
+@pytest.mark.parametrize("body", [" ", "Our n\ufffdw hall"])
+def test_a_complete_message_without_readable_text_waits_for_a_person(tmp_path, body):
+    """An empty or damaged text never gets better, so a hold would stop every send for good."""
     ready(tmp_path)
     service, box = setup(tmp_path)
-    deliver(service, box, "preview", body=body)
+    deliver(service, box, "empty", body=body)
+    assert service.sync() == 1
+    crm = service.store.read().crm
+    (item,) = crm.classifications.values()
+    assert item.category == "needs_review" and not crm.suppressions
+    assert not held(tmp_path) and crm.mailbox_synced_at == demo.NOW
+
+
+def test_unverified_body_cannot_confirm_opt_out_or_freshness(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "preview", body="Unsubscribe")
     messages = inbox_of(service, box).messages
-    messages[0] = replace(messages[0], body_truncated=truncated)
+    messages[0] = replace(messages[0], body_truncated=True)
     assert service.sync() == 0
     crm = service.store.read().crm
     assert not crm.messages and not crm.suppressions and crm.mailbox_synced_at is None

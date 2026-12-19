@@ -60,8 +60,6 @@ def ingest(message: Message, direction: Direction, thread: ThreadId | None = Non
         or message.date.utcoffset() is None
         or message.incomplete_headers
         or message.body_truncated
-        or not message.body.strip()
-        or "\ufffd" in message.body
         or not message.message_id
     ):
         raise IncompleteMail("incomplete mail cannot certify a fresh mailbox")

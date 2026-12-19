@@ -399,7 +399,7 @@ def _content(message: EmailMessage, limit: int) -> tuple[str, list[tuple[str, st
             ):
                 incomplete = True
             text, verified = _decoded(part)
-            if not verified or "\ufffd" in text or len(text) > limit:
+            if not verified or len(text) > limit:
                 incomplete = True
             if text.strip():
                 (plain if mime == "text/plain" else html).append(text)
@@ -424,7 +424,7 @@ def _content(message: EmailMessage, limit: int) -> tuple[str, list[tuple[str, st
     else:
         visit(message)
     body = "\n".join(plain) if plain else html_to_text("\n".join(html))
-    return body, statuses, incomplete or not body.strip() or len(body) > limit
+    return body, statuses, incomplete or len(body) > limit
 
 
 def parse_message(uid: int, raw: bytes, raw_size: int, max_body_chars: int) -> Message:

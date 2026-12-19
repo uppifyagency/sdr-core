@@ -402,11 +402,8 @@ def test_a_body_in_an_unusable_charset_is_still_read(charset) -> None:
 @pytest.mark.parametrize(
     "raw",
     [
-        b"Content-Type: text/plain; charset=utf-8\r\n\r\nStop\xff",
         b"Content-Transfer-Encoding: base64\r\n\r\nU3RvcA==!",
         b"Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n\r\nStop",
-        b"Content-Type: message/rfc822\r\n\r\nFrom: a@example.test\r\n\r\nStop",
-        b"Content-Type: text/html\r\n\r\n<script>Stop</script>",
         b"Subject: one\r\nSubject: two\r\n\r\nStop",
         b"Content-Transfer-Encoding: quoted-printable\r\n\r\nStop=XX",
         b"Content-Type: multipart/report; report-type=delivery-status; boundary=x\r\n"
@@ -416,6 +413,20 @@ def test_a_body_in_an_unusable_charset_is_still_read(charset) -> None:
 )
 def test_unverifiable_mime_is_incomplete(raw):
     assert parse_message(1, raw, len(raw), 100).body_truncated
+
+
+@pytest.mark.parametrize(
+    ("raw", "body"),
+    [
+        (b"Content-Type: text/plain; charset=utf-8\r\n\r\nStop\xff", "Stop\ufffd"),
+        (b"Content-Type: message/rfc822\r\n\r\nFrom: a@example.test\r\n\r\nStop", ""),
+        (b"Content-Type: text/html\r\n\r\n<script>Stop</script>", ""),
+        (b"Content-Type: text/plain\r\n\r\n", ""),
+    ],
+)
+def test_complete_mail_without_readable_text_is_not_truncated(raw, body):
+    message = parse_message(1, raw, len(raw), 100)
+    assert message.body == body and not message.body_truncated
 
 
 def test_size_mismatch_in_either_direction_is_incomplete():

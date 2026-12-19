@@ -102,7 +102,10 @@ def _conversation():
         body="Please book a call on Friday.",
     )
     crm, _ = ingest_message(crm, reply, at)
-    deal = Deal.inbound(REPLY, at, PROFILE.calendar).book_call(NOW, PROFILE.calendar)
+    deal = Deal.inbound(REPLY, at, PROFILE.calendar).sent(
+        answer.receipt.accepted_at, PROFILE.calendar
+    )
+    deal = deal.book_call(NOW, PROFILE.calendar)
     return replace(crm, deals={PID: deal})
 
 

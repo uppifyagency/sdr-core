@@ -104,7 +104,7 @@ def test_an_answer_before_the_call_leaves_the_call_to_the_owner():
 
 
 def test_the_owner_hands_back_a_conversation_they_hold():
-    back = OPEN.book_call(START, CAL).hand_back(START + DAY, CAL)
+    back = OPEN.handoff(START, CAL, "Call").book_call(START, CAL).hand_back(START + DAY, CAL)
     assert (back.stage, back.reply_to) == (DealStage.CALL_BOOKED, MESSAGE)
     assert back.next_action.assignee == Assignee.AGENT
     assert back.next_action.due == CAL.local_date(START + DAY)
@@ -140,3 +140,67 @@ def test_supplier_default_and_explicit_recall_bounds():
         with pytest.raises(ValueError, match="resume date"):
             OPEN.nurture(START, CAL, "not_now", invalid)
     assert Deal.inbound(MessageId("m2"), START + DAY, CAL, cold).stage == DealStage.DISCOVERY
+
+
+def _silent_cycle(deal, at):
+    """Send both nudges of the current wait. Returns the deal and the time of the last send."""
+    for _ in range(2):
+        at = datetime.combine(deal.next_action.due, time(10), CAL.tz)
+        deal = deal.sent(at, CAL)
+    return deal, at
+
+
+def test_after_two_resumptions_without_an_answer_the_deal_is_lost():
+    deal, at = _silent_cycle(OPEN.sent(START, CAL), START)
+    for resumes in (1, 2):
+        assert (deal.stage, deal.reason) == (DealStage.NURTURE, "silence")
+        at = datetime.combine(deal.next_action.due, time(10), CAL.tz)
+        deal = deal.sent(at, CAL)
+        assert deal.resumes == resumes
+        deal, at = _silent_cycle(deal, at)
+    assert (deal.stage, deal.reason, deal.next_action) == (DealStage.LOST, "silence", None)
+    assert not due({PROSPECT: deal}, date.max)
+    # A person who writes again opens it: the prospect or the owner.
+    reply = Deal.inbound(MessageId("m9"), at + DAY, CAL, deal)
+    assert (reply.stage, reply.next_action.assignee, reply.resumes) == ("discovery", "agent", 0)
+    owner = Deal.owner_contact(at + DAY, CAL, deal)
+    assert (owner.stage, owner.next_action.assignee) == ("discovery", "owner")
+    assert Deal.owner_contact(at - DAY, CAL, deal) is deal
+    refused = OPEN.close(START, DealStage.LOST, reason="refusal", evidence="m1")
+    assert Deal.owner_contact(START + DAY, CAL, refused) is refused
+
+
+def test_a_reply_after_a_resumption_starts_the_count_again():
+    deal, _ = _silent_cycle(OPEN.sent(START, CAL), START)
+    resumed = deal.sent(datetime.combine(deal.next_action.due, time(10), CAL.tz), CAL)
+    assert resumed.resumes == 1
+    asked = Deal.inbound(MessageId("m2"), resumed.at + DAY, CAL, resumed)
+    assert asked.resumes == 0 and asked.sent(asked.at, CAL).resumes == 0
+
+
+def test_a_reply_we_owe_goes_before_a_booked_call_or_an_offer():
+    call = OPEN.book_call(START + DAY, CAL)
+    assert (call.stage, call.next_action) == (DealStage.CALL_BOOKED, OPEN.next_action)
+    answered = call.sent(START + DAY, CAL)
+    assert answered.next_action.assignee == Assignee.OWNER
+    offer = OPEN.offer_sent(START + DAY, CAL)
+    assert (offer.stage, offer.next_action) == (DealStage.OFFER, OPEN.next_action)
+    waiting = offer.sent(START + DAY, CAL)
+    assert (waiting.stage, waiting.next_action.nudge) == (DealStage.OFFER, 1)
+    # Nothing owed: the call and the offer move as before.
+    assert waiting.book_call(START + 2 * DAY, CAL).next_action.assignee == Assignee.OWNER
+    assert waiting.offer_sent(START + 2 * DAY, CAL).next_action.assignee == Assignee.PROSPECT
+
+
+def test_mail_that_crossed_our_send_gives_the_agent_the_move():
+    waiting = OPEN.sent(START + DAY, CAL)
+    written = START + DAY - timedelta(minutes=5)
+    crossed = Deal.inbound(MessageId("m2"), written, CAL, waiting, START + DAY + timedelta(hours=1))
+    assert (crossed.reply_to, crossed.next_action.assignee) == ("m2", Assignee.AGENT)
+    assert crossed.at == START + DAY + timedelta(hours=1)
+    # Old mail found late, or mail read before our send, changes nothing.
+    for seen in (written + 8 * DAY, START + DAY - timedelta(minutes=1)):
+        assert Deal.inbound(MessageId("m2"), written, CAL, waiting, seen) is waiting
+    # The owner's hold is not a send of ours.
+    held = OPEN.handoff(START + DAY, CAL, "Call")
+    assert Deal.inbound(MessageId("m2"), written, CAL, held, START + 2 * DAY) is held

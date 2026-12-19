@@ -223,7 +223,7 @@ def _event(crm: CrmState, msg: Message) -> CrmState:
             deals[pid] = Deal.owner_contact(msg.at, calendar, previous)
         elif msg.direction == Direction.INBOUND and msg.sender not in agents | {boxes.owner}:
             if category == Category.REPLY and recipients & agents:
-                deals[pid] = Deal.inbound(msg.id, msg.at, calendar, previous)
+                deals[pid] = Deal.inbound(msg.id, msg.at, calendar, previous, msg.received_at)
             elif category == Category.REPLY and boxes.owner in recipients:
                 deals[pid] = Deal.owner_contact(msg.at, calendar, previous)
             elif (

@@ -600,7 +600,7 @@ class SendingPolicy:
     closures: tuple[str, ...]  # "MM-DD" every year or "YYYY-MM-DD" once
     window_start: str  # "HH:MM", local time
     window_end: str
-    step_days: tuple[int, ...]  # calendar days from step 1
+    step_days: tuple[int, ...]  # calendar days from step 1; a late step moves the next one
     daily_ramp: tuple[int, ...]  # daily cap per week of sending
     ramp_restart_idle_workdays: int
     per_domain_daily: int

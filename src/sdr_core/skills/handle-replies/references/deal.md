@@ -11,6 +11,7 @@ can have no deal.
 - Use `sdr update-deal` with `prospectId` and `transition`. For `handoff`, include
   the owner's `action`. For `nurture`, include `reason` and `resumeOn` (optional for
   `supplier`). Use `book_call` for a booked call and `offer_sent` for a sent offer.
+- Use `hand_back` only when {{profile.owner.name}} asks you to take a conversation again.
 - Close with `won` or `lost`. Include `reason` and `evidence` for a loss.
 
 ## Reminders
@@ -24,6 +25,9 @@ wrote. Never write "I wanted to check if you read my email". The second reminder
 door open and does not apologise. After the second reminder, the CRM moves the deal to
 nurture and brings it back later.
 
+`deals.blocked` lists reminders that nobody can send, with the reason. Do not work on them:
+report them to {{profile.owner.name}}.
+
 ## A colleague replies from another address
 
 If a colleague replies in the thread from an address that is not on the record, answer
@@ -34,7 +38,7 @@ company. A colleague who is only named, and has not written, goes to the owner.
 
 An opt-out stays in force even if the person writes again. Before you answer:
 
-1. Classify the new message as a reply that needs an answer.
+1. If the message is under review, mark it as a reply with `sdr confirm-reply`.
 2. Release the address with `sdr release`, naming that message and what it asks.
 3. Reply to that message.
 
@@ -48,4 +52,5 @@ released.
 - A clear no or an opt-out: record it. The CRM closes the deal.
 - "We already have a supplier", without a no: nurture for six months.
 - Lost for another reason: record the stage as lost, with the reason and the evidence.
-- Contract signed: record the stage as won.
+- Contract signed: record the stage as won. Later mail from that customer goes to
+  {{profile.owner.name}}.

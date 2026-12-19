@@ -67,14 +67,15 @@ These commands default to `--data-dir ~/.sdr` and, except for `metrics`,
 | `experiment` | Experiment ID, dimension and variants. |
 | `park` | Prospect ID, reason and optional end date. `requalify: true` also asks for a complete dossier recorded after the parking before any step. |
 | `park-batch` | A `parks` array applied atomically. |
-| `update-deal` | Prospect ID and deal transition. |
-| `resolve-non-commercial` | Message ID and evidence for dismissing unrelated mail. |
+| `update-deal` | Prospect ID and deal transition. `hand_back` returns a conversation from the owner to the agent. |
+| `resolve-non-commercial` | Message ID and evidence for dismissing unrelated mail. `automatic: true` also dismisses a reply that nobody wrote. |
+| `confirm-reply` | Message ID and evidence that an unclear message is a reply. Add `prospectId` when no single prospect is linked. |
 | `record-report` | Receipt for a delivered report. |
 | `close-contact-check` | Check ID and outcome: `recovered`, `unreachable` or `excluded`. |
 | `contact-checks` | JSON list of companies whose contact address still needs a manual check. |
 | `read-message --message-id ID` | JSON text of one customer message and of our last send to the same person. Pass the `id` of a reply row or the `replyTo` of a reminder. |
 
-The seven writes from `experiment` through `close-contact-check` require configured
+The eight writes from `experiment` through `close-contact-check` require configured
 rules, `--command-id ID` and `--payload JSON` (one JSON object). Use a new
 ID for each change. See [daily operations](operations.md) for retry rules.
 

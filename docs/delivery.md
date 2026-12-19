@@ -96,9 +96,10 @@ not stop the scan. Its mailbox, folder and UID go into the `quarantine` table of
 `rejected` when the CRM refuses the message.
 
 A source must set `body_truncated` for every preview, even one that looks like a
-complete request. IMAP checks the raw byte count and rejects empty, damaged or
+complete request. IMAP checks the raw byte count and rejects damaged MIME,
 oversized text and duplicate evidence headers. A guessed charset decode is
-only a preview. An empty or attachment-only message also needs manual review.
+only a preview. A complete message that is empty, has only attachments or lost some
+characters is saved and waits in `replies` for review. It does not stop other sends.
 A delivery report supplies the final recipient and status from each DSN block.
 Conflicting copies of a stored Message-ID stay in quarantine. The original
 classification and suppression remain in force.

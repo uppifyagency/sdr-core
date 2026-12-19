@@ -2,6 +2,9 @@
 
 The patterns cover Italian, English, French, Spanish, Portuguese and German. Every guard leans
 toward blocking: a person who asked not to be written to must never get another email.
+
+A stranger chooses the length of a message. Nothing here may read the same text again for each
+match or each line, so a search that starts at a line start stays on that line.
 """
 
 import dataclasses
@@ -9,6 +12,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import pairwise
 from typing import NamedTuple
 
 from sdr_core.core.codec import JsonObject, decode, encode
@@ -59,7 +63,7 @@ ERASURE_DENIED = re.compile(
 # link? After that, send me no more offers" first wants an answer.
 STOP_WITHOUT_QUESTION = re.compile(
     r"\bnon (?:mi |ci )?(?:mand|invi)ate(?:mi|ci)? (?:pi[uù]|altr[ei]|ulteriori)\b"
-    r"|^\W*basta cos[iì]\W*(?:grazie\W*)?$",
+    r"|^[^\w\n]*basta cos[iì]\W*(?:grazie\W*)?$",
     re.I | re.M,
 )
 # "Cancellami" alone is an opt-out; "cancellami la riunione" is not (the lookahead). "Non
@@ -120,7 +124,7 @@ OPT_OUT = re.compile(
     r"|(?:os |as )?(?:seus|suas|vossos|vossas|est[ea]s|ess[ea]s) (?:e-?mail|mensage|propost"
     r"|ofert)))|entfernen sie uns"
     r")"
-    r"|^\W*(?:please\s+)?(?:unsubscribe|stop)\W*$",
+    r"|^[^\w\n]*(?:please\s+)?(?:unsubscribe|stop)\W*$",
     re.I | re.M,
 )
 MONTHS = (
@@ -155,12 +159,13 @@ STOP_EVERYTHING = re.compile(
     r"|\b(?:or|nor|and|o|e|né|ou|oder|und|et|y|ni)\b",
     re.I,
 )
-NO_MAIL = re.compile(
-    r"(?:\b(?:no|not|never|stop|non|nessun\w*|niente|basta|ne|pas|nicht|nie|kein\w*|n[aã]o|ni|sin"
-    r"|neanche|nemmeno|neppure|tampoco|neither|nor)\b|n['\u2019]t\b)[^.!?;\n]*" + WRITING + r""
-    r"|\bleave (?:me|us) alone\b",
+NO_WORD = re.compile(
+    r"\b(?:no|not|never|stop|non|nessun\w*|niente|basta|ne|pas|nicht|nie|kein\w*|n[aã]o|ni|sin"
+    r"|neanche|nemmeno|neppure|tampoco|neither|nor)\b|n['\u2019]t\b",
     re.I,
 )
+WRITING_WORD = re.compile(WRITING, re.I)
+LEAVE_ALONE = re.compile(r"\bleave (?:me|us) alone\b", re.I)
 # "Only" guard: "not interested only in X, we also want Y" asks for more, it does not refuse.
 REFUSAL = re.compile(
     r"\b(non siamo interessat[ie]|non sono interessat[oa]|non ci interessa|non fa per noi"
@@ -194,10 +199,12 @@ DSN_RECIPIENT = re.compile(
 )
 # The current text ends where the quoted conversation starts.
 QUOTE_START = re.compile(r"\s*(On .+wrote:|Il .+ha scritto:|Da:|From:|[-_]{3,})", re.I)
-# Other languages, and long headers that a mail client wrapped. The long ones carry a date.
+# Other languages, and long headers that a mail client wrapped. The long ones carry a date and end
+# with a colon; looking for both first keeps the slow search away from ordinary lines.
 QUOTE_HEADER = re.compile(
-    r"\s*(?:(?:Da|From|Von|De) ?:.*|(?=.*\d)(?:On .+ wrote|Il .+ ha scritto|Am .+ schrieb(?: .+)?"
-    r"|Le .+ a [ée]crit|El .+ escribi[óo]|Em .+ escreveu)\s*:\s*)",
+    r"(?:(?:Da|From|Von|De) ?:.*|(?=.*\d)(?=.*:\s*$)"
+    r"(?:On .+ wrote|Il .+ ha scritto|Am .+ schrieb(?: .+)?|Le .+ a [ée]crit"
+    r"|El .+ escribi[óo]|Em .+ escreveu)\s*:\s*)",
     re.I,
 )
 QUOTE_HEADER_LINES = 3
@@ -253,7 +260,7 @@ def _quote_header(lines: list[str]) -> int:
         return 1
     for size in range(1, QUOTE_HEADER_LINES + 1):
         header = " ".join(lines[:size])
-        if len(header) <= MAX_HEADER and QUOTE_HEADER.fullmatch(header):
+        if len(header) <= MAX_HEADER and QUOTE_HEADER.fullmatch(header.lstrip()):
             return size
     return 0
 
@@ -272,29 +279,31 @@ def _split_quote(body: str) -> _Split:
     quoted line and leave its end without a mark.
     """
     written, sure = [], []
-    broken = False
+    broken = blank = False
     lines = body.splitlines()
-    while lines:
-        if size := _quote_header(lines):
+    at = 0
+    while at < len(lines):
+        if size := _quote_header(lines[at : at + QUOTE_HEADER_LINES]):
             # These headers always ended the text. Our own closing line below them can look like
             # a stop, so they stay as they are.
-            certain = QUOTE_START.match(lines[0])
-            lines = lines[size:]
-            fields = (line for line in lines if line.strip() and not QUOTE_FIELD.match(line))
-            first = next(fields, "")
-            if not first.lstrip().startswith(">"):
-                below = "" if certain else "\n".join(lines)
-                return _Split("\n".join(written), "\n".join(sure), below)
-            lines = lines[lines.index(first) :]
-        line = lines.pop(0)
+            certain = QUOTE_START.match(lines[at])
+            below = at = at + size
+            while at < len(lines) and (not lines[at].strip() or QUOTE_FIELD.match(lines[at])):
+                at += 1
+            if at == len(lines) or not lines[at].lstrip().startswith(">"):
+                rest = "" if certain else "\n".join(lines[below:])
+                return _Split("\n".join(written), "\n".join(sure), rest)
+        line = lines[at]
+        at += 1
         text = line.strip()
         if text.startswith(">"):
             finished = text.endswith((".", "!", "?", ":"))
             broken = len(text) > (WRAPPED_LINE if finished else WRAPPED_LINE / 2)
             continue
-        if not text and written and not written[-1].strip():
+        if not text and blank:
             continue  # one blank line says as much as many, and is faster to search
-        broken = broken and bool(text)
+        blank = not text
+        broken = broken and not blank
         written.append(line)
         sure.append("" if broken else line)
     return _Split("\n".join(written), "\n".join(sure), "")
@@ -314,25 +323,37 @@ def _request_text(message: IngestMessage) -> str:
 
 
 def erasure_request(text: str) -> str | None:
+    read, denied = 0, False
     for match in ERASURE.finditer(text):
-        clause = re.split(r"[.!?;:,\n]", text[: match.start()])[-1]
-        if not ERASURE_DENIED.search(clause):
+        # An earlier request in the same clause was denied, and its denial still holds.
+        *ended, clause = re.split(r"[.!?;:,\n]", text[read : match.start()])
+        denied = (denied and not ended) or bool(ERASURE_DENIED.search(clause))
+        if not denied:
             return match.group()
+        read = match.start()
     return None
+
+
+def _refuses_mail(text: str) -> bool:
+    """A word like "no" and, later in the same clause, a word about writing."""
+    for clause in re.split(r"[.!?;\n]", text):
+        no = NO_WORD.search(clause)
+        if no and WRITING_WORD.search(clause, no.end()):
+            return True
+    return bool(LEAVE_ALONE.search(text))
 
 
 def _stop_is_limited(text: str) -> bool:
     """Every stop in the text has a limit, so a person must read what it leaves open."""
-    if NO_MAIL.search(text) or REFUSAL.search(text) or STOP_WITHOUT_QUESTION.search(text):
+    if _refuses_mail(text) or REFUSAL.search(text) or STOP_WITHOUT_QUESTION.search(text):
         return False
-    stops = list(OPT_OUT.finditer(text))
-    for stop in stops:
-        limit = STOP_LIMIT.match(text, stop.end())
-        if not limit:
-            return False
-        if STOP_EVERYTHING.search(re.split(r"[.!?;]|\n\s*\n", text[limit.end() :])[0]):
-            return False
-    return bool(stops)
+    limits = [STOP_LIMIT.match(text, stop.end()) for stop in OPT_OUT.finditer(text)]
+    if not all(limits):
+        return False
+    # What follows a limit, up to the next one: the text after that is the next one's to read.
+    ends = [*sorted(limit.end() for limit in limits if limit), len(text)]
+    tails = (re.split(r"[.!?;]|\n\s*\n", text[a:b], maxsplit=1)[0] for a, b in pairwise(ends))
+    return bool(limits) and not any(STOP_EVERYTHING.search(tail) for tail in tails)
 
 
 def _is_auto_reply(message: IngestMessage, subject: str, text: str) -> bool:

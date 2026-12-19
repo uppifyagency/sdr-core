@@ -1,5 +1,7 @@
 """Inbound mail as observed through the command log, outbox and suppression list."""
 
+import time
+
 import pytest
 from drive import AGENT, START, Crm
 from samples import research
@@ -605,3 +607,56 @@ def test_research_and_suppression_survive_interleaved_commands_and_replay(tmp_pa
     assert snapshot.crm.prospecting[0].prospect_ids == (pid,)
     assert is_suppressed(snapshot.crm, BUYER) == "opt_out"
     assert len(snapshot.crm.erasure_tasks) == 1
+
+
+# Each text took several seconds when a search read it again for every match or line. It now takes
+# a small part of one, so the limit leaves room for a slow computer.
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(".\n" * 6_000, id="lines-of-dots"),
+        pytest.param("no " * 10_000, id="refusing-words"),
+        pytest.param("non cancellate i miei dati " * 2_200, id="denied-erasures"),
+        pytest.param("stop sending me pdfs " * 1_900, id="limited-stops"),
+        pytest.param("\n" * 200_000, id="blank-lines"),
+        pytest.param(" " * 100_000 + "\n" * 100_000, id="spaces-then-blank-lines"),
+        pytest.param(("Am 1. Mai" + " schrieb" * 12 + " " * 300 + "\n") * 1_200, id="half-headers"),
+        pytest.param(("\u3000" * 163 + "x\n") * 1_800, id="indented-lines"),
+    ],
+)
+def test_a_long_message_is_read_in_linear_time(body):
+    crm = Crm()
+    start = time.process_time()
+    crm.ingest("m1", body)
+    assert time.process_time() - start < 2
+
+
+@pytest.mark.parametrize(
+    ("body", "category"),
+    [
+        pytest.param(
+            "Non cancellate i miei dati, eliminate i miei recapiti.", "opt_out", id="new-clause"
+        ),
+        pytest.param(
+            "Non cancellate i miei dati ed eliminate i miei recapiti doppi.", "reply", id="denied"
+        ),
+        pytest.param(
+            "Do not contact me by phone or by fax, do not contact me by phone.",
+            "opt_out",
+            id="first-stop-is-full",
+        ),
+        pytest.param(
+            "Do not contact me by phone, do not contact me by phone or by fax.",
+            "opt_out",
+            id="last-stop-is-full",
+        ),
+        pytest.param(
+            "Do not contact me by phone, do not contact me before June.",
+            "needs_review",
+            id="two-limits",
+        ),
+        pytest.param("...\n***\n  Stop!\n", "opt_out", id="lines-of-marks"),
+    ],
+)
+def test_several_requests_in_one_message(body, category):
+    assert Crm().ingest("m1", body)["category"] == category

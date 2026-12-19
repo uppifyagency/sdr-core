@@ -15,11 +15,13 @@ from sdr_core.core import (
     suppression,
     work,
 )
+from sdr_core.core.codec import JsonObject
 from sdr_core.core.deals import Assignee, Deal, DealStage
 from sdr_core.core.model import (
     OPEN,
     AttemptOutcome,
     Category,
+    Classification,
     CommandRejected,
     CrmState,
     Direction,
@@ -36,6 +38,7 @@ from sdr_core.core.model import (
 from sdr_core.core.operations_profile import OperationsProfile
 
 REVIEW = (Category.NEEDS_REVIEW, Category.NON_COMMERCIAL, Category.ADMIN)
+NO = (Category.REFUSAL, Category.OPT_OUT)
 
 Deferral = research.FirstContact | research.FollowUp | research.Hold
 WAITING = {
@@ -68,7 +71,11 @@ DATE_TOLERANCE = timedelta(days=1)
 
 
 def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
-    humans = {key for key, c in crm.classifications.items() if c.category == Category.REPLY}
+    humans = {
+        key
+        for key, c in crm.classifications.items()
+        if c.category == Category.REPLY and key not in crm.reviewed
+    }
     owners = owner.owner_index(
         crm,
         rules.profile.mailboxes,
@@ -101,21 +108,38 @@ def _holds(crm: CrmState, rules: OperationsProfile) -> Mapping[MessageId, tuple[
     A linked message holds its prospects. An unlinked one that may be a reply holds the
     prospects it may come from: those with the sender's address, and those already
     contacted at the sender's company.
+
+    A refusal already stops the writer's own sequence. It holds the prospect while a colleague
+    has another sequence, because only a person can tell if the writer speaks for the company.
     """
     holds: dict[MessageId, tuple[ProspectId, ...]] = {}
     unlinked = []
+    sent = defaultdict(set)
+    for o in crm.outbox.values():
+        if o.receipt and isinstance(o.purpose, SequenceStep):
+            sent[o.prospect_id].add((suppression._mailbox(o.to), o.thread_id))
     for msg in crm.messages.values():
         item = crm.classifications.get(msg.id)
         if not item or msg.direction != Direction.INBOUND or msg.id in crm.reviewed:
             continue
-        if item.category not in (*REVIEW, Category.REPLY):
+        if item.category not in (*REVIEW, *NO, Category.REPLY):
             continue
         if not msg.prospect_ids:
-            if item.category in (Category.REPLY, Category.NEEDS_REVIEW):
+            if item.category in (*NO, Category.REPLY, Category.NEEDS_REVIEW):
                 unlinked.append(msg)
             continue
         # After a reply, the next action of its deal says who moves.
         pids = tuple(p for p in msg.prospect_ids if item.category in REVIEW or p not in crm.deals)
+        if item.category in NO:
+            writer = suppression._mailbox(msg.sender)
+            pids = tuple(
+                p
+                for p in pids
+                if any(
+                    to != writer and (not thread or thread != msg.thread_id)
+                    for to, thread in sent[p]
+                )
+            )
         if pids:
             holds[msg.id] = pids
     if not unlinked:
@@ -220,7 +244,7 @@ def configure_operations(crm: CrmState, rules: OperationsProfile, at: datetime):
         if not crm.operations or crm.operations.profile.mailboxes != rules.profile.mailboxes:
             state = replace(state, mailbox_synced_at=None)
         for msg in sorted(crm.messages.values(), key=lambda m: (m.at, m.id)):
-            if msg.id in crm.classifications:
+            if msg.id in crm.classifications and msg.id not in crm.reviewed:
                 state = _event(state, msg)
         if state.experiments:
             for pid in work.eligible(state, rules, at):
@@ -228,8 +252,13 @@ def configure_operations(crm: CrmState, rules: OperationsProfile, at: datetime):
     return state, {"version": rules.version, "digest": rules.digest}
 
 
-def ingest_message(crm: CrmState, payload: inbound.IngestMessage, at: datetime):
-    state, result = inbound.ingest_message(crm, payload, at)
+def ingest_message(
+    crm: CrmState,
+    payload: inbound.IngestMessage,
+    at: datetime,
+    recorded: Classification | None = None,
+):
+    state, result = inbound.ingest_message(crm, payload, at, recorded)
     if state.operations and payload.id not in crm.messages:
         state = _event(state, state.messages[payload.id])
     return state, result
@@ -239,6 +268,8 @@ def ingest_message(crm: CrmState, payload: inbound.IngestMessage, at: datetime):
 class ResolveNonCommercial:
     message_id: MessageId
     evidence: str
+    # Also dismisses a linked reply: nobody wrote it, so the sequence goes on.
+    automatic: bool = False
 
 
 def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: datetime):
@@ -253,14 +284,100 @@ def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: dat
             for pid in crm.messages[key].prospect_ids
         )
     )
+    automatic = payload.automatic and item and item.category == Category.REPLY
+    refusal = item and item.category in NO and crm.operations
     if (
         not item
-        or not (item.category in REVIEW or closed)
+        or not (
+            item.category in REVIEW
+            or closed
+            or automatic
+            or (refusal and key in index(crm, crm.operations).holds)
+        )
         or not payload.evidence.strip()
         or key in crm.reviewed
     ):
         raise CommandRejected("only an unresolved review with evidence may be dismissed")
-    return replace(crm, reviewed=(*crm.reviewed, key)), {"reviewed": key}
+    if any(o.purpose == Reply(key) and o.status in OPEN for o in crm.outbox.values()):
+        raise CommandRejected("an answer to this message is in flight: reconcile it first")
+    crm = replace(crm, reviewed=(*crm.reviewed, key))
+    if automatic:
+        for pid in crm.messages[key].prospect_ids:
+            crm = _without_reply(crm, pid, crm.messages[key], at)
+    return crm, {"reviewed": key}
+
+
+def _without_reply(crm: CrmState, pid: ProspectId, auto: Message, at: datetime) -> CrmState:
+    """Undo what an automatic message did to its deal, unless someone has moved it since."""
+    deal = crm.deals.get(pid)
+    if deal and (
+        deal.reply_to != auto.id
+        or deal.at != auto.at
+        or not deal.next_action
+        or deal.next_action.assignee != Assignee.AGENT
+    ):
+        return crm
+    rules = work.rules_of(crm)
+    linked = [m for m in crm.messages.values() if pid in m.prospect_ids]
+    replies = [
+        m
+        for m in linked
+        if m.id in crm.classifications
+        and crm.classifications[m.id].category == Category.REPLY
+        and m.id not in crm.reviewed
+    ]
+    if replies or any(m.sender == rules.profile.mailboxes.owner for m in linked):
+        if not deal:
+            return crm
+        # There was a conversation before. Its previous state is gone, so a person decides.
+        latest = max(replies, key=lambda m: (m.at, m.id), default=None)
+        action = "Decide the next step: the last message was automatic"
+        deal = replace(deal, reply_to=latest.id if latest else None)
+        deal = deal.handoff(max(at, deal.at), rules.profile.calendar, action)
+        return replace(crm, deals={**crm.deals, pid: deal})
+    deals = {key: value for key, value in crm.deals.items() if key != pid}
+    prospect = crm.prospects[pid]
+    if prospect.stage == Stage.REPLIED:
+        contacted = any(o.prospect_id == pid and o.receipt for o in crm.outbox.values())
+        prospect = replace(prospect, stage=Stage.CONTACTED if contacted else Stage.TO_CONTACT)
+    return replace(crm, deals=deals, prospects={**crm.prospects, pid: prospect})
+
+
+@dataclass(frozen=True)
+class ConfirmReply:
+    message_id: MessageId
+    evidence: str
+    prospect_id: ProspectId | None = None  # required when the message has no single link
+
+
+def confirm_reply(
+    crm: CrmState, payload: ConfirmReply, at: datetime
+) -> tuple[CrmState, JsonObject]:
+    """Someone read a message that the rules could not place: this prospect wrote it."""
+    work.rules_of(crm)
+    key = payload.message_id
+    msg = crm.messages.get(key)
+    item = crm.classifications.get(key)
+    if (
+        not msg
+        or not item
+        or not (
+            item.category in REVIEW or (item.category == Category.REPLY and not msg.prospect_ids)
+        )
+        or inbound.BOUNCE_SENDER.search(msg.sender)
+        or not payload.evidence.strip()
+        or key in crm.reviewed
+    ):
+        raise CommandRejected("only an unresolved message with evidence may be confirmed")
+    pid = payload.prospect_id or (msg.prospect_ids[0] if len(msg.prospect_ids) == 1 else None)
+    if pid not in crm.prospects or (msg.prospect_ids and pid not in msg.prospect_ids):
+        raise CommandRejected("name the prospect that wrote the message")
+    deal = crm.deals.get(pid)
+    if deal and deal.stage != DealStage.WON and msg.at <= deal.at:
+        raise CommandRejected("the conversation has moved on: dismiss this message")
+    msg = replace(msg, prospect_ids=(pid,))
+    state = _event(inbound.confirm(crm, msg, payload.evidence.strip()), msg)
+    return state, {"messageId": key, "prospectId": pid}
 
 
 def check_recipient(

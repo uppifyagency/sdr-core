@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sdr_core.core.codec import JsonObject, encode
+from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.model import (
     Category,
     Classification,
@@ -345,14 +345,48 @@ def _result(classification: Classification, message: Message) -> JsonObject:
     return encoded | {"prospectIds": [str(p) for p in message.prospect_ids]}
 
 
+def recorded(result: JsonObject) -> Classification | None:
+    """The classification a past ingest returned. A replay keeps it when the rules change."""
+    try:
+        return decode(Classification, {k: v for k, v in result.items() if k != "prospectIds"})
+    except ValueError:
+        return None
+
+
+CONFIRMED = "confirmed as a reply: "
+
+
+def confirm(crm: CrmState, message: Message, evidence: str) -> CrmState:
+    """Store a person's reading of a message: a human reply from its linked prospect."""
+    linked = set(message.prospect_ids)
+    item = Classification(message.id, Category.REPLY, CONFIRMED + evidence, (message.sender,))
+    crm = dataclasses.replace(
+        crm,
+        messages={**crm.messages, message.id: message},
+        classifications={**crm.classifications, message.id: item},
+    )
+    return _mark_replied(_stop_steps(crm, linked), linked)
+
+
+def _stop_steps(crm: CrmState, linked: set[ProspectId]) -> CrmState:
+    return stop_ready(
+        crm, lambda o: o.prospect_id in linked and isinstance(o.purpose, SequenceStep)
+    )
+
+
 def ingest_message(
-    crm: CrmState, payload: IngestMessage, at: datetime
+    crm: CrmState,
+    payload: IngestMessage,
+    at: datetime,
+    recorded: Classification | None = None,
 ) -> tuple[CrmState, JsonObject]:
-    classification = classify(payload)
+    classification = recorded or classify(payload)
     stored = crm.messages.get(payload.id)
     if stored is not None:
         # The same mailbox message seen again under another command id changes nothing.
-        if stored.sender != payload.sender or crm.classifications.get(payload.id) != classification:
+        known = crm.classifications.get(payload.id)
+        confirmed = known is not None and known.evidence.startswith(CONFIRMED)
+        if stored.sender != payload.sender or (known != classification and not confirmed):
             raise CommandRejected(f"conflicting message for id {payload.id}")
         return crm, _result(classification, stored)
     category = classification.category
@@ -392,12 +426,7 @@ def ingest_message(
         bounced = set(classification.subjects)
         crm = stop_ready(crm, lambda outreach: outreach.to in bounced)
     if halts:
-        crm = stop_ready(
-            crm,
-            lambda outreach: (
-                outreach.prospect_id in linked and isinstance(outreach.purpose, SequenceStep)
-            ),
-        )
+        crm = _stop_steps(crm, linked)
     if category is Category.REPLY:
         crm = _mark_replied(crm, linked)
     return crm, _result(classification, message)

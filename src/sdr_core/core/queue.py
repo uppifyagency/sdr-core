@@ -56,7 +56,8 @@ def _conversations(crm, rules, owners, now, busy, prepared):
         if not classification or msg.direction != Direction.INBOUND or msg.id in crm.reviewed:
             continue
         category = classification.category
-        if category not in (*activity.REVIEW, Category.REPLY):
+        refusal = category in activity.NO and msg.id in owners.holds
+        if category not in (*activity.REVIEW, Category.REPLY) and not refusal:
             continue
         pid = msg.prospect_ids[0] if len(msg.prospect_ids) == 1 else None
         deal = crm.deals.get(pid)
@@ -73,6 +74,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
         elif (
             not pid
             or customer
+            or refusal
             or owner.owner_holds(owners, pid, msg.sender)
             or (deal and not late and deal.next_action.assignee == deals.Assignee.OWNER)
         ):

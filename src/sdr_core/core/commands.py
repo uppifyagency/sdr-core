@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
-from sdr_core.core import activity, evidence, work
+from sdr_core.core import activity, evidence, inbound, work
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.inbound import IngestMessage
@@ -238,6 +238,11 @@ def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
     for entry in sorted(entries, key=lambda entry: entry.revision):
         if crm.operations is None and entry.command.type in ("prepare_step", "reserve"):
             crm = _legacy_send(crm, entry)
+        elif entry.command.type == "ingest_message":
+            # What the message meant on arrival, even if the rules have changed since.
+            payload = decode(IngestMessage, entry.command.payload, "$.payload")
+            known = inbound.recorded(entry.result)
+            crm, _ = activity.ingest_message(crm, payload, entry.command.at, known)
         else:
             crm, _ = _run(crm, entry.command)
     return crm
@@ -249,6 +254,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "resolve_non_commercial": Handler(
         activity.ResolveNonCommercial, activity.resolve_non_commercial
     ),
+    "confirm_reply": Handler(activity.ConfirmReply, activity.confirm_reply),
     "prepare_reply": Handler(PrepareReply, prepare_reply, admit_reply),
     "resume_history": Handler(ResumeHistory, resume_history),
     "configure_sending": Handler(SendingPolicy, configure_sending),

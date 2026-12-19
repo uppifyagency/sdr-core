@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         try:
             serve(args.data_dir, args.port)
-        except WriterBusy as error:
+        except (WriterBusy, OSError) as error:
             parser.exit(1, f"sdr serve: {error}\n")
         return 0
     return verify(args.root, args.profile)

@@ -10,8 +10,10 @@ from sdr_core.core.deals import DealStage
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.model import (
     OPEN,
+    Category,
     CommandRejected,
     CrmState,
+    Direction,
     MessageId,
     Parked,
     ProspectId,
@@ -83,6 +85,7 @@ def park(crm: CrmState, payload: Park, at: datetime) -> tuple[CrmState, JsonObje
 
 class Transition(StrEnum):
     HANDOFF = "handoff"
+    HAND_BACK = "hand_back"
     BOOK_CALL = "book_call"
     OFFER_SENT = "offer_sent"
     NURTURE = "nurture"
@@ -100,6 +103,22 @@ class UpdateDeal:
     resume_on: date | None = None
 
 
+def _latest_reply(crm: CrmState, pid: ProspectId) -> MessageId | None:
+    """The prospect may have written to the owner only, after the message the deal knows."""
+    boxes = rules_of(crm).profile.mailboxes
+    replies = [
+        m
+        for m in crm.messages.values()
+        if m.prospect_ids == (pid,)
+        and m.direction is Direction.INBOUND
+        and m.sender not in {boxes.owner, boxes.send, *boxes.read_only}
+        and crm.classifications[m.id].category is Category.REPLY
+        and m.id not in crm.reviewed
+    ]
+    latest = max(replies, key=lambda m: (m.at, m.id), default=None)
+    return latest.id if latest else None
+
+
 def update_deal(crm: CrmState, payload: UpdateDeal, at: datetime) -> tuple[CrmState, JsonObject]:
     calendar = rules_of(crm).profile.calendar
     pid = payload.prospect_id
@@ -109,6 +128,8 @@ def update_deal(crm: CrmState, payload: UpdateDeal, at: datetime) -> tuple[CrmSt
     match payload.transition:
         case Transition.HANDOFF:
             new = deal.handoff(at, calendar, payload.action)
+        case Transition.HAND_BACK:
+            new = deal.hand_back(at, calendar, _latest_reply(crm, pid))
         case Transition.BOOK_CALL:
             new = deal.book_call(at, calendar)
         case Transition.OFFER_SENT:
@@ -208,9 +229,9 @@ class RecoverSourceLot(FinishSourceLot):
     """Reviewed results without proof of market coverage."""
 
 
-def admit_source_lot(crm: CrmState, payload: RecordSourceLot) -> None:
+def admit_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime) -> None:
     for admission in payload.admissions:
-        admit_prospect(crm, admission)
+        admit_prospect(crm, admission, at)
 
 
 def record_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime):

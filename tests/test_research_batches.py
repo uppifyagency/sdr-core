@@ -87,6 +87,14 @@ def test_rotation_ignores_replies_and_reminders(tmp_path):
     assert assign(tmp_path, busy, 1, sources).ids == ("r",)
 
 
+@pytest.mark.parametrize("damaged", [b"", b"{", b"\xff", b'{"last": "unknown"}'])
+def test_a_damaged_cursor_starts_the_rotation_again(tmp_path, damaged):
+    queue = Snapshot(to_classify=("c",), to_review=("r",))
+    path = tmp_path / "research-cursor.json"
+    path.write_bytes(damaged)
+    assert [assign(tmp_path, queue, 1, {}).ids for _ in range(2)] == [("r",), ("c",)]
+
+
 def test_partial_classification_then_research(host):
     pid = add(host)
     other = add(host, 2)

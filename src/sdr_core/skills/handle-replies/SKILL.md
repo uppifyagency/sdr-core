@@ -30,7 +30,10 @@ If `preparedId` is present, reuse that draft.
 | Bounce | delivery error | record a hard bounce if it is permanent |
 
 The CRM classifies incoming mail. For unrelated mail under review, use
-`sdr resolve-non-commercial` with `messageId` and `evidence`. Record deal transitions
+`sdr resolve-non-commercial` with `messageId` and `evidence`. Add `automatic: true` for an
+automatic message that the CRM took for a reply. If a message under review is from the
+prospect and needs an answer, use `sdr confirm-reply` with the same fields, then answer.
+When they ask to stop only in part, such as no phone calls, respect it. Record deal transitions
 with `sdr update-deal`. If you are unsure, pass the message to
 {{profile.owner.name}} without answering.
 

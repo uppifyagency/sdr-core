@@ -5,14 +5,18 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from sdr_core.core.codec import JsonObject
+from sdr_core.core.inbound import bounced
 from sdr_core.core.model import (
+    OPEN,
     CommandRejected,
     Contact,
     CrmState,
     Prospect,
     ProspectId,
     SegmentId,
+    SequenceStep,
     SourceKey,
+    Stage,
 )
 from sdr_core.core.suppression import is_suppressed
 
@@ -64,7 +68,7 @@ def prospect_id_for(first: str) -> ProspectId:
     return ProspectId("P-" + hashlib.sha256(first.encode()).hexdigest()[:12].upper())
 
 
-def admit_prospect(crm: CrmState, payload: AddProspect) -> None:
+def admit_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> None:
     """A new prospect of a segment must be in a country that segment serves. Countries are
     ISO 3166-1 alpha-2 codes: a country name is refused, never translated.
 
@@ -104,12 +108,26 @@ def add_prospect(crm: CrmState, payload: AddProspect, at: datetime) -> tuple[Crm
     return _save(crm, prospect)
 
 
-def admit_edit(crm: CrmState, payload: EditProspect) -> None:
+def admit_edit(crm: CrmState, payload: EditProspect, at: datetime) -> None:
     """An edit that changes segment or country meets the same rule as a new prospect.
     Corrections to a record that predates the rule stay possible."""
     current = crm.prospects.get(payload.prospect_id)
     if current and (payload.segment, payload.country) != (current.segment, current.country):
-        admit_prospect(crm, payload)
+        admit_prospect(crm, payload, at)
+
+
+def unreached(crm: CrmState, prospect: Prospect) -> set[str]:
+    """The addresses we wrote to, when every one of them bounced and nobody has answered."""
+    if prospect.stage is not Stage.CONTACTED or prospect.id in crm.deals:
+        return set()
+    written = {
+        item.to
+        for item in crm.outbox.values()
+        if item.prospect_id == prospect.id
+        and isinstance(item.purpose, SequenceStep)
+        and (item.receipt or item.status in OPEN)
+    }
+    return written if all(bounced(crm, address) for address in written) else set()
 
 
 def edit_prospect(
@@ -129,6 +147,10 @@ def edit_prospect(
         segment=payload.segment,
         city=payload.city if payload.city is not None else current.city,
     )
+    lost = unreached(crm, current)
+    if lost and lost.isdisjoint(contact.email for contact in payload.contacts):
+        # The old address is dead, so the new one gets a first contact of its own.
+        updated = replace(updated, stage=Stage.TO_CONTACT)
     return _save(crm, updated)
 
 

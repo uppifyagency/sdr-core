@@ -67,6 +67,19 @@ def test_quota_survives_restart_until_exact_reset(tmp_path, message, reset):
     assert len(fresh.calls) == 1
 
 
+@pytest.mark.parametrize("damaged", [b"", b"{", b"\xff", b'{"history": 1}'])
+def test_damaged_state_does_not_stop_the_runs(tmp_path, damaged):
+    switch(tmp_path)
+    (tmp_path / "cycle.json").write_bytes(damaged)
+    runtime = FakeRuntime(RunResult(1, stderr="429 quota"))
+
+    def attempt():
+        return run_once(tmp_path, PROFILE, lambda: Snapshot(report_due=True), runtime, lambda: NOW)
+
+    assert attempt().failure == FailureClass.USAGE_LIMIT
+    assert attempt().status == "paused"  # a limit that still holds is recorded again
+
+
 def test_auth_requires_reactivation(tmp_path):
     switch(tmp_path)
     runtime = FakeRuntime(RunResult(1, stderr="401 Unauthorized"))

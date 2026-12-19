@@ -165,13 +165,193 @@ def test_erasure_has_one_task_even_if_address_and_thread_link_two_prospects():
 
 
 @pytest.mark.parametrize(
-    "separator", ["On Monday Lea wrote:", "Il 12 Lea ha scritto:", "From: Lea"]
+    "body",
+    [
+        "Non vogliamo più ricevere queste mail.",
+        "Non desideriamo essere contattati.",
+        "Vi chiedo di cancellarci dalla lista.",
+        "Vorremmo toglierci dall'elenco.",
+        "Non vogliamo ricevere altre offerte.",
+        "Non vogliamo ricevere nulla da voi.",
+        "No queremos recibir vuestras ofertas.",
+        "Remove us from your CRM.",
+        "Please remove us from your list.",
+        "Unsubscribe us",
+        "Don't contact us anymore.",
+        "Please stop writing to us.",
+        "Ne nous écrivez plus.",
+        "Nous ne souhaitons plus recevoir vos offres.",
+        "No queremos recibir más correos.",
+        "Queremos darnos de baja.",
+        "Não queremos receber mais propostas.",
+        "Bitte entfernen Sie uns aus der Liste.",
+    ],
+)
+def test_a_company_can_opt_out_as_us(body):
+    crm = Crm()
+    assert crm.ingest("m1", body)["category"] == "opt_out"
+    assert is_suppressed(crm.state, BUYER) == "opt_out"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Please do not contact me by phone.",
+        "Please do not contact me\nby phone.",
+        "Do not contact us before September, we are closed.",
+        "Please stop sending me PDFs, I cannot open them.",
+        "Non contattatemi per telefono.",
+        "Ne me contactez plus par téléphone.",
+        "Bitte kontaktieren Sie mich nicht mehr telefonisch.",
+        "Please don't contact us before 9, after that call me.",
+        "Not interested in the panels. Do you also offer curtains?",
+        "Our n\ufffdw hall opens in May.",
+    ],
+)
+def test_a_partial_or_unclear_stop_halts_without_blocking(body):
+    crm = Crm()
+    prospect = crm.prospect(BUYER)
+    crm.outreach("O1", prospect, BUYER)
+    assert crm.ingest("m1", body)["category"] == "needs_review"
+    assert crm.status("O1") is STOPPED
+    assert sequence_halt(crm.state, prospect) and not crm.state.suppressions
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Do not contact me by phone or email.",
+        "Do not contact me by phone or otherwise.",
+        "Do not contact me by phone; leave me alone.",
+        "Non contattatemi per telefono, non scrivetemi.",
+        "Non contattatemi per telefono. Non inviatemi altre offerte.",
+        "Non contattatemi per telefono. Non disturbate.",
+        "No me contacten m\u00e1s por tel\u00e9fono. Tampoco por correo.",
+        "Do not contact me again, not even by phone, and delete my number.",
+        "Please stop emailing me before I complain.",
+        "Do not contact me by phone. Unsubscribe me.",
+        "Don't contact me in any way, by phone least of all.",
+        "Remove me from your list before Friday.",
+        "Delete my data. Do not contact me by phone.",
+        "Stop\ufffd",
+        "Do not contact me again, as I told you on the phone.",
+        "I asked you before, do not contact me again.",
+        "Do not contact me until further notice.",
+        "Ya se lo dije por tel\u00e9fono, no me contacten m\u00e1s.",
+        "Non mi contattate, nemmeno per telefono.",
+        "I do not want any emails. Do not contact me by phone.",
+        "Not interested. Do not contact me by phone.",
+        "Do not contact us again\nAcme\nOpen until 6 June",
+        "Non contattatemi pi\u00f9\nPer telefono: 555 0100",
+        "Bitte kontaktieren Sie mich nicht mehr\nMax Muster\nErreichbar bis 17 Uhr",
+    ],
+)
+def test_a_limit_never_weakens_a_full_stop(body):
+    crm = Crm()
+    assert crm.ingest("m1", body)["category"] == "opt_out"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Vorremmo toglierci un dubbio: quanto costa?",
+        "Could you remove us from the waiting list and book Monday?",
+        "Non vogliamo ricevere offerte generiche: ci mandi un preventivo.",
+        "Può aiutarci a toglierci dei problemi di eco?",
+        "Non vogliamo ricevere fornitori prima delle 10, passi dopo.",
+        "No queremos recibir la muestra en marzo, mejor en abril.",
+    ],
+)
+def test_an_ordinary_sentence_about_us_is_not_an_opt_out(body):
+    assert Crm().ingest("m1", body)["category"] == "reply"
+
+
+def test_a_question_mark_inside_a_link_does_not_soften_a_refusal():
+    result = Crm().ingest("m1", "Not interested. https://acme.example/?ref=mail")
+    assert result["category"] == "refusal"
+
+
+def test_an_answer_to_us_is_a_reply_whatever_its_subject():
+    crm = Crm()
+    for key, subject in (("m1", "Re: Invoice"), ("m2", "Re: Our newsletter")):
+        assert crm.ingest(key, "Which day suits you?", subject=subject)["category"] == "reply"
+    other = crm.ingest("m3", "See attached.", subject="Invoice", in_reply_to=None)
+    assert other["category"] == "admin"
+
+
+ENDS_THE_TEXT = ("On Monday Lea wrote:", "Il 12 Lea ha scritto:", "From: Lea")
+
+
+@pytest.mark.parametrize(
+    "separator",
+    [
+        "On Monday Lea wrote:",
+        "Il 12 Lea ha scritto:",
+        "From: Lea",
+        "Von: Lea",
+        "De : Lea",
+        "Am 12.01.2027 um 10:00 schrieb Lea:",
+        "Le 12 janvier 2027 à 10:00, Lea a écrit :",
+        "El 12 ene 2027, Lea escribió:",
+        "Em 12 de jan. de 2027, Lea escreveu:",
+        "On Tue, 12 Jan 2027 at 10:00, Lea Long-Name\n<lea@seller.test> wrote:",
+        "Il giorno mar 12 gen 2027 alle ore 10:00\nLea <lea@seller.test>\nha scritto:",
+    ],
 )
 def test_only_the_new_reply_counts(separator):
     crm = Crm()
-    result = crm.ingest("m1", f"Please send details.\n{separator}\nUnsubscribe\nDelete my data.")
+    result = crm.ingest(
+        "m1", f"Please send details.\n{separator}\n> Unsubscribe\n> Delete my data."
+    )
     assert result["category"] == "reply"
+    unmarked = f"Please send details.\n{separator}\n" + "Unsubscribe\nDelete my data."
+    expected = "reply" if separator in ENDS_THE_TEXT else "needs_review"
+    assert crm.ingest("m2", unmarked)["category"] == expected
+    spaced = unmarked.replace(separator, "\n" + separator)
+    assert crm.ingest("m3", spaced)["category"] == expected
     assert not crm.state.erasure_tasks and not crm.state.suppressions
+
+
+HEADERS = [
+    "On Monday Lea wrote:",
+    "From: Lea",
+    "Von: Lea\nGesendet: Montag\nBetreff: Saal",
+    "Am 12.01.2027 um 10:00 schrieb Lea:",
+    "Le 12 janvier 2027 à 10:00, Lea a écrit :",
+    "On Tue, 12 Jan 2027 at 10:00, Lea Long-Name\n<lea@seller.test> wrote:",
+]
+
+
+@pytest.mark.parametrize("header", HEADERS)
+def test_an_answer_below_a_marked_quote_counts(header):
+    quote = f"Hello,\n{header}\n\n> Are you open?\n> Unsubscribe\n\n"
+    crm = Crm()
+    assert crm.ingest("m1", quote + "What does it cost?")["category"] == "reply"
+    assert crm.ingest("m2", quote + "Do not contact me again.")["category"] == "opt_out"
+
+
+def test_a_quoted_line_that_the_mail_client_broke_is_not_a_stop():
+    crm = Crm()
+    body = "Which day suits you?\n\nOn Monday Lea wrote:\n> Corvino Labs, Bologna, Italy. If you\n"
+    broken = body + "no longer wish to receive emails, reply STOP.\n"
+    assert crm.ingest("m1", broken)["category"] == "needs_review"
+    assert not crm.state.suppressions
+    for key, quoted in (("m2", "Are you open?"), ("m3", "Best regards")):
+        answer = f"Hello,\nOn Monday Lea wrote:\n> {quoted}\nDo not contact me again."
+        assert crm.ingest(key, answer)["category"] == "opt_out"
+
+
+def test_an_erasure_request_below_an_unmarked_quote_needs_a_person():
+    body = "Hallo,\nAm 12.01.2027 schrieb Lea:\nGuten Tag\n\nPlease delete my data."
+    assert Crm().ingest("m1", body)["category"] == "needs_review"
+
+
+def test_a_stop_below_an_unmarked_quote_needs_a_person():
+    # Nothing shows where the quote ends, so the words can be theirs or ours.
+    crm = Crm()
+    body = "Hallo,\nAm 12.01.2027 schrieb Lea:\nGuten Tag\n\nBitte nicht mehr schreiben."
+    assert crm.ingest("m1", body)["category"] == "needs_review"
+    assert not crm.state.suppressions
 
 
 @pytest.mark.parametrize("structured", [True, False])

@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from test_sequence import BUYER, EXAMPLE, POLICY, RULES, Flow, local, rules_for
+from test_sequence import AGENT, BUYER, EXAMPLE, POLICY, RULES, Flow, local, rules_for
 from test_sequence_integration import DUE, START, ingest, started
 from test_statechart import QUESTION, THREAD, TUESDAY, WEDNESDAY, accept, answer
 
@@ -152,6 +152,174 @@ def test_agent_reminders_and_newer_reply_supersede_nudge():
     assert not snapshot(flow, due).reminders
     with pytest.raises(CommandRejected):
         flow.reserve("nudge", due)
+
+
+NUDGE = "2027-02-10 10:00"
+OWNER = RULES.profile.mailboxes.owner
+
+
+def waiting():
+    """We answered the buyer and the first reminder is due on NUDGE."""
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    flow.sync(DUE)
+    answer(flow, "human")
+    accept(flow, "answer")
+    return flow
+
+
+def remind(flow, key="nudge", when=NUDGE):
+    return flow.run(
+        "prepare_reply",
+        dict(
+            outreachId=key,
+            messageId="human",
+            to=BUYER,
+            prospectId=flow.buyer,
+            body="Did the room layout arrive?",
+        ),
+        when,
+    )
+
+
+def test_a_reminder_that_nobody_can_send_stays_visible_with_its_reason():
+    flow = waiting()
+    assert snapshot(flow, NUDGE).as_json()["deals"]["blocked"] == []
+    flow.run("suppress_recipient", dict(address=BUYER, reason="refusal", evidence="Phone"), DUE)
+    q = snapshot(flow, NUDGE)
+    (row,) = q.as_json()["deals"]["blocked"]
+    assert (row["prospectId"], row["kind"], row["reason"]) == (flow.buyer, "nudge", "suppressed")
+    assert "suppressed" in row["detail"]
+    assert choose_lane(q) != Lane.REPLIES  # it waits for a person, not for a run
+    assert snapshot(flow, "2027-02-10 20:00").as_json()["deals"]["blocked"] == [row]
+
+
+def test_a_reminder_without_a_received_message_is_listed_too():
+    flow = started()
+    ingest(flow, "call", OWNER, to=[BUYER], direction="outbound", inReplyTo=None, when=TUESDAY)
+    flow.run("update_deal", dict(prospectId=flow.buyer, transition="offer_sent"), TUESDAY)
+    (row,) = snapshot(flow, NUDGE).as_json()["deals"]["blocked"]
+    assert (row["kind"], row["reason"]) == ("nudge", "no_message")
+
+
+def test_no_reminder_while_a_colleague_may_have_answered():
+    flow = waiting()
+    remind(flow)
+    flow.sync(NUDGE)
+    assert snapshot(flow, NUDGE).reminders == (flow.buyer,)
+    colleague = "chef@acme.example"
+    ingest(flow, "other", colleague, inReplyTo=None, subject="Dinner", when=NUDGE)
+    q = snapshot(flow, NUDGE)
+    assert not q.reminders and q.as_json()["replies"][0]["holds"] == [flow.buyer]
+    with pytest.raises(CommandRejected, match="before a reminder"):
+        remind(flow, "again")
+    with pytest.raises(CommandRejected, match="before a reminder"):
+        flow.reserve("nudge", NUDGE)
+    flow.run("resolve_non_commercial", dict(messageId="other", evidence="Supplier"), NUDGE)
+    assert snapshot(flow, NUDGE).reminders == (flow.buyer,)
+    assert flow.reserve("nudge", NUDGE)["status"] == "sending"
+    assert flow.crm == rebuild(flow.ledger.values())
+
+
+def deal_update(flow, transition, when=DUE, **fields):
+    flow.run("update_deal", dict(prospectId=flow.buyer, transition=transition, **fields), when)
+
+
+def test_a_customer_of_a_won_deal_reaches_the_owner_and_the_deal_stays_won():
+    flow = waiting()
+    deal_update(flow, "won")
+    ingest(flow, "again", body=QUESTION, threadId=THREAD, when=NUDGE)
+    assert flow.crm.deals[flow.buyer].stage == "won"
+    q = snapshot(flow, NUDGE)
+    (row,) = q.as_json()["replies"][1:]
+    assert (row["id"], row["state"]) == ("again", "owner")
+    assert not q.reminders and choose_lane(q) != Lane.REPLIES
+    other = ingest(flow, "third", body=QUESTION, threadId=THREAD, when="2027-02-11 10:00")
+    assert other["category"] == "reply"
+    flow.run("resolve_non_commercial", dict(messageId="again", evidence="Done by phone"), NUDGE)
+    later = "2027-02-12 10:00"
+    assert [r.id for r in snapshot(flow, later).replies] == ["human", "third"]
+    # The owner writes back from their own mailbox.
+    ingest(flow, "mine", OWNER, to=[BUYER], direction="outbound", when=later)
+    assert [r.id for r in snapshot(flow, later).replies] == ["human"]
+    assert flow.crm == rebuild(flow.ledger.values())
+
+
+@pytest.mark.parametrize("stage,state", [("won", ReplyState.OWNER), ("lost", ReplyState.AGENT)])
+def test_unclear_mail_after_a_closed_deal_is_still_read(stage, state):
+    flow = waiting()
+    deal_update(flow, stage, reason="Budget", evidence="human")
+    ingest(flow, "unclear", inReplyTo=None, subject="Dinner", when=NUDGE)
+    assert snapshot(flow, NUDGE).replies[-1].state == state
+
+
+OWNER_MAIL = {
+    "in the thread, with the agent in copy": dict(to=[BUYER], cc=[AGENT], threadId=THREAD),
+    "in a new thread": dict(to=[BUYER], cc=[AGENT], threadId="other", inReplyTo=None),
+    "from the Sent folder": dict(to=[BUYER], direction="outbound"),
+}
+
+
+@pytest.mark.parametrize("mail", OWNER_MAIL.values(), ids=OWNER_MAIL)
+def test_the_agent_answers_again_after_the_owner_hands_back(mail):
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    ingest(flow, "mine", OWNER, when=WEDNESDAY, **mail)
+    flow.sync(DUE)
+    assert snapshot(flow, DUE).replies[0].state == ReplyState.OWNER
+    deal_update(flow, "hand_back")
+    assert snapshot(flow, DUE).replies[0].state == ReplyState.AGENT
+    answer(flow, "human")
+    accept(flow, "answer")
+    assert flow.crm.deals[flow.buyer].next_action.assignee == "prospect"
+    flow.sync(NUDGE)
+    later = snapshot(flow, NUDGE)
+    assert "human" not in {r.id for r in later.replies}
+    assert [r["kind"] for r in later.as_json()["deals"]["reminders"]] == ["nudge"]
+    # A later mail from the owner takes the conversation again.
+    ingest(flow, "more", OWNER, when=NUDGE, **mail)
+    later = snapshot(flow, NUDGE)
+    assert {r.state for r in later.replies} == {ReplyState.OWNER} and not later.reminders
+
+
+def test_a_hand_back_answers_what_the_prospect_wrote_to_the_owner():
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    ingest(flow, "mine", OWNER, to=[BUYER], cc=[AGENT], threadId=THREAD, when=WEDNESDAY)
+    ingest(flow, "private", body=QUESTION, to=[OWNER], threadId=THREAD, when=WEDNESDAY)
+    flow.sync(DUE)
+    deal_update(flow, "hand_back")
+    assert flow.crm.deals[flow.buyer].reply_to == "private"
+    answer(flow, "private")
+    accept(flow, "answer")
+    # A new question after the hand back keeps the earlier mail of the owner released.
+    ingest(flow, "next", body=QUESTION, threadId=THREAD, when=NUDGE)
+    assert flow.crm.deals[flow.buyer].handed_back_at
+    flow.sync(NUDGE)
+    assert [r.state for r in snapshot(flow, NUDGE).replies] == [ReplyState.AGENT]
+
+
+def test_a_hand_back_still_waits_for_unread_mail_from_others():
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    ingest(flow, "unclear", "manager@acme.example", body="", threadId=THREAD, when=WEDNESDAY)
+    ingest(flow, "mine", OWNER, to=[BUYER], cc=[AGENT], threadId=THREAD, when=WEDNESDAY)
+    flow.sync(DUE)
+    deal_update(flow, "hand_back")
+    with pytest.raises(CommandRejected, match="review newer inbound"):
+        answer(flow, "human")
+
+
+def test_a_parked_deal_is_not_a_blocked_reminder():
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    flow.sync(DUE)
+    answer(flow, "human")
+    accept(flow, "answer")
+    flow.run("park", dict(prospectId=flow.buyer, reason="On leave"), DUE)
+    flow.sync(NUDGE)
+    later = snapshot(flow, NUDGE)
+    assert not later.reminders and later.as_json()["deals"]["blocked"] == []
 
 
 def test_parked_dossier_and_expiry_cannot_be_bypassed():

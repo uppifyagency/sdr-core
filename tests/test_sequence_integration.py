@@ -7,6 +7,7 @@ from test_sequence import AGENT, BUYER, Flow, local
 from sdr_core.core.codec import decode, encode
 from sdr_core.core.commands import CommandRejected, apply, rebuild
 from sdr_core.core.model import CrmState, EmailAddress
+from sdr_core.core.queue import build_queue
 from sdr_core.core.sequence import sequence_of
 
 START = "2027-02-01 10:00"
@@ -104,6 +105,81 @@ def test_hard_bounce_uses_recipient_not_daemon():
     assert view(flow).next_step is None
     with pytest.raises(CommandRejected, match="hard_bounce"):
         flow.prepare("second", flow.buyer, BUYER, 2, DUE)
+
+
+NEW = "office@acme.example"
+
+
+def replace_address(flow, *addresses, when=DUE):
+    flow.run(
+        "edit_prospect",
+        dict(
+            prospectId=flow.buyer,
+            name="Acme",
+            country="IT",
+            segment="restaurants",
+            contacts=[dict(email=address) for address in addresses],
+        ),
+        when,
+    )
+
+
+def bounced_rows(flow):
+    data = build_queue(flow.crm, flow.crm.operations, local(DUE)).as_json()
+    return [row["email"] for row in data["bouncedContacts"]]
+
+
+def test_a_bounced_first_contact_is_listed_and_a_new_address_gets_its_own_first_step():
+    flow = started()
+    bounce(flow, "hard", BUYER, "5.1.1")
+    flow.sync(DUE)
+    assert bounced_rows(flow) == [BUYER]
+    # The dead address is still on the record, so nothing starts again.
+    replace_address(flow, NEW, BUYER)
+    assert flow.crm.prospects[flow.buyer].stage == "contacted"
+    assert bounced_rows(flow) == [BUYER]
+    replace_address(flow, NEW)
+    assert not bounced_rows(flow)
+    assert flow.crm.prospects[flow.buyer].stage == "to_contact"
+    (row,) = build_queue(flow.crm, flow.crm.operations, local(DUE)).as_json()["newContacts"]
+    assert row["email"] == NEW
+    # The first email never arrived, so the same text is not a repetition.
+    flow.send("again", flow.buyer, NEW, 1, DUE, body=flow.crm.outbox["first"].body)
+    assert flow.crm.prospects[flow.buyer].stage == "contacted"
+    assert flow.crm == rebuild(flow.ledger.values())
+
+
+def test_the_sent_copy_of_an_uncertain_step_is_not_mail_written_outside_the_crm():
+    flow = started()
+    flow.prepare("second", flow.buyer, BUYER, 2, DUE)
+    flow.sync(DUE)
+    flow.reserve("second", DUE)
+    flow.outcome("second", "unknown", DUE)
+    ingest(flow, "copy", AGENT, direction="outbound", to=[BUYER], threadId="T-first")
+    data = build_queue(flow.crm, flow.crm.operations, local(DUE)).as_json()
+    assert data["uncertain"] == ["second"]
+    assert data["stopped"]["followUp"] == {"in_flight": 1}
+
+
+def test_a_parked_bounce_leaves_the_list_until_its_date():
+    flow = started()
+    bounce(flow, "hard", BUYER, "5.1.1")
+    flow.run("park", dict(prospectId=flow.buyer, reason="No address found"), DUE)
+    assert not bounced_rows(flow)
+
+
+@pytest.mark.parametrize("sender", [BUYER, "manager@acme.example"])
+def test_a_new_address_after_an_answer_or_a_delivered_step_starts_nothing(sender):
+    flow = started()
+    if sender == BUYER:
+        replace_address(flow, NEW)  # step 1 arrived
+        assert flow.crm.prospects[flow.buyer].stage == "contacted"
+    else:
+        bounce(flow, "hard", BUYER, "5.1.1")
+        ingest(flow, "no", sender, "We are not interested.", threadId="T-first")
+        replace_address(flow, NEW)
+    with pytest.raises(CommandRejected, match="not eligible for a first step"):
+        flow.prepare("again", flow.buyer, NEW, 1, DUE)
 
 
 def test_temp_failure_stops_at_second_bounce_for_this_address_only():

@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
-from sdr_core.core import activity, evidence, work
+from sdr_core.core import activity, evidence, inbound, work
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.inbound import IngestMessage
@@ -51,6 +51,9 @@ from sdr_core.core.sequence import (
     Reserve,
     ResumeFollowUps,
     ResumeHistory,
+    admit_reply,
+    admit_reserve,
+    admit_step,
     content_hash,
     pause_follow_ups,
     prepare_reply,
@@ -135,7 +138,7 @@ class Handler(Generic[P]):
     run: Callable[[CrmState, P, datetime], tuple[CrmState, JsonObject]]
     # Checked once, when a new command is accepted. Replay skips it, so a rule added later
     # never refuses a command the ledger already holds.
-    admit: Callable[[CrmState, P], None] | None = None
+    admit: Callable[[CrmState, P, datetime], None] | None = None
 
 
 def fingerprint(command: Command) -> str:
@@ -171,7 +174,7 @@ def apply(crm: CrmState, ledger: Ledger, command: Command, revision: int) -> App
         return Applied(crm, ledger, previous, replayed=True)
     handler = HANDLERS.get(command.type)
     if handler is not None and handler.admit is not None:
-        handler.admit(crm, decode(handler.payload, command.payload, "$.payload"))
+        handler.admit(crm, decode(handler.payload, command.payload, "$.payload"), command.at)
     updated, result = _run(crm, command)
     entry = LedgerEntry(command, fingerprint(command), result, revision)
     return Applied(updated, {**ledger, command.command_id: entry}, result, replayed=False)
@@ -235,6 +238,11 @@ def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
     for entry in sorted(entries, key=lambda entry: entry.revision):
         if crm.operations is None and entry.command.type in ("prepare_step", "reserve"):
             crm = _legacy_send(crm, entry)
+        elif entry.command.type == "ingest_message":
+            # What the message meant on arrival, even if the rules have changed since.
+            payload = decode(IngestMessage, entry.command.payload, "$.payload")
+            known = inbound.recorded(entry.result)
+            crm, _ = activity.ingest_message(crm, payload, entry.command.at, known)
         else:
             crm, _ = _run(crm, entry.command)
     return crm
@@ -246,13 +254,14 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "resolve_non_commercial": Handler(
         activity.ResolveNonCommercial, activity.resolve_non_commercial
     ),
-    "prepare_reply": Handler(PrepareReply, prepare_reply),
+    "confirm_reply": Handler(activity.ConfirmReply, activity.confirm_reply),
+    "prepare_reply": Handler(PrepareReply, prepare_reply, admit_reply),
     "resume_history": Handler(ResumeHistory, resume_history),
     "configure_sending": Handler(SendingPolicy, configure_sending),
     "begin_mailbox_sync": Handler(MailboxScan, begin_mailbox_sync),
     "record_mailbox_sync": Handler(MailboxSync, record_mailbox_sync),
-    "prepare_step": Handler(PrepareStep, prepare_step),
-    "reserve": Handler(Reserve, reserve),
+    "prepare_step": Handler(PrepareStep, prepare_step, admit_step),
+    "reserve": Handler(Reserve, reserve, admit_reserve),
     "outcome": Handler(RecordOutcome, record_outcome),
     "pause_follow_ups": Handler(PauseFollowUps, pause_follow_ups),
     "resume_follow_ups": Handler(ResumeFollowUps, resume_follow_ups),

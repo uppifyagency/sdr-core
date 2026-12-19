@@ -85,6 +85,10 @@ def test_reset_dates():
     parse = FakeRuntime().resume_at
     assert parse("try again at 12:05 AM", now) == now.replace(day=9, hour=0, minute=5)
     assert parse(CODEX_LIMIT, now) is None
+    # The same minute, or just after it, is not a day away.
+    for late in (timedelta(0), timedelta(seconds=40), timedelta(minutes=4)):
+        assert parse("resets 11pm", now + late) == now + late + timedelta(minutes=1)
+    assert parse("resets 11pm", now + timedelta(minutes=6)) == now + timedelta(days=1)
     assert parse("resets 1pm (Bad/Zone)", now) is None
     assert parse("try again later", now) is None
 

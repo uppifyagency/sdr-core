@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from sdr_core.core.content_policy import check_content, render_body
+from sdr_core.core.content_policy import check_characters, check_content, render_body
 from sdr_core.core.model import (
     CommandRejected,
     Contact,
@@ -107,6 +107,7 @@ def test_subject_links_and_copy_similarity_exclude_the_signature():
     previous = replace(
         draft("Hello Max I like the vaulted ceiling in your room"),
         id=OutreachId("other"),
+        prospect_id=ProspectId("P-HALL"),
         to=EmailAddress("max@hall.example"),
     )
     with pytest.raises(CommandRejected, match="similar"):
@@ -137,3 +138,32 @@ def test_old_profiles_default_to_no_price_and_no_experiments():
     profile = parse_profile(data)
     assert not profile.pricing.allow_first_step
     assert not profile.labels
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Una sala in citt?, con soffitti alti.",
+        "Le scrivo perch? non trovo il piano.",
+        "La sala ? pronta da maggio.",
+        "Il caff\ufffd vicino alla piazza.",
+        "Das Geb?ude ist laut.",
+    ],
+)
+def test_copy_with_lost_accents_is_refused(text):
+    with pytest.raises(CommandRejected, match="accents are lost"):
+        check_characters(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Is the room loud? We can measure it.",
+        "\u00bfEs ruidosa la sala? S\u00ed o no.",
+        "Who decides?\nthe owner, I suppose.",
+        "See https://room.example/plan?floor=two and room.example/?a=b for the plan.",
+        "Really?!",
+    ],
+)
+def test_ordinary_questions_and_links_pass(text):
+    check_characters(text)

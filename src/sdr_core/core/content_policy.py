@@ -88,6 +88,16 @@ def _language(body: str) -> str | None:
     return scores[0][1] if scores[0][0] > scores[1][0] else None
 
 
+def check_characters(text: str) -> None:
+    """A broken encoding turns accents into question marks: "citt?", "perch? non"."""
+    plain = re.sub(r"\S*[/=]\S*", " ", text)
+    broken = re.search(r"[^\W\d_]\?(?:,|[^\W\d_])", plain) or any(
+        found[1].islower() for found in re.finditer(r"\?[ \t]+([^\W\d_])", plain)
+    )
+    if broken or "\ufffd" in text:
+        raise CommandRejected("accents are lost, or a question mark stands inside a sentence")
+
+
 def _words(text: str) -> list[str]:
     return re.findall(r"\w+", text.casefold())
 
@@ -135,7 +145,8 @@ def check_content(
     )[-200:]
     words = _words(body)
     for other in recent:
-        if other.to != outreach.to:
+        # The same prospect gets the same text again only when its first address was wrong.
+        if other.to != outreach.to and other.prospect_id != outreach.prospect_id:
             prior = _words(_copy(profile, other.body))
             ratio = SequenceMatcher(None, words, prior, autojunk=False).ratio()
             if ratio * 100 >= profile.content.similarity_percent:

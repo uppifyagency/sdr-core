@@ -120,6 +120,9 @@ class Diagnostics:
                 second=0,
                 microsecond=0,
             )
+            if timedelta() <= local - reset < timedelta(minutes=5):
+                # The notice rounds to the minute. The limit is ending now, not tomorrow.
+                return local + timedelta(minutes=1)
             if reset <= local and not year:
                 reset = reset.replace(year=reset.year + 1) if month else reset + timedelta(days=1)
             return reset if reset > local else None

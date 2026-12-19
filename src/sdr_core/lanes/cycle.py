@@ -152,11 +152,11 @@ def run_once(
             before_pause()
             if not active.is_file():
                 return beat(Outcome("suspended"))
-        state = (
-            decode(State, json.loads(state_path.read_text(encoding="utf-8")))
-            if state_path.exists()
-            else State({}, None)
-        )
+        try:
+            state = decode(State, json.loads(state_path.read_text(encoding="utf-8")))
+        except (FileNotFoundError, ValueError):
+            # Damaged state would stop every run. A pause that still holds comes back at once.
+            state = State({}, None)
         if state.resume_at and clock() < state.resume_at:
             return beat(
                 Outcome("paused", resume_at=state.resume_at),

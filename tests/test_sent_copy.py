@@ -387,7 +387,7 @@ def test_no_copy_or_two_copies_prove_nothing(world):
 
 def test_anything_in_quarantine_keeps_the_attempt_open(world):
     world.dispatch()
-    world.mail("stranger@faraway.example", body="")
+    world.mail("stranger@faraway.example", id="")
     assert world.status() == "unknown"
 
 

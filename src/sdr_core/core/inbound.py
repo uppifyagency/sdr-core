@@ -9,8 +9,9 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import NamedTuple
 
-from sdr_core.core.codec import JsonObject, encode
+from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.model import (
     Category,
     Classification,
@@ -99,9 +100,66 @@ OPT_OUT = re.compile(
     r"|ne plus (?:me |nous )?contacter|ne m['\u2019][ée]crivez plus"
     r"|(?:me|nous) retirer de (?:votre |la )?liste|ne veux plus recevoir"
     r"|cessez de (?:m['\u2019]|nous )(?:envoyer|[ée]crire)"
+    # The same requests made by a company, "us" instead of "me". "We do not want to receive" also
+    # starts ordinary sentences, so it needs "more", "nothing" or your mail.
+    r"|non (?:desideriamo|vogliamo) (?:pi[uù] (?:ricevere|essere contattat[ei])"
+    r"|essere contattat[ei]|ricevere (?:pi[uù]|altr[eai]|ulteriori|alcun\w*|nessun\w*|nulla|niente"
+    r"|(?:le )?(?:vostr|quest)\w+ (?:e-?mail|mail|messagg|comunicazion|offert)))"
+    r"|(?:rimuover|toglier|cancellar|disiscriver)(?:mi|ci) d\w+(?:['\u2019]\s*| )(?:\w+ ){0,2}"
+    r"(?:list|mailing|elenc|newsletter|rubric|database|contatt|indirizz)"
+    r"|remove us from (?!the (?:waiting|guest))(?:\w+ ){0,3}(?:\w*list|mailing|database|newsletter"
+    r"|contacts|records|crm|system|e-?mail)|remove us(?=\s*(?:[.!,;]|$))|unsubscribe us"
+    r"|don['\u2019]t (?:contact|email|write to) us|stop writing to (?:me|us)"
+    r"|ne nous (?:contactez|[ée]crivez) plus|ne (?:souhaitons|voulons) plus recevoir"
+    r"|(?:elim[ií]n(?:en|e|ad)|b[oó]rr(?:en|e|ad))nos de|(?:d[ae]r|den|de|dad)nos de baja"
+    r"|no nos (?:contacte[ns]?|escrib[ao]n?) m[aá]s"
+    r"|no (?:deseamos|queremos) recibir (?:m[aá]s\b|nada|ning[uú]n\w*|otr[oa]s"
+    r"|(?:sus|vuestr[oa]s|est[oa]s) (?:correo|e-?mail|mensaj|ofert))"
+    r"|remov(?:a|am)-nos|n[aã]o nos (?:contate|contactem?|escrevam?) mais"
+    r"|n[aã]o (?:queremos|desejamos) (?:mais receber|receber (?:mais\b|nada|nenhum\w*|outr[oa]s"
+    r"|(?:os |as )?(?:seus|suas|vossos|vossas|est[ea]s|ess[ea]s) (?:e-?mail|mensage|propost"
+    r"|ofert)))|entfernen sie uns"
     r")"
     r"|^\W*(?:please\s+)?(?:unsubscribe|stop)\W*$",
     re.I | re.M,
+)
+MONTHS = (
+    r"(?:january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|dicembre"
+    r"|janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre"
+    r"|d[ée]cembre|januar|februar|märz|juni|juli|oktober|dezember"
+    r"|enero|febrero|abril|mayo|junio|julio|septiembre|octubre|noviembre|diciembre"
+    r"|janeiro|fevereiro|março|maio|junho|julho|setembro|outubro|novembro|dezembro)\b"
+)
+# A stop has a limit only when the limit follows it at once: "do not contact me by phone", "stop
+# sending me PDFs", "do not write to us before June". A phone or a date elsewhere in the text, such
+# as "as I said on the phone" or opening hours in a signature, limits nothing.
+STOP_LIMIT = re.compile(
+    r"(?:\s+(?:me|us|mi|ci|again|any ?more|pi[uù]|plus|m[aá]s|mais|mehr|mich|uns"
+    r"|essere contattat\w))*\s+(?:(?:(?:by|over the|on the|via) (?:tele)?phone"
+    r"|(?:per|al|via) telefono|telefonicamente"
+    r"|(?:par|au) t[ée]l[ée]phone|por tel[ée]fon[oe]|telefonisch|per telefon)\b(?!\s*[:+(\d])"
+    r"|(?:the |your |these )?(?:pdfs?|attachments?|allegati)\b"
+    r"|(?:before|until|till|prima d\w+|fino a\w*|avant|jusqu\S*|antes d\w+|hasta|at[ée]|vor|bis)"
+    r"\s+(?:[\w.]+\s+){0,3}(?:\d{1,2}[./]\d|" + MONTHS + r")"
+    # An hour counts only on the same line: a signature can start with opening hours.
+    r"|(?<=[ \t])(?:before|until|till|prima delle|fino alle|avant|antes de las|vor|bis) \d{1,2}\b)",
+    re.I,
+)
+# Words after the limit, or a sentence elsewhere, that make the stop a full one.
+WRITING = (
+    r"(?:mail|correo|mess?a[gj]|nachricht|writ|scriv|[ée]cri[rtv]|schreib|escrib|escrev|disturb)"
+)
+STOP_EVERYTHING = re.compile(
+    WRITING + r"|\bany(?!\s*more)|\bever\b"
+    r"|\b(?:or|nor|and|o|e|né|ou|oder|und|et|y|ni)\b",
+    re.I,
+)
+NO_MAIL = re.compile(
+    r"(?:\b(?:no|not|never|stop|non|nessun\w*|niente|basta|ne|pas|nicht|nie|kein\w*|n[aã]o|ni|sin"
+    r"|neanche|nemmeno|neppure|tampoco|neither|nor)\b|n['\u2019]t\b)[^.!?;\n]*" + WRITING + r""
+    r"|\bleave (?:me|us) alone\b",
+    re.I,
 )
 # "Only" guard: "not interested only in X, we also want Y" asks for more, it does not refuse.
 REFUSAL = re.compile(
@@ -136,6 +194,22 @@ DSN_RECIPIENT = re.compile(
 )
 # The current text ends where the quoted conversation starts.
 QUOTE_START = re.compile(r"\s*(On .+wrote:|Il .+ha scritto:|Da:|From:|[-_]{3,})", re.I)
+# Other languages, and long headers that a mail client wrapped. The long ones carry a date.
+QUOTE_HEADER = re.compile(
+    r"\s*(?:(?:Da|From|Von|De) ?:.*|(?=.*\d)(?:On .+ wrote|Il .+ ha scritto|Am .+ schrieb(?: .+)?"
+    r"|Le .+ a [ée]crit|El .+ escribi[óo]|Em .+ escreveu)\s*:\s*)",
+    re.I,
+)
+QUOTE_HEADER_LINES = 3
+MAX_HEADER = 500
+# A mail client may have broken a quoted line this long, or an unfinished one of half the length.
+WRAPPED_LINE = 60
+# The other lines of a header that starts with "From:".
+QUOTE_FIELD = re.compile(
+    r"\s*(?:sent|date|to|cc|subject|inviato|data|a|oggetto|gesendet|datum|an|betreff|envoy[ée]"
+    r"|[àa]|objet|enviad[oa]|fecha|para|as+unto) ?:",
+    re.I,
+)
 STATUS_SHAPE = re.compile(r"\d\.\d{1,3}\.\d{1,3}")
 
 
@@ -171,20 +245,69 @@ class IngestMessage:
         return found[0].strip().lower() if found else None
 
 
+def _quote_header(lines: list[str]) -> int:
+    """How many lines the quote header at the start of `lines` takes; 0 when there is none."""
+    if not lines[0].strip():
+        return 0
+    if QUOTE_START.match(lines[0]):
+        return 1
+    for size in range(1, QUOTE_HEADER_LINES + 1):
+        header = " ".join(lines[:size])
+        if len(header) <= MAX_HEADER and QUOTE_HEADER.fullmatch(header):
+            return size
+    return 0
+
+
+class _Split(NamedTuple):
+    written: str  # what the sender wrote now
+    sure: str  # the same without lines that may be the broken end of a quoted line
+    below: str  # the text below a quote header that has no ">" marks
+
+
+def _split_quote(body: str) -> _Split:
+    """Separate the sender's words from the quoted conversation.
+
+    When the quote has ">" marks, the text below it is an answer like the text above it.
+    Without marks, nothing shows where the quote ends. A mail client can also wrap a long
+    quoted line and leave its end without a mark.
+    """
+    written, sure = [], []
+    broken = False
+    lines = body.splitlines()
+    while lines:
+        if size := _quote_header(lines):
+            # These headers always ended the text. Our own closing line below them can look like
+            # a stop, so they stay as they are.
+            certain = QUOTE_START.match(lines[0])
+            lines = lines[size:]
+            fields = (line for line in lines if line.strip() and not QUOTE_FIELD.match(line))
+            first = next(fields, "")
+            if not first.lstrip().startswith(">"):
+                below = "" if certain else "\n".join(lines)
+                return _Split("\n".join(written), "\n".join(sure), below)
+            lines = lines[lines.index(first) :]
+        line = lines.pop(0)
+        text = line.strip()
+        if text.startswith(">"):
+            finished = text.endswith((".", "!", "?", ":"))
+            broken = len(text) > (WRAPPED_LINE if finished else WRAPPED_LINE / 2)
+            continue
+        if not text and written and not written[-1].strip():
+            continue  # one blank line says as much as many, and is faster to search
+        broken = broken and bool(text)
+        written.append(line)
+        sure.append("" if broken else line)
+    return _Split("\n".join(written), "\n".join(sure), "")
+
+
 def current_text(body: str) -> str:
     """The text the sender wrote now: quoted lines and the quoted conversation are dropped."""
-    lines = []
-    for line in body.splitlines():
-        if QUOTE_START.match(line):
-            break
-        if not line.lstrip().startswith(">"):
-            lines.append(line)
-    return "\n".join(lines)
+    return _split_quote(body).written
 
 
 def _request_text(message: IngestMessage) -> str:
     # A new subject can itself be the request. Ignore inherited conversation titles.
-    body = current_text(message.body)
+    body = _split_quote(message.body).sure
     if re.match(r"^(?:re|fw|fwd|aw|sv|r):", message.subject.strip(), re.I):
         return body
     return message.subject + "\n" + body
@@ -196,6 +319,20 @@ def erasure_request(text: str) -> str | None:
         if not ERASURE_DENIED.search(clause):
             return match.group()
     return None
+
+
+def _stop_is_limited(text: str) -> bool:
+    """Every stop in the text has a limit, so a person must read what it leaves open."""
+    if NO_MAIL.search(text) or REFUSAL.search(text) or STOP_WITHOUT_QUESTION.search(text):
+        return False
+    stops = list(OPT_OUT.finditer(text))
+    for stop in stops:
+        limit = STOP_LIMIT.match(text, stop.end())
+        if not limit:
+            return False
+        if STOP_EVERYTHING.search(re.split(r"[.!?;]|\n\s*\n", text[limit.end() :])[0]):
+            return False
+    return bool(stops)
 
 
 def _is_auto_reply(message: IngestMessage, subject: str, text: str) -> bool:
@@ -242,17 +379,31 @@ def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress
             sender,
         )
     text = _request_text(message).lower()
-    if OPT_OUT.search(text) or ("?" not in text and STOP_WITHOUT_QUESTION.search(text)):
+    written, _, below = _split_quote(message.body.lower())
+    if _stop_is_limited(text):
+        return Category.NEEDS_REVIEW, "a request to stop that has a limit", sender
+    if OPT_OUT.search(text) or ("?" not in written and STOP_WITHOUT_QUESTION.search(text)):
         return Category.OPT_OUT, "explicit request not to be contacted in the current text", sender
     if _is_auto_reply(message, subject, text) and not erasure_request(text):
         return Category.AUTO_REPLY, "automatic reply header or wording; not a person", sender
     if REFUSAL.search(text):
+        if re.search(r"\?(?!\S)", written):  # not the "?" inside a link
+            return Category.NEEDS_REVIEW, "a refusal beside a question", sender
         return Category.REFUSAL, "explicit refusal in the current text", sender
-    if ADMIN_SUBJECT.search(subject):
+    if any(
+        OPT_OUT.search(part) or erasure_request(part) for part in (written, below)
+    ) or REFUSAL.search(written):
+        # The sender's request or our own quoted words: the mail does not say which.
+        return Category.NEEDS_REVIEW, "a possible request to stop in the quoted text", sender
+    if "\ufffd" in text + written:
+        return Category.NEEDS_REVIEW, "some characters of the text are lost", sender
+    # Someone who answers us writes to us, whatever the subject says.
+    linked = message.in_reply_to or message.references
+    if not linked and ADMIN_SUBJECT.search(subject):
         return Category.ADMIN, "administrative subject", sender
-    if NON_COMMERCIAL.search(subject + "\n" + text[:300]):
+    if not linked and NON_COMMERCIAL.search(subject + "\n" + text[:300]):
         return Category.NON_COMMERCIAL, "newsletter, code or security notice", sender
-    if text.strip() and (message.in_reply_to or message.references):
+    if (text + written).strip() and linked:
         return Category.REPLY, "inbound message linked to a conversation", sender
     return Category.NEEDS_REVIEW, "not enough to classify automatically", sender
 
@@ -307,8 +458,20 @@ def halts_sequence(state: CrmState, classification: Classification) -> bool:
     return classification.category.halts_sequence
 
 
+def bounced(state: CrmState, address: EmailAddress) -> bool:
+    """One permanent failure or two temporary ones ended the sequence to this address."""
+    return any(
+        address in item.subjects and halts_sequence(state, item)
+        for item in state.classifications.values()
+        if item.category in (Category.HARD_BOUNCE, Category.SOFT_BOUNCE)
+    )
+
+
 def sequence_halt(state: CrmState, prospect_id: ProspectId) -> Classification | None:
-    """The latest inbound classification linked to the prospect that halts its sequence."""
+    """The latest inbound classification linked to the prospect that halts its sequence.
+    The bounce of an address that left the record says nothing about the new one."""
+    prospect = state.prospects.get(prospect_id)
+    current = {contact.email for contact in prospect.contacts} if prospect else set()
     linked = sorted(
         (m for m in state.messages.values() if prospect_id in m.prospect_ids),
         key=lambda m: (m.at, m.id),
@@ -317,6 +480,12 @@ def sequence_halt(state: CrmState, prospect_id: ProspectId) -> Classification | 
         state.classifications[m.id]
         for m in linked
         if m.direction is Direction.INBOUND and halts_sequence(state, state.classifications[m.id])
+    ]
+    halting = [
+        item
+        for item in halting
+        if item.category not in (Category.HARD_BOUNCE, Category.SOFT_BOUNCE)
+        or not current.isdisjoint(item.subjects)
     ]
     return halting[-1] if halting else None
 
@@ -327,14 +496,48 @@ def _result(classification: Classification, message: Message) -> JsonObject:
     return encoded | {"prospectIds": [str(p) for p in message.prospect_ids]}
 
 
+def recorded(result: JsonObject) -> Classification | None:
+    """The classification a past ingest returned. A replay keeps it when the rules change."""
+    try:
+        return decode(Classification, {k: v for k, v in result.items() if k != "prospectIds"})
+    except ValueError:
+        return None
+
+
+CONFIRMED = "confirmed as a reply: "
+
+
+def confirm(crm: CrmState, message: Message, evidence: str) -> CrmState:
+    """Store a person's reading of a message: a human reply from its linked prospect."""
+    linked = set(message.prospect_ids)
+    item = Classification(message.id, Category.REPLY, CONFIRMED + evidence, (message.sender,))
+    crm = dataclasses.replace(
+        crm,
+        messages={**crm.messages, message.id: message},
+        classifications={**crm.classifications, message.id: item},
+    )
+    return _mark_replied(_stop_steps(crm, linked), linked)
+
+
+def _stop_steps(crm: CrmState, linked: set[ProspectId]) -> CrmState:
+    return stop_ready(
+        crm, lambda o: o.prospect_id in linked and isinstance(o.purpose, SequenceStep)
+    )
+
+
 def ingest_message(
-    crm: CrmState, payload: IngestMessage, at: datetime
+    crm: CrmState,
+    payload: IngestMessage,
+    at: datetime,
+    recorded: Classification | None = None,
 ) -> tuple[CrmState, JsonObject]:
-    classification = classify(payload)
+    classification = recorded or classify(payload)
     stored = crm.messages.get(payload.id)
     if stored is not None:
         # The same mailbox message seen again under another command id changes nothing.
-        if stored.sender != payload.sender or crm.classifications.get(payload.id) != classification:
+        known = crm.classifications.get(payload.id)
+        confirmed = known is not None and known.evidence.startswith(CONFIRMED)
+        if stored.sender != payload.sender or (known != classification and not confirmed):
             raise CommandRejected(f"conflicting message for id {payload.id}")
         return crm, _result(classification, stored)
     category = classification.category
@@ -374,12 +577,7 @@ def ingest_message(
         bounced = set(classification.subjects)
         crm = stop_ready(crm, lambda outreach: outreach.to in bounced)
     if halts:
-        crm = stop_ready(
-            crm,
-            lambda outreach: (
-                outreach.prospect_id in linked and isinstance(outreach.purpose, SequenceStep)
-            ),
-        )
+        crm = _stop_steps(crm, linked)
     if category is Category.REPLY:
         crm = _mark_replied(crm, linked)
     return crm, _result(classification, message)

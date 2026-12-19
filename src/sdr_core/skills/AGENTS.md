@@ -59,7 +59,8 @@ are in {{profile.calendar.tz}}.
 
 Run `sdr --help` for the commands and their fields. A command that fails prints the reason.
 Use the installation's data directory and profile. For `park`, `park-batch`, `update-deal`,
-`resolve-non-commercial`, `experiment` and `record-report`, pass `--command-id` and a JSON
+`resolve-non-commercial`, `confirm-reply`, `experiment` and `record-report`, pass
+`--command-id` and a JSON
 object in `--payload`. Reuse the same id only when retrying the same action.
 
 1. **Read the queue** with the command for your lane below. Check `sendableNow` before sending.

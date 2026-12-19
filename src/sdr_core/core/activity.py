@@ -91,6 +91,9 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
     waiting = frozenset(unconfirmed.union(*holds.values()))
     released = dict(owners.replies)
     for pid, deal in crm.deals.items():
+        if deal.handed_back_at:
+            key = ("prospect", pid)
+            released[key] = max(deal.handed_back_at, released.get(key, deal.handed_back_at))
         # The agent's move is newer than the owner's last mail only after a reply or a hand back.
         if (
             deal.next_action

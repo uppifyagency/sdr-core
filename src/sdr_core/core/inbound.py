@@ -99,37 +99,58 @@ OPT_OUT = re.compile(
     r"|ne plus (?:me |nous )?contacter|ne m['\u2019][ée]crivez plus"
     r"|(?:me|nous) retirer de (?:votre |la )?liste|ne veux plus recevoir"
     r"|cessez de (?:m['\u2019]|nous )(?:envoyer|[ée]crire)"
-    # The same requests made by a company, "us" instead of "me".
-    r"|non (?:desideriamo|vogliamo) (?:pi[uù] )?(?:ricevere|essere contattat[ei])"
-    r"|(?:rimuover|toglier|cancellar|disiscriver)(?:mi|ci) d"
-    r"|remove us from|please remove us|unsubscribe us"
+    # The same requests made by a company, "us" instead of "me". "We do not want to receive" also
+    # starts ordinary sentences, so it needs "more" or a kind of mail.
+    r"|non (?:desideriamo|vogliamo) (?:pi[uù] (?:ricevere|essere contattat[ei])"
+    r"|essere contattat[ei]"
+    r"|ricevere (?:\w+ ){0,3}(?:e-?mail|messagg|comunicazion|offert|pubblicit))"
+    r"|(?:rimuover|toglier|cancellar|disiscriver)(?:mi|ci) d\w+(?:['\u2019]\s*| )(?:\w+ ){0,2}"
+    r"(?:list|mailing|elenc|newsletter|rubric|database|contatt|indirizz)"
+    r"|remove us from (?:\w+ ){0,3}(?:\w*list|mailing|database|newsletter|contacts|records|system"
+    r"|e-?mail)|remove us(?=\s*(?:[.!,;]|$))|unsubscribe us"
     r"|don['\u2019]t (?:contact|email|write to) us|stop writing to (?:me|us)"
     r"|ne nous (?:contactez|[ée]crivez) plus|ne (?:souhaitons|voulons) plus recevoir"
     r"|(?:elim[ií]n(?:en|e|ad)|b[oó]rr(?:en|e|ad))nos de|(?:d[ae]r|den|de|dad)nos de baja"
-    r"|no nos (?:contacte[ns]?|escrib[ao]n?) m[aá]s|no (?:deseamos|queremos) recibir"
+    r"|no nos (?:contacte[ns]?|escrib[ao]n?) m[aá]s"
+    r"|no (?:deseamos|queremos) recibir (?:m[aá]s\b"
+    r"|(?:\w+ ){0,3}(?:correo|e-?mail|mensaj|ofert|public))"
     r"|remov(?:a|am)-nos|n[aã]o nos (?:contate|contactem?|escrevam?) mais"
-    r"|n[aã]o (?:queremos|desejamos) (?:mais )?receber|entfernen sie uns"
+    r"|n[aã]o (?:queremos|desejamos) (?:mais receber|receber (?:mais\b|(?:\w+ ){0,3}"
+    r"(?:e-?mail|mensage|propost|ofert|public)))|entfernen sie uns"
     r")"
     r"|^\W*(?:please\s+)?(?:unsubscribe|stop)\W*$",
     re.I | re.M,
 )
-# A contact stop can have a limit: "do not contact me by phone", "not before June". It is limited
-# only when the sentence names a limit and nothing that covers email or every message.
-CONTACT_STOP = re.compile(
-    r"contact|contat|send|writ|inviar|mandar|scriv|[ée]cri|envi|escrib|escrev|kontakt|schreib",
-    re.I,
+MONTHS = (
+    r"(?:january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|dicembre"
+    r"|janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre"
+    r"|d[ée]cembre|januar|februar|märz|juni|juli|oktober|dezember"
+    r"|enero|febrero|abril|mayo|junio|julio|septiembre|octubre|noviembre|diciembre"
+    r"|janeiro|fevereiro|março|maio|junho|julho|setembro|outubro|novembro|dezembro)\b"
 )
+# A stop has a limit only when the limit follows it at once: "do not contact me by phone", "stop
+# sending me PDFs", "do not write to us before June". A phone or a date elsewhere in the text, such
+# as "as I said on the phone" or opening hours in a signature, limits nothing.
 STOP_LIMIT = re.compile(
-    r"\b(?:by|over the|on the|via) (?:tele)?phone\b|\bphone calls?\b"
-    r"|\b(?:per|al|via) telefono\b|\btelefonicamente\b|\b(?:par|au) t[ée]l[ée]phone\b"
-    r"|\bpor tel[ée]fon[oe]\b|\btelefonisch\b|\bper telefon\b"
-    r"|\b(?:before|until|till)\b|\bprima (?:di|del|dell|della|dei)\b|\bfino a"
-    r"|\bavant\b|\bjusqu|\bantes d[eo]l?\b|\bhasta\b|\bat[ée] (?:ao?|o)\b|\b(?:vor|bis) "
-    r"|\b(?:pdfs?|brochures?|attachments?|allegati|cataloghi|catalogues?|catalogs?)\b",
+    r"(?:\s+(?:me|us|mi|ci|again|any ?more|pi[uù]|plus|m[aá]s|mais|mehr|mich|uns"
+    r"|essere contattat\w))*\s+(?:(?:(?:by|over the|on the|via) (?:tele)?phone"
+    r"|(?:per|al|via) telefono|telefonicamente"
+    r"|(?:par|au) t[ée]l[ée]phone|por tel[ée]fon[oe]|telefonisch|per telefon)\b(?!\s*[:+(\d])"
+    r"|(?:the |your |these )?(?:pdfs?|attachments?|allegati)\b"
+    r"|(?:before|until|till|prima d\w+|fino a\w*|avant|jusqu\S*|antes d\w+|hasta|at[ée]|vor|bis)"
+    r"\s+(?:[\w.]+\s+){0,3}(?:\d{1,2}[./]\d|" + MONTHS + r"))",
     re.I,
 )
+# Words after the limit, or a sentence elsewhere, that make the stop a full one.
 STOP_EVERYTHING = re.compile(
-    r"mail|mess?a[gj]|nachricht|\bany(?!\s*more)|\b(?:or|nor|and|o|e|né|ou|oder|und|et|y|ni)\b",
+    r"mail|mess?a[gj]|nachricht|\bany(?!\s*more)|\bever\b"
+    r"|\b(?:or|nor|and|o|e|né|ou|oder|und|et|y|ni)\b",
+    re.I,
+)
+NO_MAIL = re.compile(
+    r"(?:\b(?:no|not|never|stop|non|nessun\w*|niente|basta|ne|pas|nicht|nie|kein\w*|n[aã]o|ni|sin)\b"
+    r"|n['\u2019]t\b)[^.!?;\n]*(?:mail|mess?a[gj]|nachricht)",
     re.I,
 )
 # "Only" guard: "not interested only in X, we also want Y" asks for more, it does not refuse.
@@ -164,14 +185,20 @@ DSN_RECIPIENT = re.compile(
     r"^(?:Final|Original)-Recipient:\s*rfc822;\s*([^\s<>]+@[^\s<>]+)", re.I | re.M
 )
 # The current text ends where the quoted conversation starts.
-QUOTE_START = re.compile(r"\s*(On .+wrote:|Il .+ha scritto:|(?:Da|From|Von|De) ?:|[-_]{3,})", re.I)
-# Other languages, and long headers that a mail client wrapped. They always carry a date.
+QUOTE_START = re.compile(r"\s*(On .+wrote:|Il .+ha scritto:|Da:|From:|[-_]{3,})", re.I)
+# Other languages, and long headers that a mail client wrapped. The long ones carry a date.
 QUOTE_HEADER = re.compile(
-    r"\s*(?=.*\d)(?:On .+ wrote|Il .+ ha scritto|Am .+ schrieb(?: .+)?|Le .+ a [ée]crit"
-    r"|El .+ escribi[óo]|Em .+ escreveu)\s*:\s*",
+    r"\s*(?:(?:Da|From|Von|De) ?:.*|(?=.*\d)(?:On .+ wrote|Il .+ ha scritto|Am .+ schrieb(?: .+)?"
+    r"|Le .+ a [ée]crit|El .+ escribi[óo]|Em .+ escreveu)\s*:\s*)",
     re.I,
 )
 QUOTE_HEADER_LINES = 3
+# The other lines of a header that starts with "From:".
+QUOTE_FIELD = re.compile(
+    r"\s*(?:sent|date|to|cc|subject|inviato|data|a|oggetto|gesendet|datum|an|betreff|envoy[ée]"
+    r"|[àa]|objet|enviad[oa]|fecha|para|as+unto) ?:",
+    re.I,
+)
 STATUS_SHAPE = re.compile(r"\d\.\d{1,3}\.\d{1,3}")
 
 
@@ -207,19 +234,44 @@ class IngestMessage:
         return found[0].strip().lower() if found else None
 
 
+def _quote_header(lines: list[str]) -> int:
+    """How many lines the quote header at the start of `lines` takes; 0 when there is none."""
+    if QUOTE_START.match(lines[0]):
+        return 1
+    sizes = range(1, QUOTE_HEADER_LINES + 1)
+    return next((n for n in sizes if QUOTE_HEADER.fullmatch(" ".join(lines[:n]))), 0)
+
+
+def _split_quote(body: str) -> tuple[str, str]:
+    """The text the sender wrote now, and the text below a header that may be theirs too.
+
+    When the quote has ">" marks, the text below it is an answer like the text above it.
+    Without marks, nothing shows where the quote ends.
+    """
+    written = []
+    lines = body.splitlines()
+    while lines:
+        size = _quote_header(lines)
+        if size:
+            # These headers always ended the text. Our own closing line below them can look like
+            # a stop, so they stay as they are.
+            certain = QUOTE_START.match(lines[0])
+            lines = lines[size:]
+            fields = (line for line in lines if line.strip() and not QUOTE_FIELD.match(line))
+            first = next(fields, "")
+            if not first.lstrip().startswith(">"):
+                return "\n".join(written), "" if certain else "\n".join(lines)
+            lines = lines[lines.index(first) :]
+            continue
+        line = lines.pop(0)
+        if not line.lstrip().startswith(">"):
+            written.append(line)
+    return "\n".join(written), ""
+
+
 def current_text(body: str) -> str:
     """The text the sender wrote now: quoted lines and the quoted conversation are dropped."""
-    lines = []
-    source = body.splitlines()
-    for number, line in enumerate(source):
-        if QUOTE_START.match(line) or any(
-            QUOTE_HEADER.fullmatch(" ".join(source[number : number + size]))
-            for size in range(1, QUOTE_HEADER_LINES + 1)
-        ):
-            break
-        if not line.lstrip().startswith(">"):
-            lines.append(line)
-    return "\n".join(lines)
+    return _split_quote(body)[0]
 
 
 def _request_text(message: IngestMessage) -> str:
@@ -240,16 +292,14 @@ def erasure_request(text: str) -> str | None:
 
 def _stop_is_limited(text: str) -> bool:
     """Every stop in the text has a limit, so a person must read what it leaves open."""
+    if NO_MAIL.search(text) or REFUSAL.search(text) or STOP_WITHOUT_QUESTION.search(text):
+        return False
     stops = list(OPT_OUT.finditer(text))
     for stop in stops:
-        before = re.split(r"[.!?;]|\n\s*\n", text[: stop.start()])[-1]
-        after = re.split(r"[.!?;]|\n\s*\n", text[stop.end() :])[0]
-        sentence = before + stop.group() + after
-        if (
-            not CONTACT_STOP.search(stop.group())
-            or not STOP_LIMIT.search(sentence)
-            or STOP_EVERYTHING.search(stop.group() + after)
-        ):
+        limit = STOP_LIMIT.match(text, stop.end())
+        if not limit:
+            return False
+        if STOP_EVERYTHING.search(re.split(r"[.!?;]|\n\s*\n", text[limit.end() :])[0]):
             return False
     return bool(stops)
 
@@ -298,16 +348,20 @@ def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress
             sender,
         )
     text = _request_text(message).lower()
-    if _stop_is_limited(text) and not STOP_WITHOUT_QUESTION.search(text):
+    if _stop_is_limited(text):
         return Category.NEEDS_REVIEW, "a request to stop that has a limit", sender
     if OPT_OUT.search(text) or ("?" not in text and STOP_WITHOUT_QUESTION.search(text)):
         return Category.OPT_OUT, "explicit request not to be contacted in the current text", sender
     if _is_auto_reply(message, subject, text) and not erasure_request(text):
         return Category.AUTO_REPLY, "automatic reply header or wording; not a person", sender
     if REFUSAL.search(text):
-        if "?" in text:
+        if re.search(r"\?(?!\S)", text):  # not the "?" inside a link
             return Category.NEEDS_REVIEW, "a refusal beside a question", sender
         return Category.REFUSAL, "explicit refusal in the current text", sender
+    below = _split_quote(message.body)[1]
+    if OPT_OUT.search(below) or erasure_request(below):
+        # The sender's request or our own quoted words: the mail does not say which.
+        return Category.NEEDS_REVIEW, "a possible request to stop below a quote header", sender
     if "\ufffd" in text:
         return Category.NEEDS_REVIEW, "some characters of the text are lost", sender
     # Someone who answers us writes to us, whatever the subject says.

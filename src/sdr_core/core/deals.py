@@ -50,6 +50,8 @@ class Deal:
     reply_to: MessageId | None = None
     reason: str | None = None
     evidence: str | None = None
+    # The owner's mail before this moment no longer holds the conversation.
+    handed_back_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.at.utcoffset() is None:
@@ -85,7 +87,9 @@ class Deal:
         if previous and (previous.stage == DealStage.WON or utc(at) <= utc(previous.at)):
             return previous
         stage = previous._active_stage if previous else DealStage.DISCOVERY
-        return cls(stage, at, NextAction(Assignee.AGENT, "Reply to prospect", day), message_id)
+        action = NextAction(Assignee.AGENT, "Reply to prospect", day)
+        back = previous.handed_back_at if previous else None
+        return cls(stage, at, action, message_id, handed_back_at=back)
 
     @classmethod
     def owner_contact(
@@ -104,12 +108,15 @@ class Deal:
         if at.utcoffset() is None or utc(at) < utc(self.at):
             raise ValueError("invalid or stale deal update")
 
+    def _move(
+        self, stage: DealStage, at: datetime, action: NextAction, reason: str | None = None
+    ) -> "Deal":
+        return Deal(stage, at, action, self.reply_to, reason, handed_back_at=self.handed_back_at)
+
     def handoff(self, at: datetime, calendar: BusinessCalendar, action: str) -> "Deal":
         self._check_open(at)
         due_on = calendar.add_workdays(calendar.local_date(at), 1)
-        return Deal(
-            self._active_stage, at, NextAction(Assignee.OWNER, action, due_on), self.reply_to
-        )
+        return self._move(self._active_stage, at, NextAction(Assignee.OWNER, action, due_on))
 
     def hand_back(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
         """The owner returns the conversation: the agent answers its latest message."""
@@ -117,13 +124,13 @@ class Deal:
         if self.next_action.assignee != Assignee.OWNER or not self.reply_to:
             raise ValueError("only the owner's move on a received message can be handed back")
         action = NextAction(Assignee.AGENT, "Reply to prospect", calendar.local_date(at))
-        return Deal(self._active_stage, at, action, self.reply_to)
+        return replace(self._move(self._active_stage, at, action), handed_back_at=at)
 
     def book_call(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
         self._check_open(at)
         due_on = calendar.add_workdays(calendar.local_date(at), 5)
         action = NextAction(Assignee.OWNER, "Hold the call and record the outcome", due_on)
-        return Deal(DealStage.CALL_BOOKED, at, action, self.reply_to)
+        return self._move(DealStage.CALL_BOOKED, at, action)
 
     def offer_sent(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
         self._check_open(at)
@@ -132,7 +139,7 @@ class Deal:
     def _wait(self, stage: DealStage, at: datetime, calendar: BusinessCalendar) -> "Deal":
         day = calendar.local_date(at)
         action = NextAction(Assignee.PROSPECT, "Await reply", calendar.add_workdays(day, 3), day, 1)
-        return Deal(stage, at, action, self.reply_to)
+        return self._move(stage, at, action)
 
     def sent(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
         """Apply an accepted agent reply, nudge or resumption."""
@@ -163,7 +170,7 @@ class Deal:
         if not resume_on or not day < resume_on <= day + timedelta(days=730):
             raise ValueError("resume date must be within the next 730 days")
         action = NextAction(Assignee.AGENT, "Resume contact", resume_on)
-        return Deal(DealStage.NURTURE, at, action, self.reply_to, reason)
+        return self._move(DealStage.NURTURE, at, action, reason)
 
     def close(
         self,

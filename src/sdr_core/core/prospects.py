@@ -149,7 +149,7 @@ def edit_prospect(
     )
     lost = unreached(crm, current)
     if lost and lost.isdisjoint(contact.email for contact in payload.contacts):
-        # No mail ever arrived, so the corrected address gets a first contact of its own.
+        # The old address is dead, so the new one gets a first contact of its own.
         updated = replace(updated, stage=Stage.TO_CONTACT)
     return _save(crm, updated)
 

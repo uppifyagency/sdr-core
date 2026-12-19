@@ -264,9 +264,25 @@ def test_the_agent_answers_again_after_the_owner_hands_back():
     answer(flow, "human")
     accept(flow, "answer")
     assert flow.crm.deals[flow.buyer].next_action.assignee == "prospect"
+    flow.sync(NUDGE)
+    later = snapshot(flow, NUDGE)
+    assert not later.replies
+    assert [r["kind"] for r in later.as_json()["deals"]["reminders"]] == ["nudge"]
     # A later mail from the owner takes the conversation again.
     ingest(flow, "more", OWNER, to=[BUYER], direction="outbound", when=NUDGE)
-    assert not snapshot(flow, "2027-02-11 10:00").reminders
+    assert [r.state for r in snapshot(flow, NUDGE).replies] == [ReplyState.OWNER]
+
+
+def test_a_parked_deal_is_not_a_blocked_reminder():
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    flow.sync(DUE)
+    answer(flow, "human")
+    accept(flow, "answer")
+    flow.run("park", dict(prospectId=flow.buyer, reason="On leave"), DUE)
+    flow.sync(NUDGE)
+    later = snapshot(flow, NUDGE)
+    assert not later.reminders and later.as_json()["deals"]["blocked"] == []
 
 
 def test_parked_dossier_and_expiry_cannot_be_bypassed():

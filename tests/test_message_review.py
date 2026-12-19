@@ -10,6 +10,7 @@ from test_sequence import BUYER, POLICY, RULES, rules_for
 from test_sequence_integration import DUE, ingest, started, view
 from test_statechart import QUESTION, THREAD, TUESDAY, WEDNESDAY, accept, answer
 
+from sdr_core.core import activity
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import CommandRejected, rebuild
 from sdr_core.lanes.queue import ReplyState
@@ -43,6 +44,14 @@ def test_a_colleagues_no_holds_the_prospect_until_a_person_reads_it(sender, body
     assert offered(flow) == {flow.buyer, flow.other}
     assert sender in flow.crm.suppressions  # the writer still gets nothing
     assert flow.crm == rebuild(flow.ledger.values())
+
+
+def test_a_dismissed_automatic_message_never_releases_an_owner_hold():
+    flow = started()
+    ingest(flow, "away", body=AWAY, threadId=THREAD, when=WEDNESDAY)
+    assert activity.index(flow.crm, RULES).replies
+    dismiss(flow, "away", automatic=True)
+    assert not activity.index(flow.crm, RULES).replies
 
 
 def test_the_contacts_own_no_needs_no_review():

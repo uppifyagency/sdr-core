@@ -250,7 +250,8 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    if a single contacted prospect uses it. Mail dated more than a day before our first
    send holds nobody by company. List webmail and shared website platforms in
    `caps.shared_domains`, so their mail holds nobody by domain.
-   A refusal or an opt-out from a colleague holds the prospect too, until a person reads it.
+   A refusal or an opt-out that a colleague sends outside the thread holds the prospect
+   too, until a person reads it.
    No reminder goes out while a message that may be the answer is open.
    `resolve_non_commercial` takes messageId and evidence. It releases mail under review,
    unlinked messages, a colleague's refusal and the mail of a won customer. With
@@ -258,14 +259,15 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    goes on, or the owner decides if there was already a conversation.
    `confirm_reply` does the opposite: it marks an unclear or unlinked message as a reply.
    It takes messageId, evidence and prospectId, which can be left out when the message is
-   linked to one prospect. The conversation then follows the usual path.
+   linked to one prospect. The conversation then follows the usual path. A message older
+   than our last answer can only be dismissed.
    Review suppressions before answering.
    `deals.blocked` lists the reminders that are due but refused, with the code in `reason`
    and the sentence in `detail`. They are not work for the lane: a person closes the deal
    or removes the cause. A won deal stays won. New mail from that customer is an `owner`
    row until the owner writes back or someone dismisses it.
-   `bouncedContacts` lists prospects whose only address failed at the first email. Replace
-   the address with `edit_prospect` and the first contact opens again.
+   `bouncedContacts` lists prospects whose addresses all failed. Replace the address with
+   `edit_prospect` and the first contact opens again.
    `deferred` lists prospects that wait for a review instead of a date. Its counts per
    reason are complete, its sample is capped and moves each day, and it never creates
    lane work. First contacts wait as `excluded`, `research`, `monitor`, `requalify` or

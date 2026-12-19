@@ -123,6 +123,8 @@ def _conversations(crm, rules, owners, now, busy, prepared):
                 raise CommandRejected("no received message to answer", "no_message")
             activity.check_reply(crm, rules, owners, item.prospect_id, msg.sender, msg.id, now)
         except CommandRejected as refused:
+            if refused.code == "parked":
+                continue  # a person chose the pause, and it has an end date
             # Nobody can send it, so a person must decide. Without a row it would vanish.
             blocked.append({**encode(item), "reason": refused.code, "detail": str(refused)})
             continue

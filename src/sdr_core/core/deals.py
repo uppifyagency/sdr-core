@@ -118,13 +118,17 @@ class Deal:
         due_on = calendar.add_workdays(calendar.local_date(at), 1)
         return self._move(self._active_stage, at, NextAction(Assignee.OWNER, action, due_on))
 
-    def hand_back(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
+    def hand_back(
+        self, at: datetime, calendar: BusinessCalendar, latest: MessageId | None = None
+    ) -> "Deal":
         """The owner returns the conversation: the agent answers its latest message."""
         self._check_open(at)
-        if self.next_action.assignee != Assignee.OWNER or not self.reply_to:
+        reply_to = latest or self.reply_to
+        if self.next_action.assignee != Assignee.OWNER or not reply_to:
             raise ValueError("only the owner's move on a received message can be handed back")
         action = NextAction(Assignee.AGENT, "Reply to prospect", calendar.local_date(at))
-        return replace(self._move(self._active_stage, at, action), handed_back_at=at)
+        moved = self._move(self._active_stage, at, action)
+        return replace(moved, reply_to=reply_to, handed_back_at=at)
 
     def book_call(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
         self._check_open(at)

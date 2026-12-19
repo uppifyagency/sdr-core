@@ -273,6 +273,23 @@ def test_the_agent_answers_again_after_the_owner_hands_back():
     assert [r.state for r in snapshot(flow, NUDGE).replies] == [ReplyState.OWNER]
 
 
+def test_a_hand_back_answers_what_the_prospect_wrote_to_the_owner():
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    ingest(flow, "mine", OWNER, to=[BUYER], direction="outbound", when=WEDNESDAY)
+    ingest(flow, "private", body=QUESTION, to=[OWNER], threadId=THREAD, when=WEDNESDAY)
+    flow.sync(DUE)
+    deal_update(flow, "hand_back")
+    assert flow.crm.deals[flow.buyer].reply_to == "private"
+    answer(flow, "private")
+    accept(flow, "answer")
+    # A new question after the hand back keeps the earlier mail of the owner released.
+    ingest(flow, "next", body=QUESTION, threadId=THREAD, when=NUDGE)
+    assert flow.crm.deals[flow.buyer].handed_back_at
+    flow.sync(NUDGE)
+    assert [r.state for r in snapshot(flow, NUDGE).replies] == [ReplyState.AGENT]
+
+
 def test_a_parked_deal_is_not_a_blocked_reminder():
     flow = started()
     ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)

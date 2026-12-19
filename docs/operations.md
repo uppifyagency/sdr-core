@@ -257,6 +257,7 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    unlinked messages, a colleague's refusal and the mail of a won customer. With
    `automatic: true` it also dismisses a linked reply that nobody wrote. The sequence then
    goes on, or the owner decides if there was already a conversation.
+   A stop that may be our own quoted words also waits for review.
    `confirm_reply` does the opposite: it marks an unclear or unlinked message as a reply.
    It takes messageId, evidence and prospectId, which can be left out when the message is
    linked to one prospect. The conversation then follows the usual path. A message older

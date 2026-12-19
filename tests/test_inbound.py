@@ -172,7 +172,9 @@ def test_erasure_has_one_task_even_if_address_and_thread_link_two_prospects():
         "Vi chiedo di cancellarci dalla lista.",
         "Vorremmo toglierci dall'elenco.",
         "Non vogliamo ricevere altre offerte.",
+        "Non vogliamo ricevere nulla da voi.",
         "No queremos recibir vuestras ofertas.",
+        "Remove us from your CRM.",
         "Please remove us from your list.",
         "Unsubscribe us",
         "Don't contact us anymore.",
@@ -201,7 +203,7 @@ def test_a_company_can_opt_out_as_us(body):
         "Non contattatemi per telefono.",
         "Ne me contactez plus par téléphone.",
         "Bitte kontaktieren Sie mich nicht mehr telefonisch.",
-        "Do not write to us. Do not contact us by phone.",
+        "Please don't contact us before 9, after that call me.",
         "Not interested in the panels. Do you also offer curtains?",
         "Our n\ufffdw hall opens in May.",
     ],
@@ -219,6 +221,12 @@ def test_a_partial_or_unclear_stop_halts_without_blocking(body):
     "body",
     [
         "Do not contact me by phone or email.",
+        "Do not contact me by phone or otherwise.",
+        "Do not contact me by phone; leave me alone.",
+        "Non contattatemi per telefono, non scrivetemi.",
+        "Non contattatemi per telefono. Non inviatemi altre offerte.",
+        "Non contattatemi per telefono. Non disturbate.",
+        "No me contacten m\u00e1s por tel\u00e9fono. Tampoco por correo.",
         "Do not contact me again, not even by phone, and delete my number.",
         "Please stop emailing me before I complain.",
         "Do not contact me by phone. Unsubscribe me.",
@@ -247,6 +255,8 @@ def test_a_limit_never_weakens_a_full_stop(body):
     "body",
     [
         "Vorremmo toglierci un dubbio: quanto costa?",
+        "Could you remove us from the waiting list and book Monday?",
+        "Non vogliamo ricevere offerte generiche: ci mandi un preventivo.",
         "Può aiutarci a toglierci dei problemi di eco?",
         "Non vogliamo ricevere fornitori prima delle 10, passi dopo.",
         "No queremos recibir la muestra en marzo, mejor en abril.",
@@ -267,6 +277,9 @@ def test_an_answer_to_us_is_a_reply_whatever_its_subject():
         assert crm.ingest(key, "Which day suits you?", subject=subject)["category"] == "reply"
     other = crm.ingest("m3", "See attached.", subject="Invoice", in_reply_to=None)
     assert other["category"] == "admin"
+
+
+ENDS_THE_TEXT = ("On Monday Lea wrote:", "Il 12 Lea ha scritto:", "From: Lea")
 
 
 @pytest.mark.parametrize(
@@ -291,7 +304,11 @@ def test_only_the_new_reply_counts(separator):
         "m1", f"Please send details.\n{separator}\n> Unsubscribe\n> Delete my data."
     )
     assert result["category"] == "reply"
-    crm.ingest("m2", f"Please send details.\n{separator}\nUnsubscribe\nDelete my data.")
+    unmarked = f"Please send details.\n{separator}\n" + "Unsubscribe\nDelete my data."
+    expected = "reply" if separator in ENDS_THE_TEXT else "needs_review"
+    assert crm.ingest("m2", unmarked)["category"] == expected
+    spaced = unmarked.replace(separator, "\n" + separator)
+    assert crm.ingest("m3", spaced)["category"] == expected
     assert not crm.state.erasure_tasks and not crm.state.suppressions
 
 
@@ -311,6 +328,22 @@ def test_an_answer_below_a_marked_quote_counts(header):
     crm = Crm()
     assert crm.ingest("m1", quote + "What does it cost?")["category"] == "reply"
     assert crm.ingest("m2", quote + "Do not contact me again.")["category"] == "opt_out"
+
+
+def test_a_quoted_line_that_the_mail_client_broke_is_not_a_stop():
+    crm = Crm()
+    body = "Which day suits you?\n\nOn Monday Lea wrote:\n> Corvino Labs, Bologna, Italy. If you\n"
+    broken = body + "no longer wish to receive emails, reply STOP.\n"
+    assert crm.ingest("m1", broken)["category"] == "needs_review"
+    assert not crm.state.suppressions
+    for key, quoted in (("m2", "Are you open?"), ("m3", "Best regards")):
+        answer = f"Hello,\nOn Monday Lea wrote:\n> {quoted}\nDo not contact me again."
+        assert crm.ingest(key, answer)["category"] == "opt_out"
+
+
+def test_an_erasure_request_below_an_unmarked_quote_needs_a_person():
+    body = "Hallo,\nAm 12.01.2027 schrieb Lea:\nGuten Tag\n\nPlease delete my data."
+    assert Crm().ingest("m1", body)["category"] == "needs_review"
 
 
 def test_a_stop_below_an_unmarked_quote_needs_a_person():

@@ -11,6 +11,7 @@ can have no deal.
 - Use `sdr update-deal` with `prospectId` and `transition`. For `handoff`, include
   the owner's `action`. For `nurture`, include `reason` and `resumeOn` (optional for
   `supplier`). Use `book_call` for a booked call and `offer_sent` for a sent offer.
+  If you still owe the prospect an answer, it stays your next move: answer first.
 - Use `hand_back` only when {{profile.owner.name}} asks you to take a conversation again.
 - Close with `won` or `lost`. Include `reason` and `evidence` for a loss.
 
@@ -23,7 +24,11 @@ reminder's `replyTo`. Then reply to that message.
 A reminder is two or three lines with a new fact or question, tied to what the prospect
 wrote. Never write "I wanted to check if you read my email". The second reminder leaves the
 door open and does not apologise. After the second reminder, the CRM moves the deal to
-nurture and brings it back later.
+nurture and brings it back later. After two returns without an answer, the last reminder
+closes the deal as lost for `silence`. It opens again if the prospect or the owner writes.
+
+A message written just before one of our sends and read after it comes back to you as a
+new message to answer.
 
 `deals.blocked` lists reminders that nobody can send, with the reason. Do not work on them:
 report them to {{profile.owner.name}}.

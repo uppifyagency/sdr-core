@@ -67,7 +67,7 @@ These commands default to `--data-dir ~/.sdr` and, except for `metrics`,
 | `experiment` | Experiment ID, dimension and variants. |
 | `park` | Prospect ID, reason and optional end date. `requalify: true` also asks for a complete dossier recorded after the parking before any step. |
 | `park-batch` | A `parks` array applied atomically. |
-| `update-deal` | Prospect ID and deal transition. `hand_back` returns a conversation from the owner to the agent. |
+| `update-deal` | Prospect ID and deal transition. `hand_back` returns a conversation from the owner to the agent and ends the hold of the owner's earlier mail. |
 | `resolve-non-commercial` | Message ID and evidence for dismissing unrelated mail. `automatic: true` also dismisses a reply that nobody wrote. |
 | `confirm-reply` | Message ID and evidence that an unclear message is a reply. Add `prospectId` when no single prospect is linked. |
 | `record-report` | Receipt for a delivered report. |

@@ -315,11 +315,12 @@ def _without_reply(crm: CrmState, pid: ProspectId, auto: Message, at: datetime) 
     deal = crm.deals.get(pid)
     if deal and (
         deal.reply_to != auto.id
-        or deal.at != auto.at
         or not deal.next_action
         or deal.next_action.assignee != Assignee.AGENT
+        or deal.stage == DealStage.NURTURE
     ):
         return crm
+    moved = deal and deal.at != auto.at
     rules = work.rules_of(crm)
     linked = [m for m in crm.messages.values() if pid in m.prospect_ids]
     replies = [
@@ -329,7 +330,7 @@ def _without_reply(crm: CrmState, pid: ProspectId, auto: Message, at: datetime) 
         and crm.classifications[m.id].category == Category.REPLY
         and m.id not in crm.reviewed
     ]
-    if replies or any(m.sender == rules.profile.mailboxes.owner for m in linked):
+    if moved or replies or any(m.sender == rules.profile.mailboxes.owner for m in linked):
         if not deal:
             return crm
         # There was a conversation before. Its previous state is gone, so a person decides.
@@ -357,7 +358,7 @@ def confirm_reply(
     crm: CrmState, payload: ConfirmReply, at: datetime
 ) -> tuple[CrmState, JsonObject]:
     """Someone read a message that the rules could not place: this prospect wrote it."""
-    work.rules_of(crm)
+    boxes = work.rules_of(crm).profile.mailboxes
     key = payload.message_id
     msg = crm.messages.get(key)
     item = crm.classifications.get(key)
@@ -368,6 +369,7 @@ def confirm_reply(
             item.category in REVIEW or (item.category == Category.REPLY and not msg.prospect_ids)
         )
         or inbound.BOUNCE_SENDER.search(msg.sender)
+        or msg.sender in {boxes.owner, boxes.send, *boxes.read_only}
         or not payload.evidence.strip()
         or key in crm.reviewed
     ):
@@ -526,6 +528,12 @@ def check_reply(
             and other.id != key
             and other.at >= msg.at
             and (other.sender == to or other.thread_id == msg.thread_id)
+            # What the owner wrote before the hand back needs no answer from us.
+            and not (
+                other.sender == rules.profile.mailboxes.owner
+                and deal.handed_back_at
+                and other.at <= deal.handed_back_at
+            )
             and (
                 other.id not in crm.classifications
                 or inbound.halts_sequence(crm, crm.classifications[other.id])

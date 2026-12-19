@@ -137,6 +137,7 @@ def test_a_bounced_first_contact_is_listed_and_a_new_address_gets_its_own_first_
     # The dead address is still on the record, so nothing starts again.
     replace_address(flow, NEW, BUYER)
     assert flow.crm.prospects[flow.buyer].stage == "contacted"
+    assert bounced_rows(flow) == [BUYER]
     replace_address(flow, NEW)
     assert not bounced_rows(flow)
     assert flow.crm.prospects[flow.buyer].stage == "to_contact"

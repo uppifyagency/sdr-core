@@ -83,6 +83,23 @@ def test_an_automatic_message_taken_for_a_reply_lets_the_sequence_go_on():
     assert not flow.crm.deals
 
 
+def test_an_automatic_message_in_a_moved_deal_goes_to_the_owner():
+    flow = started()
+    ingest(flow, "away", body=AWAY, threadId=THREAD, when=WEDNESDAY)
+    flow.sync(DUE)
+    for move in (dict(transition="handoff", action="Call them"), dict(transition="hand_back")):
+        flow.run("update_deal", dict(prospectId=flow.buyer) | move, DUE)
+    dismiss(flow, "away", automatic=True)
+    assert flow.crm.deals[flow.buyer].next_action.assignee == "owner"
+
+
+def test_mail_from_our_own_side_is_never_confirmed_as_a_reply():
+    flow = started()
+    ingest(flow, "ours", OWNER, body="", threadId=THREAD, when=WEDNESDAY)
+    with pytest.raises(CommandRejected, match="may be confirmed"):
+        confirm(flow, "ours", prospectId=flow.buyer)
+
+
 def test_an_automatic_message_in_a_conversation_goes_to_the_owner():
     flow = started()
     ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
@@ -91,6 +108,8 @@ def test_an_automatic_message_in_a_conversation_goes_to_the_owner():
     dismiss(flow, "away", automatic=True)
     deal = flow.crm.deals[flow.buyer]
     assert (deal.next_action.assignee, deal.reply_to) == ("owner", "human")
+    later = flow.run("update_deal", dict(prospectId=flow.buyer, transition="hand_back"), DUE)
+    assert later["deal"]["replyTo"] == "human"
     assert flow.crm.prospects[flow.buyer].stage == "replied"
     assert [r.id for r in snapshot(flow, DUE).replies] == ["human"]
     assert flow.crm == rebuild(flow.ledger.values())

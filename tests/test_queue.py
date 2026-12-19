@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from test_sequence import BUYER, EXAMPLE, POLICY, RULES, Flow, local, rules_for
+from test_sequence import AGENT, BUYER, EXAMPLE, POLICY, RULES, Flow, local, rules_for
 from test_sequence_integration import DUE, START, ingest, started
 from test_statechart import QUESTION, THREAD, TUESDAY, WEDNESDAY, accept, answer
 
@@ -253,10 +253,18 @@ def test_unclear_mail_after_a_closed_deal_is_still_read(stage, state):
     assert snapshot(flow, NUDGE).replies[-1].state == state
 
 
-def test_the_agent_answers_again_after_the_owner_hands_back():
+OWNER_MAIL = {
+    "in the thread, with the agent in copy": dict(to=[BUYER], cc=[AGENT], threadId=THREAD),
+    "in a new thread": dict(to=[BUYER], cc=[AGENT], threadId="other", inReplyTo=None),
+    "from the Sent folder": dict(to=[BUYER], direction="outbound"),
+}
+
+
+@pytest.mark.parametrize("mail", OWNER_MAIL.values(), ids=OWNER_MAIL)
+def test_the_agent_answers_again_after_the_owner_hands_back(mail):
     flow = started()
     ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
-    ingest(flow, "mine", OWNER, to=[BUYER], direction="outbound", when=WEDNESDAY)
+    ingest(flow, "mine", OWNER, when=WEDNESDAY, **mail)
     flow.sync(DUE)
     assert snapshot(flow, DUE).replies[0].state == ReplyState.OWNER
     deal_update(flow, "hand_back")
@@ -266,17 +274,18 @@ def test_the_agent_answers_again_after_the_owner_hands_back():
     assert flow.crm.deals[flow.buyer].next_action.assignee == "prospect"
     flow.sync(NUDGE)
     later = snapshot(flow, NUDGE)
-    assert not later.replies
+    assert "human" not in {r.id for r in later.replies}
     assert [r["kind"] for r in later.as_json()["deals"]["reminders"]] == ["nudge"]
     # A later mail from the owner takes the conversation again.
-    ingest(flow, "more", OWNER, to=[BUYER], direction="outbound", when=NUDGE)
-    assert [r.state for r in snapshot(flow, NUDGE).replies] == [ReplyState.OWNER]
+    ingest(flow, "more", OWNER, when=NUDGE, **mail)
+    later = snapshot(flow, NUDGE)
+    assert {r.state for r in later.replies} == {ReplyState.OWNER} and not later.reminders
 
 
 def test_a_hand_back_answers_what_the_prospect_wrote_to_the_owner():
     flow = started()
     ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
-    ingest(flow, "mine", OWNER, to=[BUYER], direction="outbound", when=WEDNESDAY)
+    ingest(flow, "mine", OWNER, to=[BUYER], cc=[AGENT], threadId=THREAD, when=WEDNESDAY)
     ingest(flow, "private", body=QUESTION, to=[OWNER], threadId=THREAD, when=WEDNESDAY)
     flow.sync(DUE)
     deal_update(flow, "hand_back")

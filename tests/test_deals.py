@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -107,9 +108,12 @@ def test_the_owner_hands_back_a_conversation_they_hold():
     assert (back.stage, back.reply_to) == (DealStage.CALL_BOOKED, MESSAGE)
     assert back.next_action.assignee == Assignee.AGENT
     assert back.next_action.due == CAL.local_date(START + DAY)
-    for deal in (OPEN, OPEN.sent(START, CAL), Deal.owner_contact(START, CAL)):
-        with pytest.raises(ValueError, match="handed back"):
-            deal.hand_back(START + DAY, CAL)
+    for deal in (OPEN, OPEN.sent(START, CAL)):
+        # The owner wrote outside the thread: their hold ends and the next move stays the same.
+        back = deal.hand_back(START + DAY, CAL)
+        assert back == replace(deal, handed_back_at=START + DAY)
+    with pytest.raises(ValueError, match="handed back"):
+        Deal.owner_contact(START, CAL).hand_back(START + DAY, CAL)
 
 
 def test_close_requires_evidence_for_losses_and_cancels_reminders():

@@ -121,11 +121,16 @@ class Deal:
     def hand_back(
         self, at: datetime, calendar: BusinessCalendar, latest: MessageId | None = None
     ) -> "Deal":
-        """The owner returns the conversation: the agent answers its latest message."""
+        """The owner returns the conversation: the agent answers its latest message.
+
+        When the owner wrote outside the thread, the move never changed. Then only their hold ends.
+        """
         self._check_open(at)
         reply_to = latest or self.reply_to
-        if self.next_action.assignee != Assignee.OWNER or not reply_to:
-            raise ValueError("only the owner's move on a received message can be handed back")
+        if not reply_to:
+            raise ValueError("only a conversation with a received message can be handed back")
+        if self.next_action.assignee != Assignee.OWNER:
+            return replace(self, handed_back_at=at)
         action = NextAction(Assignee.AGENT, "Reply to prospect", calendar.local_date(at))
         moved = self._move(self._active_stage, at, action)
         return replace(moved, reply_to=reply_to, handed_back_at=at)

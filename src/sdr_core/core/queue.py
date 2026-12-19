@@ -333,12 +333,13 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         if p.stage != Stage.TO_CONTACT:
             # Every address we wrote to bounced. Only a person can find the right one.
             parked = crm.parked.get(pid)
-            if (
-                to in undelivered
-                and to in prospects.unreached(crm, p)
-                and not (parked and day < parked.until)
-            ):
-                bounced.append(dict(prospectId=pid, name=p.name, website=p.website, email=to))
+            dead = [c.email for c in p.contacts if c.email in undelivered]
+            if dead and not (parked and day < parked.until):
+                lost = prospects.unreached(crm, p)
+                dead = [address for address in dead if address in lost]
+                if dead:
+                    row = dict(prospectId=pid, name=p.name, website=p.website, email=dead[0])
+                    bounced.append(row)
             continue
         stop = None
         if pid in crm.deals:

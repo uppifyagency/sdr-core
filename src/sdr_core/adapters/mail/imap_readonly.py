@@ -432,7 +432,9 @@ def parse_message(uid: int, raw: bytes, raw_size: int, max_body_chars: int) -> M
     assert isinstance(message, EmailMessage)
     try:
         body, statuses, incomplete = _content(message, max_body_chars)
-    except (LookupError, TypeError, ValueError, RecursionError):
+    # Some Python releases, such as 3.13.0, assert inside html.parser on markup like
+    # "<![ endif]-->". One such mail must not stop the whole scan.
+    except (LookupError, TypeError, ValueError, RecursionError, AssertionError):
         body, statuses, incomplete = "", [], True
     evidence_headers = (
         "From",

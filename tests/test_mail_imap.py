@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from sdr_core.adapters.mail import imap_readonly
 from sdr_core.adapters.mail.base import (
     Cursor,
     MailboxId,
@@ -427,6 +428,17 @@ def test_unverifiable_mime_is_incomplete(raw):
 def test_complete_mail_without_readable_text_is_not_truncated(raw, body):
     message = parse_message(1, raw, len(raw), 100)
     assert message.body == body and not message.body_truncated
+
+
+def test_html_that_the_parser_rejects_is_incomplete_not_fatal(monkeypatch):
+    # html.parser asserts on "<![ endif]-->" in some Python releases, such as 3.13.0.
+    def rejects(self, data):
+        raise AssertionError("expected name token")
+
+    monkeypatch.setattr(imap_readonly._TextOfHtml, "feed", rejects)
+    raw = b"Content-Type: text/html\r\n\r\n<p>Hello.</p><![ endif]--><p>Thanks</p>"
+    message = parse_message(1, raw, len(raw), 100)
+    assert message.body == "" and message.body_truncated
 
 
 def test_size_mismatch_in_either_direction_is_incomplete():

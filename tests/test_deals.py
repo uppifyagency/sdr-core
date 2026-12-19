@@ -223,3 +223,25 @@ def test_a_deal_without_resumptions_encodes_as_before():
     resumed = deal.sent(datetime.combine(deal.next_action.due, time(10), CAL.tz), CAL)
     assert encode(resumed)["resumes"] == 1
     assert decode(Deal, encode(resumed)) == resumed
+
+
+def test_a_no_replaces_a_loss_to_silence_and_closes_a_deal_it_crossed():
+    deal, at = _silent_cycle(OPEN.sent(START, CAL), START)
+    for _ in range(2):
+        deal = deal.sent(datetime.combine(deal.next_action.due, time(10), CAL.tz), CAL)
+        deal, at = _silent_cycle(deal, at)
+    refused = deal.refused(at + DAY, "refusal", "m5")
+    assert (refused.stage, refused.reason, refused.evidence) == ("lost", "refusal", "m5")
+    assert Deal.owner_contact(at + 2 * DAY, CAL, refused) is refused
+    waiting = OPEN.sent(START + DAY, CAL)
+    written = START + DAY - timedelta(minutes=5)
+    assert waiting.refused(written, "refusal", "m5") is waiting
+    crossed = waiting.refused(written, "refusal", "m5", START + DAY + timedelta(hours=1))
+    assert (crossed.stage, crossed.evidence) == ("lost", "m5")
+
+
+def test_a_later_question_replaces_the_one_we_owe():
+    owed = OPEN.book_call(START + DAY, CAL)
+    newer = Deal.inbound(MessageId("m2"), START + DAY / 2, CAL, owed, owed_at=START)
+    assert newer == replace(owed, reply_to="m2")
+    assert Deal.inbound(MessageId("m0"), START - DAY, CAL, owed, owed_at=START) is owed

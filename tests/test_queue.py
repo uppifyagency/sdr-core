@@ -564,3 +564,32 @@ def test_an_answer_already_on_its_way_is_not_owed_again(transition):
     assert not [r for r in snapshot(flow, DUE).replies if r.state == ReplyState.AGENT]
     with pytest.raises(CommandRejected):
         answer(flow, "human", outreach="again")
+
+
+def test_two_questions_that_crossed_our_reminder_leave_the_newer_one_to_answer():
+    flow = waiting()
+    remind(flow)
+    flow.sync(NUDGE)
+    accept(flow, "nudge", NUDGE)
+    for key, written in (("c1", "2027-02-10 09:55"), ("c2", "2027-02-10 09:58")):
+        at = local(written).isoformat()
+        ingest(flow, key, body=QUESTION, threadId=THREAD, at=at, when="2027-02-10 10:30")
+    flow.sync("2027-02-10 11:00")
+    q = snapshot(flow, "2027-02-10 11:00")
+    assert [(r.id, r.state) for r in q.replies if r.state == ReplyState.AGENT] == [
+        ("c2", ReplyState.AGENT)
+    ]
+    reply = dict(outreachId="a2", messageId="c2", to=BUYER, prospectId=flow.buyer, body="Sure.")
+    assert flow.run("prepare_reply", reply, "2027-02-10 11:00")["status"] == "ready"
+    assert flow.crm == rebuild(flow.ledger.values())
+
+
+def test_a_no_that_crossed_our_reminder_closes_the_deal():
+    flow = waiting()
+    remind(flow)
+    flow.sync(NUDGE)
+    accept(flow, "nudge", NUDGE)
+    written = local("2027-02-10 09:55").isoformat()
+    ingest(flow, "no", body="Not interested.", threadId=THREAD, at=written, when="2027-02-10 10:30")
+    assert flow.crm.deals[flow.buyer].stage == "lost"
+    assert not snapshot(flow, "2027-02-20 11:00").as_json()["deals"]["blocked"]

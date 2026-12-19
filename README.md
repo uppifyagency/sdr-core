@@ -182,7 +182,7 @@ reminder. If the conversation goes quiet, the deal can move into nurture.
 
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="assets/features/deal-states.svg">
-  <img src="assets/static/deal-states.svg" alt="After reminders at three and eight working days, the deal enters nurture for 90 days. A new message returns it to discovery.">
+  <img src="assets/static/deal-states.svg" alt="After reminders at three and eight working days, the deal enters nurture for 90 days. A new message returns it to discovery. After two returns without an answer, it closes as lost.">
 </picture>
 
 ### Compare drafts offline

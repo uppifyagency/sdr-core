@@ -106,6 +106,7 @@ class Deal:
         calendar: BusinessCalendar,
         previous: "Deal | None" = None,
         seen: datetime | None = None,
+        owed_at: datetime | None = None,
     ) -> "Deal":
         """Only a strictly later human reply gives the agent the move. A won deal stays won:
         its customer now writes to the owner, and the queue shows the message.
@@ -113,18 +114,26 @@ class Deal:
         `seen` is when the mailbox scan first found the message. Mail written just before our
         send or the owner's record, and read after it, crossed that move: whoever moved did
         not know it, so it counts from when it was read.
+
+        `owed_at` is the date of the message the agent owes an answer to. A message written
+        after it is the one to answer, even if the deal last moved later.
         """
-        if previous and seen and previous._crossed(at, seen):
+        if previous and seen and previous.crossed(at, seen):
             at = seen
         day = calendar.local_date(at)
-        if previous and (previous.stage == DealStage.WON or utc(at) <= utc(previous.at)):
+        if previous and previous.stage == DealStage.WON:
+            return previous
+        if previous and utc(at) <= utc(previous.at):
+            if previous._owed and owed_at and utc(at) > utc(owed_at):
+                return replace(previous, reply_to=message_id)
             return previous
         stage = previous._active_stage if previous else DealStage.DISCOVERY
         action = NextAction(Assignee.AGENT, "Reply to prospect", day)
         back = previous.handed_back_at if previous else None
         return cls(stage, at, action, message_id, handed_back_at=back)
 
-    def _crossed(self, at: datetime, seen: datetime) -> bool:
+    def crossed(self, at: datetime, seen: datetime) -> bool:
+        """Mail written at `at` and read at `seen` crossed our latest move."""
         waiting = self.silent or (
             self.next_action
             and (self.next_action.assignee == Assignee.PROSPECT or self.stage == DealStage.NURTURE)
@@ -143,6 +152,20 @@ class Deal:
         stage = previous._active_stage if previous else DealStage.DISCOVERY
         action = NextAction(Assignee.OWNER, "Record the outcome", calendar.add_workdays(day, 5))
         return cls(stage, at, action, previous.reply_to if previous else None)
+
+    def refused(
+        self, at: datetime, reason: str, evidence: str, seen: datetime | None = None
+    ) -> "Deal":
+        """A no from the prospect closes an open deal and replaces a loss to silence."""
+        if utc(at) < utc(self.at):
+            if seen is None or not self.crossed(at, seen):
+                return self
+            at = seen
+        if self.silent:
+            return replace(self, at=at, reason=reason, evidence=evidence)
+        if not self.next_action:
+            return self
+        return self.close(at, DealStage.LOST, reason=reason, evidence=evidence)
 
     def _check_open(self, at: datetime) -> None:
         if not self.next_action:

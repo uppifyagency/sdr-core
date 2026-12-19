@@ -494,6 +494,24 @@ class RecordOutcome:
     receipt: Receipt | None = None
 
 
+def admit_outcome(crm: CrmState, payload: RecordOutcome, at: datetime) -> None:
+    """A thread holds the mail of one prospect. A receipt that names the thread of another one
+    is a mistake, and every message in that thread would then reach both."""
+    outreach = crm.outbox.get(payload.outreach_id)
+    thread = payload.receipt.thread_id if payload.receipt else None
+    if outreach is None or thread is None:
+        return
+    for other in sorted(crm.outbox.values(), key=lambda o: o.id):
+        if other.prospect_id != outreach.prospect_id and thread in (
+            other.thread_id,
+            other.receipt and other.receipt.thread_id,
+        ):
+            raise CommandRejected(
+                f"thread {thread} already carries {other.id} to prospect {other.prospect_id}, "
+                f"not to {outreach.prospect_id} of {outreach.id}: check the receipt"
+            )
+
+
 def record_outcome(
     crm: CrmState, payload: RecordOutcome, at: datetime
 ) -> tuple[CrmState, JsonObject]:

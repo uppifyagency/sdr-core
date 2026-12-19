@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from samples import research
 
-from sdr_core.core import suppression
+from sdr_core.core import sequence, suppression
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command, CommandRejected, apply, rebuild
 from sdr_core.core.model import (
@@ -196,11 +196,25 @@ def test_step_two_goes_on_the_step_one_thread_with_a_reply_subject(flow):
     assert result["threadId"] == "T-O-1"
 
 
-def test_step_three_stays_anchored_to_step_one_when_step_two_slips_past_weekend(flow):
-    flow.send("O-2", flow.buyer, BUYER, 2, "2027-02-08 10:00")
-    assert sequence_of(flow.crm, EmailAddress(BUYER)).next_due == date(2027, 2, 12)
-    third = flow.prepare("O-3", flow.buyer, BUYER, 3, "2027-02-12 09:00")
+def test_a_late_step_two_moves_step_three_and_keeps_the_days_between_them(flow):
+    flow.send("O-2", flow.buyer, BUYER, 2, "2027-02-11 10:00")
+    assert sequence_of(flow.crm, EmailAddress(BUYER)).next_due == date(2027, 2, 18)
+    with pytest.raises(CommandRejected, match="step 3 is not due yet: due on 2027-02-18"):
+        flow.prepare("O-3", flow.buyer, BUYER, 3, "2027-02-12 09:00")
+    third = flow.prepare("O-3", flow.buyer, BUYER, 3, "2027-02-18 09:00")
     assert third["threadId"] == "T-O-1"
+    flow.sync("2027-02-17 09:00")
+    with pytest.raises(CommandRejected, match="due on 2027-02-18"):
+        flow.reserve("O-3", "2027-02-17 09:00")
+
+
+def test_a_ledger_with_steps_sent_closer_together_still_replays(flow, monkeypatch):
+    flow.send("O-2", flow.buyer, BUYER, 2, "2027-02-11 10:00")
+    # As before the rule: the date of step 1 alone decided.
+    monkeypatch.setattr(sequence, "_admit_spacing", lambda *_: None)
+    flow.send("O-3", flow.buyer, BUYER, 3, "2027-02-12 10:00")
+    monkeypatch.undo()
+    assert rebuild(flow.ledger.values()) == flow.crm
 
 
 def test_receipt_must_be_unique_and_an_off_thread_send_remains_recorded(flow):

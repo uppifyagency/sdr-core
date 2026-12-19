@@ -268,27 +268,30 @@ def check_target(
         raise CommandRejected("prospect is parked", "parked")
 
 
-def _auto_replied(crm: CrmState, pid: ProspectId, to: EmailAddress) -> bool:
-    """An unreviewed automatic reply linked to this prospect or from this address since step 1.
+def auto_reply(crm: CrmState, pid: ProspectId, to: EmailAddress) -> MessageId | None:
+    """The latest unreviewed automatic reply linked to this prospect or from this address.
 
-    The review must follow the scan that found the mail, whatever date the mail shows.
+    Only mail since step 1 counts. The review must follow the scan that found the mail,
+    whatever date the mail shows.
     """
     firsts = [
         o for o in crm.outbox.values() if o.to == to and o.purpose == SequenceStep(1) and o.receipt
     ]
     if not firsts:
-        return False
+        return None
     since = min(o.receipt.accepted_at for o in firsts)
     mailbox = suppression._mailbox(to)
-    return any(
-        msg.direction == Direction.INBOUND
+    found = [
+        msg
+        for msg in crm.messages.values()
+        if msg.direction == Direction.INBOUND
         and msg.at >= since
         and msg.id in crm.classifications
         and crm.classifications[msg.id].category == Category.AUTO_REPLY
         and (pid in msg.prospect_ids or suppression._mailbox(msg.sender) == mailbox)
         and not work.reviewed_after(crm, pid, msg.received_at or msg.at)
-        for msg in crm.messages.values()
-    )
+    ]
+    return max(found, key=lambda msg: (msg.at, msg.id)).id if found else None
 
 
 def follow_up_deferral(
@@ -306,7 +309,7 @@ def follow_up_deferral(
         for attempt in item.attempts
     ):
         return research.Hold.FAILED_ATTEMPT
-    if research.Hold.AUTO_REPLY in rule.hold_after and _auto_replied(crm, pid, to):
+    if research.Hold.AUTO_REPLY in rule.hold_after and auto_reply(crm, pid, to):
         return research.Hold.AUTO_REPLY
     outcome = research.follow_up(rules.dossier, crm.prospects[pid])
     return None if outcome == research.FollowUp.CONTINUE else outcome

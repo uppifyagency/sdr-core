@@ -307,8 +307,20 @@ def halts_sequence(state: CrmState, classification: Classification) -> bool:
     return classification.category.halts_sequence
 
 
+def bounced(state: CrmState, address: EmailAddress) -> bool:
+    """One permanent failure or two temporary ones ended the sequence to this address."""
+    return any(
+        address in item.subjects and halts_sequence(state, item)
+        for item in state.classifications.values()
+        if item.category in (Category.HARD_BOUNCE, Category.SOFT_BOUNCE)
+    )
+
+
 def sequence_halt(state: CrmState, prospect_id: ProspectId) -> Classification | None:
-    """The latest inbound classification linked to the prospect that halts its sequence."""
+    """The latest inbound classification linked to the prospect that halts its sequence.
+    The bounce of an address that left the record says nothing about the new one."""
+    prospect = state.prospects.get(prospect_id)
+    current = {contact.email for contact in prospect.contacts} if prospect else set()
     linked = sorted(
         (m for m in state.messages.values() if prospect_id in m.prospect_ids),
         key=lambda m: (m.at, m.id),
@@ -317,6 +329,12 @@ def sequence_halt(state: CrmState, prospect_id: ProspectId) -> Classification | 
         state.classifications[m.id]
         for m in linked
         if m.direction is Direction.INBOUND and halts_sequence(state, state.classifications[m.id])
+    ]
+    halting = [
+        item
+        for item in halting
+        if item.category not in (Category.HARD_BOUNCE, Category.SOFT_BOUNCE)
+        or not current.isdisjoint(item.subjects)
     ]
     return halting[-1] if halting else None
 

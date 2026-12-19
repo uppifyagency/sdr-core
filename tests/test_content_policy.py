@@ -107,6 +107,7 @@ def test_subject_links_and_copy_similarity_exclude_the_signature():
     previous = replace(
         draft("Hello Max I like the vaulted ceiling in your room"),
         id=OutreachId("other"),
+        prospect_id=ProspectId("P-HALL"),
         to=EmailAddress("max@hall.example"),
     )
     with pytest.raises(CommandRejected, match="similar"):

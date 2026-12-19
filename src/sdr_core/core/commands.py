@@ -51,6 +51,8 @@ from sdr_core.core.sequence import (
     Reserve,
     ResumeFollowUps,
     ResumeHistory,
+    admit_reserve,
+    admit_step,
     content_hash,
     pause_follow_ups,
     prepare_reply,
@@ -135,7 +137,7 @@ class Handler(Generic[P]):
     run: Callable[[CrmState, P, datetime], tuple[CrmState, JsonObject]]
     # Checked once, when a new command is accepted. Replay skips it, so a rule added later
     # never refuses a command the ledger already holds.
-    admit: Callable[[CrmState, P], None] | None = None
+    admit: Callable[[CrmState, P, datetime], None] | None = None
 
 
 def fingerprint(command: Command) -> str:
@@ -171,7 +173,7 @@ def apply(crm: CrmState, ledger: Ledger, command: Command, revision: int) -> App
         return Applied(crm, ledger, previous, replayed=True)
     handler = HANDLERS.get(command.type)
     if handler is not None and handler.admit is not None:
-        handler.admit(crm, decode(handler.payload, command.payload, "$.payload"))
+        handler.admit(crm, decode(handler.payload, command.payload, "$.payload"), command.at)
     updated, result = _run(crm, command)
     entry = LedgerEntry(command, fingerprint(command), result, revision)
     return Applied(updated, {**ledger, command.command_id: entry}, result, replayed=False)
@@ -251,8 +253,8 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "configure_sending": Handler(SendingPolicy, configure_sending),
     "begin_mailbox_sync": Handler(MailboxScan, begin_mailbox_sync),
     "record_mailbox_sync": Handler(MailboxSync, record_mailbox_sync),
-    "prepare_step": Handler(PrepareStep, prepare_step),
-    "reserve": Handler(Reserve, reserve),
+    "prepare_step": Handler(PrepareStep, prepare_step, admit_step),
+    "reserve": Handler(Reserve, reserve, admit_reserve),
     "outcome": Handler(RecordOutcome, record_outcome),
     "pause_follow_ups": Handler(PauseFollowUps, pause_follow_ups),
     "resume_follow_ups": Handler(ResumeFollowUps, resume_follow_ups),

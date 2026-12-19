@@ -58,6 +58,7 @@ class SequenceView:
     in_flight: bool
     next_step: int | None
     next_due: date | None  # local date in the policy timezone
+    planned: date | None  # the date set by step 1 alone; next_due is later when a step was late
     thread_id: ThreadId | None
 
 
@@ -122,11 +123,15 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
         status = SequenceStatus.COMPLETED
     else:
         status = SequenceStatus.ACTIVE
-    next_due = None
+    planned = next_due = None
     if status == SequenceStatus.ACTIVE and done >= 1:
-        assert first is not None and first.receipt is not None
-        start = policy.calendar().local_date(first.receipt.accepted_at)
-        next_due = start + timedelta(days=policy.step_days[done])
+        assert first is not None and first.receipt is not None and sent[-1].receipt is not None
+        local_date = policy.calendar().local_date
+        days = policy.step_days
+        planned = local_date(first.receipt.accepted_at) + timedelta(days=days[done])
+        # A late step moves the next one, so two steps are never closer than the profile says.
+        gap = timedelta(days=days[done] - days[done - 1])
+        next_due = max(planned, local_date(sent[-1].receipt.accepted_at) + gap)
     return SequenceView(
         prospect_id=min(entries, key=lambda o: (_step(o), o.created_at)).prospect_id,
         to=to,
@@ -136,6 +141,7 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
         in_flight=any(o.status in OPEN for o in entries),
         next_step=done + 1 if status == SequenceStatus.ACTIVE else None,
         next_due=next_due,
+        planned=planned,
         thread_id=thread,
     )
 
@@ -216,11 +222,21 @@ def _check_sequence(
         raise CommandRejected(
             f"step {step} is out of order: the last step sent is {done}", "step_order"
         )
-    if view is not None and view.next_due is not None:
-        today = _policy(crm).calendar().local_date(at)
-        if today < view.next_due:
-            raise CommandRejected(f"step {step} is not due yet: due on {view.next_due}")
+    if view is not None and view.planned is not None:
+        _check_due(crm, step, view.planned, at)
     return view
+
+
+def _check_due(crm: CrmState, step: int, due: date, at: datetime) -> None:
+    if _policy(crm).calendar().local_date(at) < due:
+        raise CommandRejected(f"step {step} is not due yet: due on {due}")
+
+
+def _admit_spacing(crm: CrmState, to: EmailAddress, step: int, at: datetime) -> None:
+    """Only new commands keep the distance from a late step. Older ledgers still replay."""
+    view = sequence_of(crm, to)
+    if view is not None and view.next_due is not None and view.next_step == step:
+        _check_due(crm, step, view.next_due, at)
 
 
 def _check_contact(crm: CrmState, prospect_id: ProspectId, to: EmailAddress) -> None:
@@ -262,6 +278,10 @@ class PrepareStep:
     labels: Mapping[str, str] = dataclasses.field(default_factory=dict)
     outside_experiment: str | None = None
     farewell: str | None = None  # the sentence of the last step that says it is the last
+
+
+def admit_step(crm: CrmState, payload: PrepareStep, at: datetime) -> None:
+    _admit_spacing(crm, payload.to, payload.step, at)
 
 
 def _prepared(outreach: Outreach) -> JsonObject:
@@ -375,6 +395,14 @@ class Reserve:
     outreach_id: OutreachId
     attempt_id: AttemptId
     content_hash: str
+
+
+def admit_reserve(crm: CrmState, payload: Reserve, at: datetime) -> None:
+    outreach = crm.outbox.get(payload.outreach_id)
+    if outreach is None:
+        return
+    if isinstance(outreach.purpose, SequenceStep):
+        _admit_spacing(crm, outreach.to, outreach.purpose.number, at)
 
 
 def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, JsonObject]:

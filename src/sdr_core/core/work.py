@@ -208,9 +208,9 @@ class RecoverSourceLot(FinishSourceLot):
     """Reviewed results without proof of market coverage."""
 
 
-def admit_source_lot(crm: CrmState, payload: RecordSourceLot) -> None:
+def admit_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime) -> None:
     for admission in payload.admissions:
-        admit_prospect(crm, admission)
+        admit_prospect(crm, admission, at)
 
 
 def record_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime):

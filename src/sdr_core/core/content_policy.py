@@ -135,7 +135,8 @@ def check_content(
     )[-200:]
     words = _words(body)
     for other in recent:
-        if other.to != outreach.to:
+        # The same prospect gets the same text again only when its first address was wrong.
+        if other.to != outreach.to and other.prospect_id != outreach.prospect_id:
             prior = _words(_copy(profile, other.body))
             ratio = SequenceMatcher(None, words, prior, autojunk=False).ratio()
             if ratio * 100 >= profile.content.similarity_percent:

@@ -297,7 +297,9 @@ def test_automatic_reply_hold_is_opt_in_and_needs_a_related_later_message(messag
     flow = answered_automatically(**message)
     with pytest.raises(StepDeferred, match="auto_reply"):
         flow.reserve("second", DUE)
-    assert queue(flow)["deferred"]["followUp"]["counts"] == {"auto_reply": 1}
+    data = queue(flow)
+    assert data["deferred"]["followUp"]["counts"] == {"auto_reply": 1}
+    assert [row["messageId"] for row in data["toResearch"]] == ["away"]
     study(flow, flow.buyer, LATER)
     flow.sync(LATER)
     flow.prepare("third", flow.buyer, BUYER, 2, LATER)

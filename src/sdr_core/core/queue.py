@@ -12,6 +12,7 @@ from sdr_core.core import (
     inbound,
     owner,
     prospecting,
+    prospects,
     report,
     research,
     segments,
@@ -162,12 +163,13 @@ def _deferred(groups, day):
 
 def _follow_up_stop(crm, view, busy, day):
     """The rule that keeps a started sequence out of today's list before its prospect is judged."""
+    if view.to in busy:
+        # The Sent copy of an uncertain send is not a message written outside the CRM.
+        return "in_flight"
     if view.status != sequence.SequenceStatus.ACTIVE:
         return view.status.value
     if crm.follow_up_pause:
         return "paused"
-    if view.to in busy:
-        return "in_flight"
     if not view.next_due or not view.thread_id:
         return "no_thread"
     if view.to not in {c.email for c in crm.prospects[view.prospect_id].contacts}:
@@ -281,6 +283,8 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             if research.lifts_hold(rules.dossier, p.dossier, waiting.reason, now):
                 row = dict(prospectId=pid, email=to, name=p.name, segment=p.segment)
                 row |= dict(website=p.website, country=p.country, hold=waiting.reason)
+                if waiting.reason == research.Hold.AUTO_REPLY:
+                    row |= dict(messageId=activity.auto_reply(crm, pid, to))
                 held_rows.setdefault(pid, (view.next_due, row))
             continue
         except CommandRejected as refused:
@@ -303,10 +307,25 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     reviews = []
     searches = []
     policy_evidence = rules.dossier.evidence if crm.operations else None
+    bounced = []
+    undelivered = {
+        address
+        for item in crm.classifications.values()
+        if item.category in (Category.HARD_BOUNCE, Category.SOFT_BOUNCE)
+        for address in item.subjects
+    }
     stale = set(research.to_research(rules.dossier, crm, now))
     for p in sorted(crm.prospects.values(), key=lambda p: (p.created_at, p.id)):
         pid, to = p.id, p.contacts[0].email
         if p.stage != Stage.TO_CONTACT:
+            # Every address we wrote to bounced. Only a person can find the right one.
+            parked = crm.parked.get(pid)
+            if (
+                to in undelivered
+                and to in prospects.unreached(crm, p)
+                and not (parked and day < parked.until)
+            ):
+                bounced.append(dict(prospectId=pid, name=p.name, website=p.website, email=to))
             continue
         stop = None
         if pid in crm.deals:
@@ -525,6 +544,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             prospectingDue=blocks,
             needProspects=window and added < 40 and sum(counts.values()) < 3 * cap,
             contactChecks=prospecting.pending_contact_checks(crm),
+            bouncedContacts=bounced,
             segments=[
                 dict(
                     id=k,

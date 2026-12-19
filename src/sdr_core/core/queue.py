@@ -60,14 +60,21 @@ def _conversations(crm, rules, owners, now, busy, prepared):
             continue
         pid = msg.prospect_ids[0] if len(msg.prospect_ids) == 1 else None
         deal = crm.deals.get(pid)
-        if category == Category.REPLY and deal and deal.reply_to != msg.id:
+        # Mail that arrived after the deal was closed. A customer of a won deal writes to the
+        # owner, who answers from their own mailbox. A lost deal reopens on a reply.
+        late = deal and not deal.next_action and msg.at > deal.at
+        customer = late and deal.stage == deals.DealStage.WON
+        if customer and owners.contacts.get(("prospect", pid), deal.at) >= msg.at:
             continue
-        if deal and not deal.next_action:
+        if category == Category.REPLY and deal and deal.reply_to != msg.id and not customer:
+            continue
+        if deal and not deal.next_action and not late:
             state = ReplyState.CLOSED
         elif (
             not pid
+            or customer
             or owner.owner_holds(owners, pid, msg.sender)
-            or (deal and deal.next_action.assignee == deals.Assignee.OWNER)
+            or (deal and not late and deal.next_action.assignee == deals.Assignee.OWNER)
         ):
             state = ReplyState.OWNER
         elif category in activity.REVIEW:
@@ -85,7 +92,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
             continue
         else:
             state = ReplyState.AGENT
-        pending.add(pid)
+        pending.update((pid, *owners.holds.get(msg.id, ())))
         replies.append(
             dict(
                 id=msg.id,
@@ -102,20 +109,22 @@ def _conversations(crm, rules, owners, now, busy, prepared):
                 holds=owners.holds.get(msg.id, msg.prospect_ids),
             )
         )
-    reminders = []
+    reminders, blocked = [], []
     for item in deals.due(crm.deals, day):
-        if (
-            item.prospect_id in pending
-            or item.kind == "owner"
-            or not rules.profile.calendar.in_send_window(now)
-        ):
+        if item.prospect_id in pending or item.kind == "owner":
             continue
         msg = crm.messages.get(item.reply_to)
-        if not msg or msg.sender in busy:
+        if msg and msg.sender in busy:
             continue
         try:
+            if not msg:
+                raise CommandRejected("no received message to answer", "no_message")
             activity.check_reply(crm, rules, owners, item.prospect_id, msg.sender, msg.id, now)
-        except CommandRejected:
+        except CommandRejected as refused:
+            # Nobody can send it, so a person must decide. Without a row it would vanish.
+            blocked.append({**encode(item), "reason": refused.code, "detail": str(refused)})
+            continue
+        if not rules.profile.calendar.in_send_window(now):
             continue
         reminders.append(
             {
@@ -125,7 +134,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
                 "preparedId": prepared.get((item.prospect_id, msg.sender, Reply(msg.id))),
             }
         )
-    return replies, reminders
+    return replies, dict(reminders=reminders, blocked=blocked)
 
 
 def _rotate(groups, registry, served, cap, limit, admit):
@@ -249,7 +258,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         except CommandRejected:
             continue
         prepared[draft.prospect_id, draft.to, draft.purpose] = draft.id
-    replies, reminders = _conversations(crm, rules, owners, now, busy, prepared)
+    replies, moves = _conversations(crm, rules, owners, now, busy, prepared)
     # Deferrals leave before quotas, burst and domain limits, so they never take a slot.
     deferred = {"firstContact": defaultdict(list), "followUp": defaultdict(list)}
 
@@ -530,7 +539,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             nextSendAt=send_policy.burst_release(crm, policy, now),
             reportDue=report.report_due(crm, profile, now),
             replies=replies,
-            deals=dict(reminders=reminders),
+            deals=moves,
             followUps=due,
             deferred=_deferred(deferred, day),
             stopped={kind: dict(sorted(rows.items())) for kind, rows in stopped.items()},

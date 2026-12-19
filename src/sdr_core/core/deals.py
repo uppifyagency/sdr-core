@@ -79,9 +79,10 @@ class Deal:
         calendar: BusinessCalendar,
         previous: "Deal | None" = None,
     ) -> "Deal":
-        """Only a strictly later human reply gives the agent the move."""
+        """Only a strictly later human reply gives the agent the move. A won deal stays won:
+        its customer now writes to the owner, and the queue shows the message."""
         day = calendar.local_date(at)
-        if previous and utc(at) <= utc(previous.at):
+        if previous and (previous.stage == DealStage.WON or utc(at) <= utc(previous.at)):
             return previous
         stage = previous._active_stage if previous else DealStage.DISCOVERY
         return cls(stage, at, NextAction(Assignee.AGENT, "Reply to prospect", day), message_id)
@@ -110,6 +111,14 @@ class Deal:
             self._active_stage, at, NextAction(Assignee.OWNER, action, due_on), self.reply_to
         )
 
+    def hand_back(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
+        """The owner returns the conversation: the agent answers its latest message."""
+        self._check_open(at)
+        if self.next_action.assignee != Assignee.OWNER or not self.reply_to:
+            raise ValueError("only the owner's move on a received message can be handed back")
+        action = NextAction(Assignee.AGENT, "Reply to prospect", calendar.local_date(at))
+        return Deal(self._active_stage, at, action, self.reply_to)
+
     def book_call(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
         self._check_open(at)
         due_on = calendar.add_workdays(calendar.local_date(at), 5)
@@ -132,6 +141,9 @@ class Deal:
         action = self.next_action
         if action.assignee == Assignee.OWNER or day < action.due:
             raise ValueError("agent action is not due")
+        if self.stage == DealStage.CALL_BOOKED:
+            # Our answer before the call changes nothing: the call is still the next move.
+            return self.book_call(at, calendar)
         if action.nudge == 2:
             return self.nurture(at, calendar, "silence", day + timedelta(days=90))
         if action.nudge == 1:

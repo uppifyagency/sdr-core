@@ -82,7 +82,17 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
         if isinstance(o.purpose, Reply) and o.status in OPEN
     }
     waiting = frozenset(unconfirmed.union(*holds.values()))
-    return replace(owners, holds=holds, waiting=waiting)
+    released = dict(owners.replies)
+    for pid, deal in crm.deals.items():
+        # The agent's move is newer than the owner's last mail only after a reply or a hand back.
+        if (
+            deal.next_action
+            and deal.next_action.assignee == Assignee.AGENT
+            and deal.stage != DealStage.NURTURE
+        ):
+            key = ("prospect", pid)
+            released[key] = max(deal.at, released.get(key, deal.at))
+    return replace(owners, replies=released, holds=holds, waiting=waiting)
 
 
 def _holds(crm: CrmState, rules: OperationsProfile) -> Mapping[MessageId, tuple[ProspectId, ...]]:
@@ -234,11 +244,18 @@ class ResolveNonCommercial:
 def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: datetime):
     key = payload.message_id
     item = crm.classifications.get(key)
-    # A human reply needs an answer, unless nothing links it to a prospect.
-    unlinked = item and item.category == Category.REPLY and not crm.messages[key].prospect_ids
+    # A human reply needs an answer, unless nothing links it to a prospect or the deal is won.
+    closed = (
+        item
+        and item.category == Category.REPLY
+        and all(
+            pid in crm.deals and crm.deals[pid].stage == DealStage.WON
+            for pid in crm.messages[key].prospect_ids
+        )
+    )
     if (
         not item
-        or not (item.category in REVIEW or unlinked)
+        or not (item.category in REVIEW or closed)
         or not payload.evidence.strip()
         or key in crm.reviewed
     ):

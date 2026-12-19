@@ -92,6 +92,26 @@ def test_handoff_call_and_offer():
     assert Deal.inbound(MessageId("m2"), START + DAY, CAL, offer).stage == DealStage.OFFER
 
 
+def test_an_answer_before_the_call_leaves_the_call_to_the_owner():
+    asked = Deal.inbound(MessageId("m2"), START + DAY, CAL, OPEN.book_call(START, CAL))
+    assert asked.stage == DealStage.CALL_BOOKED
+    assert asked.next_action.assignee == Assignee.AGENT
+    answered = asked.sent(START + 2 * DAY, CAL)
+    assert answered.stage == DealStage.CALL_BOOKED
+    assert answered.next_action.assignee == Assignee.OWNER
+    assert answered.next_action.due == date(2026, 3, 16)
+
+
+def test_the_owner_hands_back_a_conversation_they_hold():
+    back = OPEN.book_call(START, CAL).hand_back(START + DAY, CAL)
+    assert (back.stage, back.reply_to) == (DealStage.CALL_BOOKED, MESSAGE)
+    assert back.next_action.assignee == Assignee.AGENT
+    assert back.next_action.due == CAL.local_date(START + DAY)
+    for deal in (OPEN, OPEN.sent(START, CAL), Deal.owner_contact(START, CAL)):
+        with pytest.raises(ValueError, match="handed back"):
+            deal.hand_back(START + DAY, CAL)
+
+
 def test_close_requires_evidence_for_losses_and_cancels_reminders():
     with pytest.raises(ValueError, match="reason and evidence"):
         OPEN.close(START, DealStage.LOST, reason="opt_out")
@@ -100,7 +120,8 @@ def test_close_requires_evidence_for_losses_and_cancels_reminders():
     assert not due({PROSPECT: lost, ProspectId("p2"): won}, date.max)
     assert Deal.owner_contact(START + DAY, CAL, won) is won
     assert Deal.inbound(MESSAGE, START, CAL, won) is won
-    assert Deal.inbound(MessageId("m3"), START + DAY, CAL, won).stage == DealStage.DISCOVERY
+    assert Deal.inbound(MessageId("m3"), START + DAY, CAL, won) is won
+    assert Deal.inbound(MessageId("m3"), START + DAY, CAL, lost).stage == DealStage.DISCOVERY
     with pytest.raises(ValueError, match="closed"):
         lost.sent(START + DAY, CAL)
     with pytest.raises(ValueError, match="next action"):

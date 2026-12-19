@@ -51,6 +51,7 @@ from sdr_core.core.sequence import (
     Reserve,
     ResumeFollowUps,
     ResumeHistory,
+    admit_reply,
     admit_reserve,
     admit_step,
     content_hash,
@@ -248,7 +249,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "resolve_non_commercial": Handler(
         activity.ResolveNonCommercial, activity.resolve_non_commercial
     ),
-    "prepare_reply": Handler(PrepareReply, prepare_reply),
+    "prepare_reply": Handler(PrepareReply, prepare_reply, admit_reply),
     "resume_history": Handler(ResumeHistory, resume_history),
     "configure_sending": Handler(SendingPolicy, configure_sending),
     "begin_mailbox_sync": Handler(MailboxScan, begin_mailbox_sync),

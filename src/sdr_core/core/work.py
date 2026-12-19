@@ -83,6 +83,7 @@ def park(crm: CrmState, payload: Park, at: datetime) -> tuple[CrmState, JsonObje
 
 class Transition(StrEnum):
     HANDOFF = "handoff"
+    HAND_BACK = "hand_back"
     BOOK_CALL = "book_call"
     OFFER_SENT = "offer_sent"
     NURTURE = "nurture"
@@ -109,6 +110,8 @@ def update_deal(crm: CrmState, payload: UpdateDeal, at: datetime) -> tuple[CrmSt
     match payload.transition:
         case Transition.HANDOFF:
             new = deal.handoff(at, calendar, payload.action)
+        case Transition.HAND_BACK:
+            new = deal.hand_back(at, calendar)
         case Transition.BOOK_CALL:
             new = deal.book_call(at, calendar)
         case Transition.OFFER_SENT:

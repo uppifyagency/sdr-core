@@ -397,12 +397,31 @@ class Reserve:
     content_hash: str
 
 
+def _admit_reminder(crm: CrmState, pid: ProspectId) -> None:
+    """A reminder says that nobody answered. Any open message from the company may be the answer."""
+    deal = crm.deals.get(pid)
+    if crm.operations is None or deal is None or deal.next_action is None:
+        return
+    reminder = deal.stage == DealStage.NURTURE or deal.next_action.assignee == Assignee.PROSPECT
+    if reminder and any(pid in held for held in activity.index(crm, crm.operations).holds.values()):
+        raise CommandRejected(
+            "a message about this prospect is open: handle it before a reminder",
+            "waiting_for_reply",
+        )
+
+
+def admit_reply(crm: CrmState, payload: "PrepareReply", at: datetime) -> None:
+    _admit_reminder(crm, payload.prospect_id)
+
+
 def admit_reserve(crm: CrmState, payload: Reserve, at: datetime) -> None:
     outreach = crm.outbox.get(payload.outreach_id)
     if outreach is None:
         return
     if isinstance(outreach.purpose, SequenceStep):
         _admit_spacing(crm, outreach.to, outreach.purpose.number, at)
+    else:
+        _admit_reminder(crm, outreach.prospect_id)
 
 
 def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, JsonObject]:

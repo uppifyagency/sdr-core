@@ -548,3 +548,19 @@ def test_an_open_question_stays_ours_when_the_owner_records_an_offer_or_a_call(t
     accept(flow, "answer")
     after = flow.crm.deals[flow.buyer].next_action.assignee
     assert after == ("prospect" if transition == "offer_sent" else "owner")
+
+
+@pytest.mark.parametrize("transition", ["offer_sent", "book_call"])
+def test_an_answer_already_on_its_way_is_not_owed_again(transition):
+    flow = started()
+    ingest(flow, "human", body=QUESTION, threadId=THREAD, when=TUESDAY)
+    flow.sync(DUE)
+    answer(flow, "human")
+    flow.reserve("answer", DUE)
+    flow.run("update_deal", dict(prospectId=flow.buyer, transition=transition), "2027-02-05 10:05")
+    receipt = dict(providerId="G-answer", acceptedAt=local(DUE).isoformat(), threadId=THREAD)
+    flow.outcome("answer", "sent", "2027-02-05 10:10", receipt)
+    assert flow.crm.deals[flow.buyer].next_action.assignee != "agent"
+    assert not [r for r in snapshot(flow, DUE).replies if r.state == ReplyState.AGENT]
+    with pytest.raises(CommandRejected):
+        answer(flow, "human", outreach="again")

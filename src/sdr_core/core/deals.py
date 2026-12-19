@@ -1,7 +1,7 @@
 """Pure deal transitions. Callers classify messages and enforce suppression and owner holds."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
@@ -58,8 +58,9 @@ class Deal:
     evidence: str | None = None
     # The owner's mail before this moment no longer holds the conversation.
     handed_back_at: datetime | None = None
-    # Resumptions sent since the prospect or the owner last wrote.
-    resumes: int = 0
+    # Resumptions sent since the prospect or the owner last wrote. Left out while 0, so the
+    # digests of drafts prepared before this field still match.
+    resumes: int = field(default=0, metadata={"omit_empty": True})
 
     def __post_init__(self) -> None:
         if self.at.utcoffset() is None:
@@ -124,8 +125,9 @@ class Deal:
         return cls(stage, at, action, message_id, handed_back_at=back)
 
     def _crossed(self, at: datetime, seen: datetime) -> bool:
-        waiting = self.next_action and (
-            self.next_action.assignee == Assignee.PROSPECT or self.stage == DealStage.NURTURE
+        waiting = self.silent or (
+            self.next_action
+            and (self.next_action.assignee == Assignee.PROSPECT or self.stage == DealStage.NURTURE)
         )
         return bool(waiting) and utc(at) <= utc(self.at) < utc(seen) <= utc(at) + CROSSED_WITHIN
 
@@ -175,10 +177,15 @@ class Deal:
         moved = self._move(self._active_stage, at, action)
         return replace(moved, reply_to=reply_to, handed_back_at=at)
 
-    def book_call(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
-        """A reply the agent owes still goes first. The call is the next move after it."""
+    def book_call(
+        self, at: datetime, calendar: BusinessCalendar, answering: bool = False
+    ) -> "Deal":
+        """A reply the agent owes still goes first. The call is the next move after it.
+
+        `answering`: that reply is already on its way, so the call is the next move now.
+        """
         self._check_open(at)
-        if self._owed:
+        if self._owed and not answering:
             return self._move(DealStage.CALL_BOOKED, at, self.next_action)
         return self._await_call(at, calendar)
 
@@ -187,10 +194,12 @@ class Deal:
         action = NextAction(Assignee.OWNER, "Hold the call and record the outcome", due_on)
         return self._move(DealStage.CALL_BOOKED, at, action)
 
-    def offer_sent(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
+    def offer_sent(
+        self, at: datetime, calendar: BusinessCalendar, answering: bool = False
+    ) -> "Deal":
         """A reply the agent owes still goes first. The wait for an answer starts after it."""
         self._check_open(at)
-        if self._owed:
+        if self._owed and not answering:
             return self._move(DealStage.OFFER, at, self.next_action)
         return self._wait(DealStage.OFFER, at, calendar)
 

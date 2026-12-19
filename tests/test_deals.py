@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from sdr_core.core.codec import decode, encode
 from sdr_core.core.deals import Assignee, Deal, DealStage, due
 from sdr_core.core.model import MessageId, ProspectId
 from sdr_core.profile.calendar import BusinessCalendar, SendWindow
@@ -204,3 +205,21 @@ def test_mail_that_crossed_our_send_gives_the_agent_the_move():
     # The owner's hold is not a send of ours.
     held = OPEN.handoff(START + DAY, CAL, "Call")
     assert Deal.inbound(MessageId("m2"), written, CAL, held, START + 2 * DAY) is held
+
+
+def test_a_question_that_crossed_the_last_nudge_opens_the_deal_again():
+    deal, at = _silent_cycle(OPEN.sent(START, CAL), START)
+    for _ in range(2):
+        deal = deal.sent(datetime.combine(deal.next_action.due, time(10), CAL.tz), CAL)
+        deal, at = _silent_cycle(deal, at)
+    assert deal.silent
+    crossed = Deal.inbound(MessageId("m2"), at - timedelta(minutes=5), CAL, deal, at + DAY)
+    assert (crossed.stage, crossed.reply_to) == (DealStage.DISCOVERY, "m2")
+
+
+def test_a_deal_without_resumptions_encodes_as_before():
+    assert "resumes" not in encode(OPEN.sent(START, CAL))
+    deal, _ = _silent_cycle(OPEN.sent(START, CAL), START)
+    resumed = deal.sent(datetime.combine(deal.next_action.due, time(10), CAL.tz), CAL)
+    assert encode(resumed)["resumes"] == 1
+    assert decode(Deal, encode(resumed)) == resumed

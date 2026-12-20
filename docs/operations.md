@@ -309,8 +309,10 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    replay or on an existing attempt, even under a different command ID. Use the stored
    subject, rendered body, recipient and thread. Do not append a second footer.
 6. Record outcome with outreachId, attemptId and outcome. Sent requires receipt fields
-   providerId, acceptedAt and threadId for threaded sends. Reconcile sending and unknown
-   attempts against sent mail before any retry. Never create a replacement to resolve doubt.
+   providerId, acceptedAt and threadId for threaded sends. A receipt that names the thread
+   of another prospect's mail is refused, and the error names both sends. Reconcile sending
+   and unknown attempts against sent mail before any retry. Never create a replacement to
+   resolve doubt.
    A report is read-only until `record_report` records the delivery receipt.
 
 The offline conversation replays in `tests/test_statechart.py` exercise S1 through S11

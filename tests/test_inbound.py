@@ -321,6 +321,8 @@ HEADERS = [
     "Am 12.01.2027 um 10:00 schrieb Lea:",
     "Le 12 janvier 2027 à 10:00, Lea a écrit :",
     "On Tue, 12 Jan 2027 at 10:00, Lea Long-Name\n<lea@seller.test> wrote:",
+    "Op 12 jan. 2027 om 10:00 schreef Lea <lea@seller.test>:",
+    "Van: Lea\nVerzonden: maandag\nOnderwerp: Zaal",
 ]
 
 
@@ -346,6 +348,14 @@ def test_a_quoted_line_that_the_mail_client_broke_is_not_a_stop():
 def test_an_erasure_request_below_an_unmarked_quote_needs_a_person():
     body = "Hallo,\nAm 12.01.2027 schrieb Lea:\nGuten Tag\n\nPlease delete my data."
     assert Crm().ingest("m1", body)["category"] == "needs_review"
+
+
+@pytest.mark.parametrize("header", HEADERS[-2:])
+def test_our_closing_line_below_a_dutch_quote_header_is_not_their_stop(header):
+    body = f"Wat kost dat?\n\n{header}\nGoedendag,\nwij maken zalen stil.\n\nUnsubscribe"
+    crm = Crm()
+    assert crm.ingest("m1", body)["category"] == "needs_review"
+    assert not crm.state.suppressions
 
 
 def test_a_stop_below_an_unmarked_quote_needs_a_person():

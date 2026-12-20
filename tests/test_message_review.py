@@ -125,9 +125,11 @@ def test_an_automatic_message_never_undoes_a_later_move():
         dismiss(flow, "away", automatic=True)
     flow.crm = replace(flow.crm, outbox={"first": flow.crm.outbox["first"]})
     flow.run("update_deal", dict(prospectId=flow.buyer, transition="book_call"), DUE)
-    booked = flow.crm.deals
+    # The answer we owed still comes first: the booking keeps it.
+    assert flow.crm.deals[flow.buyer].next_action.assignee == "agent"
     dismiss(flow, "away", automatic=True)
-    assert flow.crm.deals == booked
+    deal = flow.crm.deals[flow.buyer]
+    assert (deal.stage, deal.next_action.assignee) == ("call_booked", "owner")
 
 
 def test_a_dismissed_automatic_reply_does_not_end_the_owners_hold():

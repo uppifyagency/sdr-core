@@ -241,3 +241,19 @@ def test_s10_s11_reconsideration_requires_release_before_answer(body, reason):
     answer(flow, "again")
     accept(flow, "answer")
     assert view(flow).status == "replied"
+
+
+def test_a_receipt_on_the_thread_of_another_prospect_is_refused():
+    flow = started()
+    other = flow.prospect("chef@other.example")
+    flow.prepare("other", other, "chef@other.example", 1, DUE)
+    flow.sync(DUE)
+    flow.reserve("other", DUE)
+    receipt = dict(providerId="G-other", acceptedAt=local(DUE).isoformat(), threadId=THREAD)
+    with pytest.raises(CommandRejected, match=f"{THREAD} already carries first to prospect"):
+        flow.outcome("other", "sent", DUE, receipt)
+    flow.outcome("other", "sent", DUE, receipt | dict(threadId="T-other"))
+    # A no in the first thread now reaches only the first prospect.
+    ingest(flow, "no", body="Not interested.", threadId=THREAD, inReplyTo=None, when=MONTH_LATER)
+    assert flow.crm.messages["no"].prospect_ids == (flow.buyer,)
+    replay(flow)

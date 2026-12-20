@@ -223,18 +223,14 @@ def _event(crm: CrmState, msg: Message) -> CrmState:
             deals[pid] = Deal.owner_contact(msg.at, calendar, previous)
         elif msg.direction == Direction.INBOUND and msg.sender not in agents | {boxes.owner}:
             if category == Category.REPLY and recipients & agents:
-                deals[pid] = Deal.inbound(msg.id, msg.at, calendar, previous)
+                owed = previous and crm.messages.get(previous.reply_to)
+                deals[pid] = Deal.inbound(
+                    msg.id, msg.at, calendar, previous, msg.received_at, owed and owed.at
+                )
             elif category == Category.REPLY and boxes.owner in recipients:
                 deals[pid] = Deal.owner_contact(msg.at, calendar, previous)
-            elif (
-                category in (Category.REFUSAL, Category.OPT_OUT)
-                and previous
-                and previous.next_action
-                and msg.at >= previous.at
-            ):
-                deals[pid] = previous.close(
-                    msg.at, DealStage.LOST, reason=category, evidence=msg.id
-                )
+            elif category in NO and previous:
+                deals[pid] = previous.refused(msg.at, category, msg.id, msg.received_at)
     return replace(crm, deals=deals)
 
 

@@ -199,12 +199,12 @@ DSN_RECIPIENT = re.compile(
 )
 # The current text ends where the quoted conversation starts.
 QUOTE_START = re.compile(r"\s*(On .+wrote:|Il .+ha scritto:|Da:|From:|[-_]{3,})", re.I)
-# Other languages, and long headers that a mail client wrapped. The long ones carry a date and end
-# with a colon; looking for both first keeps the slow search away from ordinary lines.
+# Other languages, Dutch too, and long headers that a mail client wrapped. The long ones carry a
+# date and end with a colon; looking for both first keeps the slow search away from ordinary lines.
 QUOTE_HEADER = re.compile(
-    r"(?:(?:Da|From|Von|De) ?:.*|(?=.*\d)(?=.*:\s*$)"
+    r"(?:(?:Da|From|Von|De|Van) ?:.*|(?=.*\d)(?=.*:\s*$)"
     r"(?:On .+ wrote|Il .+ ha scritto|Am .+ schrieb(?: .+)?|Le .+ a [ée]crit"
-    r"|El .+ escribi[óo]|Em .+ escreveu)\s*:\s*)",
+    r"|El .+ escribi[óo]|Em .+ escreveu|Op .+ schreef(?: .+)?)\s*:\s*)",
     re.I,
 )
 QUOTE_HEADER_LINES = 3
@@ -214,7 +214,7 @@ WRAPPED_LINE = 60
 # The other lines of a header that starts with "From:".
 QUOTE_FIELD = re.compile(
     r"\s*(?:sent|date|to|cc|subject|inviato|data|a|oggetto|gesendet|datum|an|betreff|envoy[ée]"
-    r"|[àa]|objet|enviad[oa]|fecha|para|as+unto) ?:",
+    r"|[àa]|objet|enviad[oa]|fecha|para|as+unto|verzonden|aan|onderwerp) ?:",
     re.I,
 )
 STATUS_SHAPE = re.compile(r"\d\.\d{1,3}\.\d{1,3}")

@@ -17,6 +17,7 @@ from sdr_core.core.model import (
     MessageId,
     Parked,
     ProspectId,
+    Reply,
     Stage,
 )
 from sdr_core.core.operations_profile import OperationsProfile
@@ -125,15 +126,19 @@ def update_deal(crm: CrmState, payload: UpdateDeal, at: datetime) -> tuple[CrmSt
     if pid not in crm.deals:
         raise CommandRejected("deal not found")
     deal = crm.deals[pid]
+    # An answer to the message the deal owes is reserved: once sent, it will not move the deal.
+    answering = any(
+        o.purpose == Reply(deal.reply_to) and o.status in OPEN for o in crm.outbox.values()
+    )
     match payload.transition:
         case Transition.HANDOFF:
             new = deal.handoff(at, calendar, payload.action)
         case Transition.HAND_BACK:
             new = deal.hand_back(at, calendar, _latest_reply(crm, pid))
         case Transition.BOOK_CALL:
-            new = deal.book_call(at, calendar)
+            new = deal.book_call(at, calendar, answering)
         case Transition.OFFER_SENT:
-            new = deal.offer_sent(at, calendar)
+            new = deal.offer_sent(at, calendar, answering)
         case Transition.NURTURE:
             new = deal.nurture(at, calendar, payload.reason, payload.resume_on)
         case Transition.WON | Transition.LOST:

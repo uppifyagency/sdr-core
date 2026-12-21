@@ -1,8 +1,9 @@
 """A research invocation can only return proposals for its in-memory assignment."""
 
 import json
+from contextlib import suppress
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -14,10 +15,13 @@ from sdr_core.core.commands import HANDLERS, Command
 from sdr_core.core.model import CommandId, CommandRejected
 from sdr_core.core.queue import DailyQueue
 from sdr_core.core.store import RevisionConflict, Snapshot, Store
-from sdr_core.lanes.batches import Assignment, Category, assign, size, timeout
+from sdr_core.ghost_browser import search
+from sdr_core.lanes.batches import Assignment, Category, Collection, assign, size, timeout
 from sdr_core.lanes.prompt import SKILLS
 from sdr_core.lanes.queue import _unique_keys
 from sdr_core.lanes.quota import ObservedQuota, capacity
+
+from . import web
 
 if TYPE_CHECKING:
     from .cycle import Delivery
@@ -174,9 +178,19 @@ def run(
         return blocked
     items = {i.lot.request.id: i for i in checkpoint.pending(store, initial, start)}
     sources = {key: tuple(c.key for c in i.remaining(initial)) for key, i in items.items()}
-    batch = assign(store.directory, queue, limit, sources)
-    item = items.get(batch.request) if batch else None
-    expires = start.astimezone(UTC) + timeout(quota)
+    language = initial.crm.operations.profile.web_search_language
+    web_first = initial.crm.operations.profile.web_first
+    slot, mapped = None, False
+    if language and limit >= 2:
+        # Unknown provider scope blocks collection, but existing reviews can proceed.
+        with suppress(ValueError, OSError, RecursionError):
+            slot, mapped = web.available(
+                store.directory, queue, items.values(), web_first=web_first
+            )
+    batch = assign(store.directory, queue, limit, sources, collect=bool(slot), web_first=web_first)
+    item = items.get(batch.request) if isinstance(batch, Assignment) else None
+    duration = min(timeout(quota), host.rules.profile.calendar.time_left(start, replies=False))
+    expires = start.astimezone(UTC) + duration
 
     def current():
         snap = host.checked()
@@ -196,14 +210,46 @@ def run(
         return snap, now, view
 
     try:
+        if isinstance(batch, Collection):
+            if mapped:
+                found = search(store, queue, current, market=slot["market"])
+                return RunResult(0) if found else blocked
+            day = date.fromisoformat(queue.details["date"])
+            prompt = web.prompt(initial.crm.operations, slot, limit)
+
+            def check_scope():
+                snap, now, view = current()
+                if slot not in view.details["prospectingDue"] or snap.revision != initial.revision:
+                    raise CommandRejected("market assignment changed")
+                path = store.directory / "ghost-map.json"
+                if web.claimed(
+                    store.directory,
+                    day,
+                    slot["market"],
+                    checkpoint.pending(store, snap, now),
+                    web.areas(path) if path.exists() else (),
+                ):
+                    raise CommandRejected("market already assigned")
+                return now
+
+            check_scope()
+            web.marker(store.directory, day, slot["market"]).touch(exist_ok=False)
+            result = runtime.run(prompt, workdir, duration, None)
+            calls.append(result)
+            if result.returncode or result.blocked:
+                return result
+            request, state = web.parse(result.stdout, day, slot, language, limit)
+            checkpoint.stage(store, request, state, check_scope())
+            return RunResult(0)
         if not batch:
-            from sdr_core.ghost_browser import search
+            if language:
+                return blocked
 
             return RunResult(0) if search(store, queue, current) else blocked
         answers = {}
         if batch.ids:
             prompt = _prompt(initial, queue, batch, item)
-            result = runtime.run(prompt, workdir, timeout(quota), None)
+            result = runtime.run(prompt, workdir, duration, None)
             calls.append(result)
             if result.returncode or result.blocked:
                 return result

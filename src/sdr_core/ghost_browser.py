@@ -192,7 +192,7 @@ def collect(directory, area, guard, select):
         return tuple(rows.values()), partial
 
 
-def search(store, queue, current):
+def search(store, queue, current, *, market=None):
     directory = store.directory
     path = directory / "ghost-map.json"
     if not path.is_file() or any((directory / name).exists() for name in (".demo", ".fake-mail")):
@@ -200,6 +200,8 @@ def search(store, queue, current):
     day = date.fromisoformat(queue.details["date"])
     slots = {(b["market"], b["nextRegion"], b["segment"]) for b in queue.details["prospectingDue"]}
     for area in areas(path):
+        if market is not None and area.market != market:
+            continue
         if (area.market, area.region, area.segment) not in slots:
             continue
         request = area.request(day)

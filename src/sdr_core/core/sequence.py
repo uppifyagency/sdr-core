@@ -474,6 +474,12 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
     else:
         deal = crm.deals[outreach.prospect_id]
         reminder = deal.stage == DealStage.NURTURE or deal.next_action.assignee == Assignee.PROSPECT
+        if (
+            not reminder
+            and crm.operations
+            and not crm.operations.profile.calendar.in_reply_window(at)
+        ):
+            raise send_policy.SendRejected("outside the reply window")
         if reminder and not policy.calendar().in_send_window(at):
             raise send_policy.SendRejected(
                 "reminder outside the send window", send_policy.next_window_open(policy, at)

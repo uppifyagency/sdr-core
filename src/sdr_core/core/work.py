@@ -196,7 +196,7 @@ def record_dossier(crm: CrmState, payload: research.RecordDossier, at: datetime)
     updated, result = research.record_dossier(crm, payload, at)
     prospect = updated.prospects[payload.prospect_id]
     if rules and not research.first_step_refusal(rules.dossier, rules.registry, prospect, at):
-        updated = experiments.assign(updated, prospect)
+        updated = experiments.assign(updated, prospect, at)
     if (
         rules
         and targeted_search(crm, rules, prospect.id, at)

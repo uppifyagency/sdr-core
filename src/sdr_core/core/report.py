@@ -18,6 +18,7 @@ from sdr_core.core.model import (
     SendingPolicy,
     SequenceStep,
 )
+from sdr_core.core.pipeline_metrics import pipeline_metrics
 from sdr_core.profile import Profile
 from sdr_core.profile.calendar import utc
 
@@ -138,6 +139,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         "stepsUncertain": sum(
             item.status in {OutreachStatus.SENDING, OutreachStatus.UNKNOWN} for item in reservations
         ),
+        **pipeline_metrics(crm, all_accepted, inbound, calendar, now),
         "commercialProgress": progress,
         "dossierTiers": dict(tiers) if tiers is not None else None,
         "dailyActivity": {
@@ -159,7 +161,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
             "overdue": dict(Counter(r.kind for r in deals.due(crm.deals, day - timedelta(days=1)))),
         },
         "ownerPending": actions,
-        **experiments.results(crm),
+        **experiments.results(crm, now),
     }
 
 
@@ -291,6 +293,12 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         f"Overdue: {counts(data['deals']['overdue'])}",
         "Pending owner actions:",
     ]
+    if stalled := data.get("firstContactsStalled"):
+        lines.insert(
+            1,
+            f"Alert: no first contacts for {stalled['workdays']} workdays "
+            f"(last accepted on {stalled['lastContact']}).",
+        )
     for item in data["ownerPending"]:
         name = item["company"] or item["prospectId"]
         lines.append(f"- {item['due']} | {name} | {item['action']}")
@@ -298,4 +306,25 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         lines.append("None")
     for segment, progress in sorted(data["commercialProgress"].items()):
         lines.append(f"{segment}: {counts(progress)}")
+    if "funnel" in data:
+        funnel = ", ".join(f"{key}: {value}" for key, value in data["funnel"].items())
+        timing = data["replyTime"]
+        lines.extend(
+            [
+                "",
+                f"All-time funnel: {funnel}",
+                f"Replies over 28 days: {timing['answered']} answered, "
+                f"{timing['unanswered']} unanswered",
+            ]
+        )
+        if timing["answered"]:
+            lines.append(
+                f"Working hours to reply: median {timing['medianHours']}, "
+                f"maximum {timing['maxHours']}"
+            )
+        for trial in data["experiments"]:
+            if trial.get("decision"):
+                lines.append(
+                    f"Experiment {trial['id']} ({trial['closeReason']}): {trial['decision']}"
+                )
     return "\n".join(lines) + "\n"

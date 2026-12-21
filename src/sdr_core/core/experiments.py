@@ -3,10 +3,11 @@
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sdr_core.core.codec import JsonObject
 from sdr_core.core.deals import DealStage
+from sdr_core.core.experiment_decisions import MIN_SENDS, decision
 from sdr_core.core.experiment_types import Assignment, DeclareExperiment, Experiment
 from sdr_core.core.model import (
     CommandRejected,
@@ -21,8 +22,9 @@ from sdr_core.core.model import (
     Stage,
 )
 from sdr_core.profile import Profile
+from sdr_core.profile.calendar import utc
 
-MIN_SENDS = 30
+TARGET = 100
 
 
 def vocabulary(crm: CrmState, profile: Profile) -> dict[str, dict[str, str]]:
@@ -81,9 +83,9 @@ def declare(crm: CrmState, spec: DeclareExperiment, now: datetime) -> tuple[CrmS
     }
 
 
-def assign(crm: CrmState, prospect: Prospect) -> CrmState:
+def assign(crm: CrmState, prospect: Prospect, now: datetime | None = None) -> CrmState:
     """After admitting a newly researched A/B dossier, keep any prior allocation."""
-    running = {item.id for item in active(crm)}
+    running = {item.id for item in active(crm, now)}
     return replace(
         crm,
         experiments=tuple(
@@ -110,7 +112,11 @@ def arms_of(running: Iterable[Experiment], prospect: Prospect) -> dict[str, dict
 
 
 def label_first_step(
-    crm: CrmState, profile: Profile, prospect: Prospect, outreach: Outreach
+    crm: CrmState,
+    profile: Profile,
+    prospect: Prospect,
+    outreach: Outreach,
+    now: datetime | None = None,
 ) -> Outreach:
     allowed = vocabulary(crm, profile)
     if outreach.labels.keys() != allowed.keys() or any(
@@ -126,7 +132,7 @@ def label_first_step(
             raise CommandRejected("outsideExperiment needs a reason of 1 to 500 characters")
         return replace(outreach, labels=labels, arms={})
     arms = {}
-    for item in active(crm):
+    for item in active(crm, now):
         assignment = item.assignments.get(prospect.id)
         if not assignment or labels.get(item.dimension) != assignment.label:
             raise CommandRejected(f"step 1 must match the assigned arm of {item.id}")
@@ -135,10 +141,14 @@ def label_first_step(
 
 
 def check_first_step(
-    crm: CrmState, profile: Profile, prospect: Prospect, outreach: Outreach
+    crm: CrmState,
+    profile: Profile,
+    prospect: Prospect,
+    outreach: Outreach,
+    now: datetime | None = None,
 ) -> None:
     labels = {k: v for k, v in outreach.labels.items() if k != "segment"}
-    current = label_first_step(crm, profile, prospect, replace(outreach, labels=labels))
+    current = label_first_step(crm, profile, prospect, replace(outreach, labels=labels), now)
     if current != outreach:
         raise CommandRejected("experiment or segment changed since preparation")
 
@@ -150,6 +160,7 @@ class _Observation:
     replied: bool
     positive: bool
     negative_at: datetime | None
+    replied_at: datetime | None = None
 
 
 def positive_replies(crm: CrmState) -> frozenset[MessageId]:
@@ -163,13 +174,17 @@ def positive_replies(crm: CrmState) -> frozenset[MessageId]:
     )
 
 
-def _observations(crm: CrmState) -> list[_Observation]:
+def _observations(crm: CrmState, now: datetime | None = None) -> list[_Observation]:
     if not crm.outbox:
         return []
     by_sender: dict[str, list[Message]] = defaultdict(list)
     by_thread: dict[str, list[Message]] = defaultdict(list)
     for message in crm.messages.values():
-        if message.direction == Direction.INBOUND and message.id in crm.classifications:
+        if (
+            message.direction == Direction.INBOUND
+            and message.id in crm.classifications
+            and (now is None or message.at <= now)
+        ):
             by_sender[message.sender].append(message)
             if message.thread_id:
                 by_thread[message.thread_id].append(message)
@@ -184,6 +199,8 @@ def _observations(crm: CrmState) -> list[_Observation]:
         ):
             continue
         sent = entry.receipt.accepted_at
+        if now is not None and sent > now:
+            continue
         matched = {
             m for m in by_sender[entry.to] + by_thread[entry.receipt.thread_id] if m.at >= sent
         }
@@ -193,7 +210,12 @@ def _observations(crm: CrmState) -> list[_Observation]:
         )
         rows.append(
             _Observation(
-                entry, sent, bool(replies), bool(replies & positive), min(negatives, default=None)
+                entry,
+                sent,
+                bool(replies),
+                bool(replies & positive),
+                min(negatives, default=None),
+                min((m.at for m in matched if m.id in replies), default=None),
             )
         )
     return rows
@@ -235,35 +257,68 @@ def _view(rows: list[_Observation]) -> JsonObject:
     return _counts(rows) | {"bySegment": {k: _counts(v) for k, v in segments.items()}}
 
 
-def _status(item: Experiment, rows: list[_Observation]) -> JsonObject:
+def _cutoff(item: Experiment, groups: dict[str, list[_Observation]], now: datetime | None):
+    ends = []
+    if item.closed_at is not None:
+        ends.append((item.closed_at, "superseded", None))
+    if now is not None and utc(now) - utc(item.started_at) >= timedelta(weeks=4):
+        ends.append((utc(item.started_at) + timedelta(weeks=4), "four weeks", None))
+    if all(len(group) >= TARGET for group in groups.values()):
+        end = max(sorted(row.sent for row in group)[TARGET - 1] for group in groups.values())
+        ends.append((end, "100 sends per arm", None))
+    for label, group in groups.items():
+        if guard := _guard(label, group):
+            ends.insert(0, (datetime.fromisoformat(guard["at"]), "safety guard", guard))
+    return min(ends, key=lambda event: event[0], default=(None, None, None))
+
+
+def _groups(item: Experiment, rows: list[_Observation]):
+    return {
+        v.label: [r for r in rows if r.outreach.arms.get(item.id) == v.label] for v in item.variants
+    }
+
+
+def _status(item: Experiment, rows: list[_Observation], now: datetime | None) -> JsonObject:
+    groups = _groups(item, rows)
+    end, reason, guard = _cutoff(item, groups, now)
     variants = []
-    trips = []
     for variant in item.variants:
-        group = [r for r in rows if r.outreach.arms.get(item.id) == variant.label]
-        if trip := _guard(variant.label, group):
-            trips.append(trip)
+        group = groups[variant.label]
+        if end is not None:
+            group = [
+                replace(
+                    r,
+                    replied=r.replied_at is not None and r.replied_at <= end,
+                    positive=r.positive and r.replied_at is not None and r.replied_at <= end,
+                    negative_at=r.negative_at if r.negative_at and r.negative_at <= end else None,
+                )
+                for r in group
+                if r.sent <= end
+            ]
         variants.append({"label": variant.label, "rule": variant.rule, **_view(group)})
     return {
         "id": item.id,
         "dimension": item.dimension,
         "startedAt": item.started_at.isoformat(),
-        "closedAt": item.closed_at.isoformat() if item.closed_at else None,
-        "active": item.closed_at is None and not trips,
-        "guard": min(trips, key=lambda t: datetime.fromisoformat(t["at"]), default=None),
+        "closedAt": end.isoformat() if end else None,
+        "closeReason": reason,
+        "decision": decision(variants, guard) if end else None,
+        "active": end is None,
+        "guard": guard,
         "variants": variants,
     }
 
 
-def active(crm: CrmState) -> tuple[Experiment, ...]:
+def active(crm: CrmState, now: datetime | None = None) -> tuple[Experiment, ...]:
     current = [item for item in crm.experiments if item.closed_at is None]
     if not current:
         return ()
-    rows = _observations(crm)
-    return tuple(item for item in current if _status(item, rows)["active"])
+    rows = _observations(crm, now)
+    return tuple(item for item in current if _cutoff(item, _groups(item, rows), now)[0] is None)
 
 
-def results(crm: CrmState) -> JsonObject:
-    rows = _observations(crm)
+def results(crm: CrmState, now: datetime | None = None) -> JsonObject:
+    rows = _observations(crm, now)
     groups = defaultdict(lambda: defaultdict(list))
     for row in rows:
         for dimension, label in row.outreach.labels.items():
@@ -273,5 +328,5 @@ def results(crm: CrmState) -> JsonObject:
             dimension: {label: _view(group) for label, group in labels.items()}
             for dimension, labels in groups.items()
         },
-        "experiments": [_status(item, rows) for item in crm.experiments],
+        "experiments": [_status(item, rows, now) for item in crm.experiments],
     }

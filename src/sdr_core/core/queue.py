@@ -315,7 +315,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         )
     follows.sort(key=lambda r: (r["due"], r["prospectId"], r["email"]))
     ready, research_rows = defaultdict(deque), defaultdict(deque)
-    running = experiments.active(crm)
+    running = experiments.active(crm, now)
     classifications = []
     reviews = []
     searches = []

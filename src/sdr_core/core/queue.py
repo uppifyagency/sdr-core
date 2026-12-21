@@ -107,6 +107,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
                 if state == ReplyState.AGENT
                 else None,
                 deal=encode(deal),
+                missing=deal.missing if deal else None,
                 suppression=suppression.is_suppressed(crm, msg.sender),
                 holds=owners.holds.get(msg.id, msg.prospect_ids),
             )
@@ -119,6 +120,8 @@ def _conversations(crm, rules, owners, now, busy, prepared):
         if msg and msg.sender in busy:
             continue
         try:
+            if item.stage == deals.DealStage.OFFER and item.kind == "nudge":
+                raise CommandRejected("offer follow-ups belong to the owner", "owner")
             if not msg:
                 raise CommandRejected("no received message to answer", "no_message")
             activity.check_reply(crm, rules, owners, item.prospect_id, msg.sender, msg.id, now)
@@ -531,8 +534,11 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         )
         for b in prospecting.due_blocks(profile, crm.prospecting, now)
     ]
+    tasks, alerts = report.owner_tasks(crm, profile, now)
     data = encode(
         dict(
+            ownerPending=tasks,
+            ownerAlerts=alerts,
             schema="sdr-queue/1",
             date=day,
             configured=bool(crm.operations),

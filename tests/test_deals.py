@@ -90,7 +90,7 @@ def test_handoff_call_and_offer():
     assert call.next_action.assignee == Assignee.OWNER
     offer = call.offer_sent(START, CAL)
     assert offer.stage == DealStage.OFFER
-    assert offer.next_action.assignee == Assignee.PROSPECT
+    assert offer.next_action.assignee == Assignee.OWNER
     assert Deal.inbound(MessageId("m2"), START + DAY, CAL, offer).stage == DealStage.OFFER
 
 
@@ -190,7 +190,8 @@ def test_a_reply_we_owe_goes_before_a_booked_call_or_an_offer():
     assert (waiting.stage, waiting.next_action.nudge) == (DealStage.OFFER, 1)
     # Nothing owed: the call and the offer move as before.
     assert waiting.book_call(START + 2 * DAY, CAL).next_action.assignee == Assignee.OWNER
-    assert waiting.offer_sent(START + 2 * DAY, CAL).next_action.assignee == Assignee.PROSPECT
+    with pytest.raises(ValueError, match="already recorded"):
+        waiting.offer_sent(START + 2 * DAY, CAL)
 
 
 def test_mail_that_crossed_our_send_gives_the_agent_the_move():

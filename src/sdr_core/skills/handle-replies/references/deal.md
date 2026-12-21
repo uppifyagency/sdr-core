@@ -4,6 +4,19 @@ The CRM opens a deal at the first commercial reply from the prospect. Read its
 `stage` and `nextAction` in the reply's `deal`. A message awaiting classification
 can have no deal.
 
+## Qualifying a deal
+
+Use `sdr update-deal` with transition `qualify` or include the same fields in
+`sdr confirm-reply`. For each known field in `qualification` (need, timing,
+decisionMaker, budget, resources), give a value, a verbatim quote of up to 300
+characters and the source messageId. For an explicit request include `request`
+with type `call` or `offer`, quote and messageId. Never fill gaps by guessing.
+
+Four fields qualify, or two with an explicit request. Ask about one missing
+field at a time. A direct call request can go ahead immediately. Pass proposed
+times to the owner even before qualification. Offer follow-ups belong to the
+owner. Never send them yourself.
+
 ## Who moves next
 
 - After your reply, the next move is the prospect's. You record nothing.

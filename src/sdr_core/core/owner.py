@@ -92,7 +92,7 @@ def owner_index(
     humans = set(human_replies)
     for msg in crm.messages.values():
         recipients = set(msg.to).union(msg.cc)
-        if msg.sender == owner:
+        if msg.sender == owner or msg.owner_mail:
             parties = recipients - internal
             if not parties:
                 continue

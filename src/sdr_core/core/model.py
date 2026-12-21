@@ -288,6 +288,9 @@ class Message:
     prospect_ids: tuple[ProspectId, ...] = ()
     # When the CRM learned of it. `at` is the mail date, which can be days earlier.
     received_at: datetime | None = None
+    owner_mail: bool = field(default=False, metadata={"omit_empty": True})
+    pending_owner_check: bool = field(default=False, metadata={"omit_empty": True})
+    contains_offer: bool = field(default=False, metadata={"omit_empty": True})
 
 
 @dataclass(frozen=True)
@@ -358,6 +361,7 @@ class Attempt:
     reserved_at: datetime
     outcome: AttemptOutcome | None = None
     outcome_at: datetime | None = None
+    later_sent_id: MessageId | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass(frozen=True)
@@ -572,6 +576,15 @@ class ProspectingBlock:
 
 
 @dataclass(frozen=True)
+class FollowUpSkip:
+    prospect_id: ProspectId
+    step: int
+    reason: str
+    at: datetime
+    until: date
+
+
+@dataclass(frozen=True)
 class FollowUpPause:
     since: datetime
     reason: str
@@ -734,6 +747,9 @@ class CrmState:
     operations: OperationsProfile | None = None
     reviewed: tuple[MessageId, ...] = ()
     contact_checks: Mapping[ContactCheckId, ContactCheck] = field(default_factory=dict)
+    follow_up_skips: Mapping[EmailAddress, FollowUpSkip] = field(
+        default_factory=dict, metadata={"omit_empty": True}
+    )
 
     def __post_init__(self) -> None:
         keyed: tuple[tuple[str, Mapping[str, object], str], ...] = (

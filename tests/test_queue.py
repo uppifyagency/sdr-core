@@ -194,12 +194,13 @@ def test_a_reminder_that_nobody_can_send_stays_visible_with_its_reason():
     assert snapshot(flow, "2027-02-10 20:00").as_json()["deals"]["blocked"] == [row]
 
 
-def test_a_reminder_without_a_received_message_is_listed_too():
+def test_an_offer_without_a_received_message_is_an_owner_task():
     flow = started()
     ingest(flow, "call", OWNER, to=[BUYER], direction="outbound", inReplyTo=None, when=TUESDAY)
     flow.run("update_deal", dict(prospectId=flow.buyer, transition="offer_sent"), TUESDAY)
-    (row,) = snapshot(flow, NUDGE).as_json()["deals"]["blocked"]
-    assert (row["kind"], row["reason"]) == ("nudge", "no_message")
+    data = snapshot(flow, NUDGE).as_json()
+    assert not data["deals"]["reminders"]
+    assert data["ownerPending"][0]["prospectId"] == flow.buyer
 
 
 def test_no_reminder_while_a_colleague_may_have_answered():
@@ -547,7 +548,7 @@ def test_an_open_question_stays_ours_when_the_owner_records_an_offer_or_a_call(t
     answer(flow, "human")
     accept(flow, "answer")
     after = flow.crm.deals[flow.buyer].next_action.assignee
-    assert after == ("prospect" if transition == "offer_sent" else "owner")
+    assert after == "owner"
 
 
 @pytest.mark.parametrize("transition", ["offer_sent", "book_call"])

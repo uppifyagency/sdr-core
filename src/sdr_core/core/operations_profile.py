@@ -62,6 +62,8 @@ class OperationsProfile:
             if set(self._data) != {"profile", "dossier", "segments", "proofs"}:
                 raise ValueError("invalid operations profile keys")
             _ = self.profile, self.dossier, self.registry
+            if self.dossier.track_access and "access" in self.profile.labels:
+                raise ValueError("access is assigned by the CRM")
         except (ProfileError, AttributeError, TypeError, KeyError) as error:
             raise ValueError(f"invalid operations profile: {error}") from error
 

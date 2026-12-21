@@ -52,8 +52,19 @@ def rules(change) -> OperationsProfile:
     return OperationsProfile(RULES.version, document, _digest(RULES.version, document))
 
 
+def _strict(dossier):
+    dossier.pop("track_access")
+    dossier["first_contact"]["require"]["access"] = ["decision_maker"]
+    dossier["axes"]["access"]["points"]["generic"] = 1
+    dossier["first_contact"]["search_first"] = ["access"]
+
+
+STRICT = rules(_strict)
+
+
 def _gated(dossier):
     """A profile may still stop follow-ups on its own levels, and skip the targeted search."""
+    _strict(dossier)
     del dossier["first_contact"]["search_first"]
     dossier["follow_up"].update(
         require={"access": ["decision_maker"]}, monitor={"timing": ["unknown", "later"]}
@@ -101,7 +112,7 @@ def test_a_score_above_the_threshold_does_not_replace_a_required_level(changes):
     prospect = lead(**changes)
     rating = score(POLICY, REGISTRY, prospect, prospect.dossier)
     assert rating.score >= POLICY.a_from and rating.tier == Tier.A
-    decision = first_contact(POLICY, REGISTRY, prospect, AT)
+    decision = first_contact(STRICT.dossier, REGISTRY, prospect, AT)
     assert decision.outcome == FirstContact.RESEARCH
     (axis,) = changes
     assert decision.reason == f"required level missing: {axis} is {changes[axis]}"
@@ -161,7 +172,7 @@ def test_follow_ups_ignore_threshold_age_and_segment():
 
 def test_a_profile_without_the_new_sections_keeps_its_earlier_decisions():
     data = json.loads(RULES.document)["dossier"]
-    del data["first_contact"], data["follow_up"]
+    del data["first_contact"], data["follow_up"], data["track_access"]
     plain = parse_dossier_policy(data)
     assert plain.follow_up is None and not plain.first_contact.require
     assert outcome(lead(access="generic", timing="later"), plain) == FirstContact.REVIEW
@@ -630,7 +641,7 @@ def test_holds_leave_room_for_new_research():
 
 
 def test_the_last_study_of_the_day_goes_to_a_hold():
-    flow = begun()
+    flow = begun(STRICT)
     fail_second(flow)
     for n in range(59):
         study(flow, flow.prospect(f"d{n}@done{n}.example"), DUE, access="generic")

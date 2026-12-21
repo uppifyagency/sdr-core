@@ -13,10 +13,12 @@ from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.inbound import IngestMessage
 from sdr_core.core.model import (
     Attempt,
+    Category,
     CommandId,
     CommandIdReused,
     CommandRejected,
     CrmState,
+    Direction,
     Outreach,
     OutreachStatus,
     SendingPolicy,
@@ -52,6 +54,7 @@ from sdr_core.core.sequence import (
     Reserve,
     ResumeFollowUps,
     ResumeHistory,
+    SkipFollowUp,
     admit_outcome,
     admit_reply,
     admit_reserve,
@@ -65,6 +68,7 @@ from sdr_core.core.sequence import (
     reserve,
     resume_follow_ups,
     resume_history,
+    skip_follow_up,
 )
 from sdr_core.core.suppression import (
     CloseErasureTask,
@@ -171,6 +175,44 @@ def _run(crm: CrmState, command: Command) -> tuple[CrmState, JsonObject]:
     return handler.run(crm, payload, command.at)
 
 
+def _verify_quotes(crm: CrmState, ledger: Ledger, pid: str) -> None:
+    """Only the first accepted ingest holds the original text, never a later duplicate."""
+    deal = crm.deals[pid]
+    sources = {}
+    boxes = work.rules_of(crm).profile.mailboxes
+    for proof in (*deal.qualification.values(), deal.request):
+        if not proof:
+            continue
+        key = proof.message_id
+        message = crm.messages.get(key)
+        if (
+            not message
+            or message.direction != Direction.INBOUND
+            or message.sender in {boxes.send, boxes.owner, *boxes.read_only}
+            or message.prospect_ids != (pid,)
+            or key in crm.reviewed
+            or key not in crm.classifications
+            or crm.classifications[key].category != Category.REPLY
+        ):
+            raise CommandRejected("qualification requires a linked prospect reply")
+        if key not in sources:
+            first = min(
+                (
+                    entry
+                    for entry in ledger.values()
+                    if entry.command.type == "ingest_message"
+                    and entry.command.payload.get("id") == key
+                ),
+                key=lambda entry: entry.revision,
+                default=None,
+            )
+            sources[key] = (
+                inbound.evidence_text(first.command.payload.get("body", "")) if first else ""
+            )
+        if proof.quote not in sources[key]:
+            raise CommandRejected("qualification quote missing from the prospect's reply")
+
+
 def apply(crm: CrmState, ledger: Ledger, command: Command, revision: int) -> Applied:
     previous = replay(ledger, command)
     if previous is not None:
@@ -179,6 +221,10 @@ def apply(crm: CrmState, ledger: Ledger, command: Command, revision: int) -> App
     if handler is not None and handler.admit is not None:
         handler.admit(crm, decode(handler.payload, command.payload, "$.payload"), command.at)
     updated, result = _run(crm, command)
+    if command.type in ("update_deal", "confirm_reply") and (
+        command.payload.get("qualification") or command.payload.get("request")
+    ):
+        _verify_quotes(updated, ledger, result["prospectId"])
     entry = LedgerEntry(command, fingerprint(command), result, revision)
     return Applied(updated, {**ledger, command.command_id: entry}, result, replayed=False)
 
@@ -241,11 +287,16 @@ def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
     for entry in sorted(entries, key=lambda entry: entry.revision):
         if crm.operations is None and entry.command.type in ("prepare_step", "reserve"):
             crm = _legacy_send(crm, entry)
+        elif entry.command.type == "update_deal" and "missing" not in entry.result:
+            payload = decode(work.UpdateDeal, entry.command.payload, "$.payload")
+            crm, _ = work.update_deal(crm, payload, entry.command.at, legacy=True)
         elif entry.command.type == "ingest_message":
             # What the message meant on arrival, even if the rules have changed since.
             payload = decode(IngestMessage, entry.command.payload, "$.payload")
-            known = inbound.recorded(entry.result)
-            crm, _ = activity.ingest_message(crm, payload, entry.command.at, known)
+            known = inbound.recorded({k: v for k, v in entry.result.items() if k != "ownerMail"})
+            crm, _ = activity.ingest_message(
+                crm, payload, entry.command.at, known, track_owner="ownerMail" in entry.result
+            )
         else:
             crm, _ = _run(crm, entry.command)
     return crm
@@ -268,6 +319,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "prepare_step": Handler(PrepareStep, prepare_step, admit_step),
     "reserve": Handler(Reserve, reserve, admit_reserve),
     "outcome": Handler(RecordOutcome, record_outcome, admit_outcome),
+    "skip_follow_up": Handler(SkipFollowUp, skip_follow_up),
     "pause_follow_ups": Handler(PauseFollowUps, pause_follow_ups),
     "resume_follow_ups": Handler(ResumeFollowUps, resume_follow_ups),
     "ingest_message": Handler(IngestMessage, activity.ingest_message),

@@ -314,9 +314,14 @@ def current_text(body: str) -> str:
     return _split_quote(body).written
 
 
+def evidence_text(body: str) -> str:
+    """Exclude possible continuations of wrapped quotes as well as marked history."""
+    return _split_quote(body).sure
+
+
 def _request_text(message: IngestMessage) -> str:
     # A new subject can itself be the request. Ignore inherited conversation titles.
-    body = _split_quote(message.body).sure
+    body = evidence_text(message.body)
     if re.match(r"^(?:re|fw|fwd|aw|sv|r):", message.subject.strip(), re.I):
         return body
     return message.subject + "\n" + body

@@ -23,6 +23,7 @@ from sdr_core.core import (
     work,
 )
 from sdr_core.core.codec import JsonObject, encode
+from sdr_core.core.contact_policy import check_contact_policy
 from sdr_core.core.model import (
     OPEN,
     Category,
@@ -132,6 +133,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
                 preparedId=draft if state == ReplyState.AGENT else None,
                 **({"referralAddresses": candidates} if candidates else {}),
                 deal=encode(deal),
+                missing=deal.missing if deal else None,
                 suppression=suppression.is_suppressed(crm, msg.sender),
                 holds=owners.holds.get(msg.id, msg.prospect_ids),
             )
@@ -144,6 +146,8 @@ def _conversations(crm, rules, owners, now, busy, prepared):
         if msg and msg.sender in busy:
             continue
         try:
+            if item.stage == deals.DealStage.OFFER and item.kind == "nudge":
+                raise CommandRejected("offer follow-ups belong to the owner", "owner")
             if not msg:
                 raise CommandRejected("no received message to answer", "no_message")
             activity.check_reply(crm, rules, owners, item.prospect_id, msg.sender, msg.id, now)
@@ -315,6 +319,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             continue
         try:
             activity.check_step(crm, rules, owners, pid, to, view.next_step, now)
+            check_contact_policy(crm, pid, to, view.next_step, now)
             target = recipients.destination(crm, rules, owners, pid, to, view.next_step, now)
         except activity.StepDeferred as waiting:
             defer("followUp", waiting.reason, pid)
@@ -327,7 +332,10 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
                 held_rows.setdefault(pid, (view.next_due, row))
             continue
         except CommandRejected as refused:
-            stopped["followUp"][refused.code] += 1
+            if refused.code == "skipped":
+                deferred["followUp"]["skipped"].append(pid)
+            else:
+                stopped["followUp"][refused.code] += 1
             continue
         follows.append(
             dict(
@@ -344,7 +352,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         )
     follows.sort(key=lambda r: (r["due"], r["prospectId"], r["email"]))
     ready, research_rows = defaultdict(deque), defaultdict(deque)
-    running = experiments.active(crm)
+    running = experiments.active(crm, now)
     classifications = []
     reviews = []
     searches = []
@@ -389,6 +397,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             # A prospect awaiting requalification stays visible while its date still runs.
             activity.check_recipient(crm, owners, pid, to)
             sequence._check_sequence(crm, pid, to, 1, now)
+            check_contact_policy(crm, pid, to, 1, now)
         except CommandRejected as refused:
             stopped["firstContact"][refused.code] += 1
             continue
@@ -467,7 +476,9 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
             continue
         decision = research.first_contact(rules.dossier, rules.registry, p, now)
-        if decision.search and work.targeted_search(crm, rules, pid, now):
+        if decision.refresh_contact:
+            research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
+        elif decision.search and work.targeted_search(crm, rules, pid, now):
             points = research.score(rules.dossier, rules.registry, p, p.dossier).score
             found = dict(website=p.website, country=p.country, missing=decision.search)
             searches.append((-points, row | found))
@@ -493,8 +504,14 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
                     preparedId=prepared.get((pid, to, SequenceStep(1))),
                 )
             )
+
+    def priority(row):
+        dossier = crm.prospects[row["prospectId"]].dossier
+        preferred = rules.dossier.track_access and dossier.choices.get("access") == "decision_maker"
+        return not preferred, -row["score"]
+
     for key, rows in ready.items():
-        ready[key] = deque(sorted(rows, key=lambda row: -row["score"]))
+        ready[key] = deque(sorted(rows, key=priority))
     counts = Counter({k: len(rows) for k, rows in ready.items()})
     served = Counter(
         o.labels.get("segment", crm.prospects[o.prospect_id].segment)
@@ -560,8 +577,11 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         )
         for b in prospecting.due_blocks(profile, crm.prospecting, now)
     ]
+    tasks, alerts = report.owner_tasks(crm, profile, now)
     data = encode(
         dict(
+            ownerPending=tasks,
+            ownerAlerts=alerts,
             schema="sdr-queue/1",
             date=day,
             configured=bool(crm.operations),

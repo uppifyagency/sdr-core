@@ -17,11 +17,52 @@ CROSSED_WITHIN = timedelta(days=7)
 
 class DealStage(StrEnum):
     DISCOVERY = "discovery"
+    QUALIFIED = "qualified"
     CALL_BOOKED = "call_booked"
     OFFER = "offer"
     NURTURE = "nurture"
     WON = "won"
     LOST = "lost"
+
+
+class QualificationField(StrEnum):
+    NEED = "need"
+    TIMING = "timing"
+    DECISION_MAKER = "decisionMaker"
+    BUDGET = "budget"
+    RESOURCES = "resources"
+
+
+class RequestType(StrEnum):
+    OFFER = "offer"
+    CALL = "call"
+
+
+def _check_quote(quote: str) -> None:
+    if not quote.strip() or len(quote) > 300:
+        raise ValueError("quote requires 1 to 300 characters from the prospect")
+
+
+@dataclass(frozen=True)
+class Fact:
+    value: str
+    quote: str
+    message_id: MessageId
+
+    def __post_init__(self):
+        if not self.value.strip():
+            raise ValueError("missing qualification value")
+        _check_quote(self.quote)
+
+
+@dataclass(frozen=True)
+class Request:
+    type: RequestType
+    quote: str
+    message_id: MessageId
+
+    def __post_init__(self):
+        _check_quote(self.quote)
 
 
 class Assignee(StrEnum):
@@ -41,11 +82,13 @@ class NextAction:
     def __post_init__(self) -> None:
         if not self.action.strip():
             raise ValueError("next action must not be blank")
-        if self.assignee == Assignee.PROSPECT:
+        if self.assignee == Assignee.PROSPECT or (
+            self.assignee == Assignee.OWNER and self.nudge is not None
+        ):
             if self.waiting_since is None or self.nudge not in (1, 2):
                 raise ValueError("prospect wait requires a start date and nudge number")
         elif self.waiting_since is not None or self.nudge is not None:
-            raise ValueError("only a prospect wait can schedule nudges")
+            raise ValueError("invalid follow-up schedule")
 
 
 @dataclass(frozen=True)
@@ -62,7 +105,65 @@ class Deal:
     # digests of drafts prepared before this field still match.
     resumes: int = field(default=0, metadata={"omit_empty": True})
 
+    qualification: Mapping[QualificationField, Fact] = field(
+        default_factory=dict, metadata={"omit_empty": True}
+    )
+    historical_qualification: Mapping[str, str] = field(
+        default_factory=dict, metadata={"omit_empty": True}
+    )
+    request: Request | None = field(default=None, metadata={"omit_empty": True})
+    qualified_at: datetime | None = field(default=None, metadata={"omit_empty": True})
+    offered_at: datetime | None = field(default=None, metadata={"omit_empty": True})
+    offer_message_id: MessageId | None = field(default=None, metadata={"omit_empty": True})
+    pending_handoff: NextAction | None = field(default=None, metadata={"omit_empty": True})
+
+    @property
+    def opportunity(self) -> bool:
+        return self.qualified_at is not None
+
+    @property
+    def missing(self) -> tuple[QualificationField, ...]:
+        return tuple(key for key in QualificationField if key not in self.qualification)
+
+    def qualify(
+        self, at: datetime, facts: Mapping[QualificationField, Fact], request: Request | None
+    ) -> "Deal":
+        self._check_open(at)
+        if not facts and not request:
+            raise ValueError("qualification needs evidence")
+        facts = {**self.qualification, **facts}
+        request = request or self.request
+        qualified = self.qualified_at
+        if len(facts) >= (2 if request else 4):
+            qualified = qualified or at
+        stage = (
+            DealStage.QUALIFIED if qualified and self.stage == DealStage.DISCOVERY else self.stage
+        )
+        return replace(
+            self, stage=stage, qualification=facts, request=request, qualified_at=qualified
+        )
+
+    def cancel_call(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
+        self._check_open(at)
+        if self.stage != DealStage.CALL_BOOKED:
+            raise ValueError("no booked call")
+        stage = DealStage.QUALIFIED if self.opportunity else DealStage.DISCOVERY
+        action = (
+            self.next_action
+            if self._owed
+            else NextAction(
+                Assignee.OWNER,
+                "Agree on the next step",
+                calendar.add_workdays(calendar.local_date(at), 1),
+            )
+        )
+        return self._move(stage, at, action)
+
     def __post_init__(self) -> None:
+        if self.stage == DealStage.QUALIFIED and not self.opportunity:
+            raise ValueError("qualified stage requires evidence")
+        if self.opportunity and len(self.qualification) < (2 if self.request else 4):
+            raise ValueError("insufficient qualification evidence")
         if self.at.utcoffset() is None:
             raise ValueError("deal timestamp must be timezone-aware")
         if (self.stage in (DealStage.WON, DealStage.LOST)) != (self.next_action is None):
@@ -95,7 +196,7 @@ class Deal:
     @property
     def _active_stage(self) -> DealStage:
         if not self.next_action or self.stage == DealStage.NURTURE:
-            return DealStage.DISCOVERY
+            return DealStage.QUALIFIED if self.opportunity else DealStage.DISCOVERY
         return self.stage
 
     @classmethod
@@ -129,14 +230,14 @@ class Deal:
             return previous
         stage = previous._active_stage if previous else DealStage.DISCOVERY
         action = NextAction(Assignee.AGENT, "Reply to prospect", day)
-        back = previous.handed_back_at if previous else None
-        return cls(stage, at, action, message_id, handed_back_at=back)
+        if previous:
+            return replace(previous._move(stage, at, action), reply_to=message_id)
+        return cls(stage, at, action, message_id)
 
     def crossed(self, at: datetime, seen: datetime) -> bool:
         """Mail written at `at` and read at `seen` crossed our latest move."""
         waiting = self.silent or (
-            self.next_action
-            and (self.next_action.assignee == Assignee.PROSPECT or self.stage == DealStage.NURTURE)
+            self.next_action and (self.next_action.nudge or self.stage == DealStage.NURTURE)
         )
         return bool(waiting) and utc(at) <= utc(self.at) < utc(seen) <= utc(at) + CROSSED_WITHIN
 
@@ -151,7 +252,11 @@ class Deal:
             return previous
         stage = previous._active_stage if previous else DealStage.DISCOVERY
         action = NextAction(Assignee.OWNER, "Record the outcome", calendar.add_workdays(day, 5))
-        return cls(stage, at, action, previous.reply_to if previous else None)
+        if previous:
+            return replace(
+                previous._move(stage, at, action), handed_back_at=None, pending_handoff=None
+            )
+        return cls(stage, at, action)
 
     def refused(
         self, at: datetime, reason: str, evidence: str, seen: datetime | None = None
@@ -176,12 +281,15 @@ class Deal:
     def _move(
         self, stage: DealStage, at: datetime, action: NextAction, reason: str | None = None
     ) -> "Deal":
-        return Deal(stage, at, action, self.reply_to, reason, handed_back_at=self.handed_back_at)
+        return replace(
+            self, stage=stage, at=at, next_action=action, reason=reason, evidence=None, resumes=0
+        )
 
     def handoff(self, at: datetime, calendar: BusinessCalendar, action: str) -> "Deal":
         self._check_open(at)
         due_on = calendar.add_workdays(calendar.local_date(at), 1)
-        return self._move(self._active_stage, at, NextAction(Assignee.OWNER, action, due_on))
+        task = NextAction(Assignee.OWNER, action, due_on)
+        return replace(self._move(self._active_stage, at, task), pending_handoff=task)
 
     def hand_back(
         self, at: datetime, calendar: BusinessCalendar, latest: MessageId | None = None
@@ -195,10 +303,10 @@ class Deal:
         if not reply_to:
             raise ValueError("only a conversation with a received message can be handed back")
         if self.next_action.assignee != Assignee.OWNER:
-            return replace(self, handed_back_at=at)
+            return replace(self, handed_back_at=at, pending_handoff=None)
         action = NextAction(Assignee.AGENT, "Reply to prospect", calendar.local_date(at))
         moved = self._move(self._active_stage, at, action)
-        return replace(moved, reply_to=reply_to, handed_back_at=at)
+        return replace(moved, reply_to=reply_to, handed_back_at=at, pending_handoff=None)
 
     def book_call(
         self, at: datetime, calendar: BusinessCalendar, answering: bool = False
@@ -215,16 +323,45 @@ class Deal:
     def _await_call(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
         due_on = calendar.add_workdays(calendar.local_date(at), 5)
         action = NextAction(Assignee.OWNER, "Hold the call and record the outcome", due_on)
-        return self._move(DealStage.CALL_BOOKED, at, action)
+        return replace(self._move(DealStage.CALL_BOOKED, at, action), pending_handoff=None)
 
     def offer_sent(
         self, at: datetime, calendar: BusinessCalendar, answering: bool = False
     ) -> "Deal":
         """A reply the agent owes still goes first. The wait for an answer starts after it."""
         self._check_open(at)
+        if self.stage == DealStage.OFFER:
+            raise ValueError("offer already recorded")
+        offered = replace(
+            self, offered_at=self.offered_at or at, pending_handoff=None, offer_message_id=None
+        )
         if self._owed and not answering:
-            return self._move(DealStage.OFFER, at, self.next_action)
-        return self._wait(DealStage.OFFER, at, calendar)
+            return offered._move(DealStage.OFFER, at, self.next_action)
+        return offered._offer_task(at, calendar)
+
+    def _offer_task(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
+        day = calendar.local_date(at)
+        task = NextAction(
+            Assignee.OWNER, "Follow up on the offer (1)", calendar.add_workdays(day, 3), day, 1
+        )
+        return self._move(DealStage.OFFER, at, task)
+
+    def owner_follow_up(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
+        self._check_open(at)
+        task = self.next_action
+        if self.stage != DealStage.OFFER or task.assignee != Assignee.OWNER or not task.nudge:
+            raise ValueError("no owner follow-up pending")
+        day = calendar.local_date(at)
+        if day < task.due:
+            return self
+        if task.nudge == 2:
+            return self.nurture(at, calendar, SILENCE, day + timedelta(days=90))
+        due = max(calendar.add_workdays(day, 1), calendar.add_workdays(task.waiting_since, 8))
+        return replace(
+            self,
+            at=at,
+            next_action=replace(task, action="Follow up on the offer (2)", due=due, nudge=2),
+        )
 
     def _wait(self, stage: DealStage, at: datetime, calendar: BusinessCalendar) -> "Deal":
         day = calendar.local_date(at)
@@ -252,6 +389,8 @@ class Deal:
             target = calendar.add_workdays(action.waiting_since, 8)
             second = max(calendar.add_workdays(day, 1), target)
             return replace(self, at=at, next_action=replace(action, due=second, nudge=2))
+        if self.stage == DealStage.OFFER and self.offered_at:
+            return self._offer_task(at, calendar)
         waiting = self._wait(self._active_stage, at, calendar)
         if self.stage == DealStage.NURTURE:
             return replace(waiting, resumes=self.resumes + 1)
@@ -278,7 +417,17 @@ class Deal:
         evidence: str | None = None,
     ) -> "Deal":
         self._check_open(at)
-        return Deal(stage, at, None, self.reply_to, reason, evidence)
+        return replace(
+            self,
+            stage=stage,
+            at=at,
+            next_action=None,
+            reason=reason,
+            evidence=evidence,
+            handed_back_at=None,
+            resumes=0,
+            pending_handoff=None,
+        )
 
 
 @dataclass(frozen=True)

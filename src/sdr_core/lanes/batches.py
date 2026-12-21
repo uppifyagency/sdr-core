@@ -37,6 +37,7 @@ class Cursor:
     last: Category | None = None
     rows: dict[str, str] = field(default_factory=dict)
     request: str | None = None
+    collected: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,11 @@ class Assignment:
     category: Category
     ids: tuple[str, ...]
     request: str | None = None
+
+
+@dataclass(frozen=True)
+class Collection:
+    """One due market, alternating with existing account work."""
 
 
 def _rotate(rows, last):
@@ -54,8 +60,14 @@ def _rotate(rows, last):
 
 
 def assign(
-    directory: Path, queue: QueueSummary, limit: int, sources: dict[str, tuple[str, ...]]
-) -> Assignment | None:
+    directory: Path,
+    queue: QueueSummary,
+    limit: int,
+    sources: dict[str, tuple[str, ...]],
+    *,
+    collect: bool = False,
+    web_first: bool = False,
+) -> Assignment | Collection | None:
     if not 1 <= limit <= 4:
         return None
     path = directory / "research-cursor.json"
@@ -64,12 +76,29 @@ def assign(
     except (FileNotFoundError, ValueError):
         # A damaged cursor only loses the turn order, so start the rotation again.
         cursor = Cursor()
+
+    def save(updated):
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(encode(updated)), encoding="utf-8")
+        temporary.replace(path)
+
     groups = {
         Category.REVIEW: queue.to_review,
         Category.RESEARCH: queue.to_research,
         Category.CLASSIFY: queue.to_classify,
     }
-    for category in _rotate(tuple(Category), cursor.last):
+    rotation = tuple(c for c in Category if not web_first or c != Category.RESEARCH)
+    order = _rotate(rotation, cursor.last)
+    if web_first:
+        order = (Category.RESEARCH, *order)
+    if (
+        collect
+        and limit >= 2
+        and (web_first or not cursor.collected or not (sources or any(groups.values())))
+    ):
+        save(Cursor(cursor.last, cursor.rows, cursor.request, True))
+        return Collection()
+    for category in order:
         request = None
         if category == Category.SOURCE:
             if not sources:
@@ -85,9 +114,8 @@ def assign(
         positions = {k: v for k, v in cursor.rows.items() if k in groups or k in sources}
         if ids:
             positions[key] = ids[-1]
-        updated = Cursor(category, positions, request or cursor.request)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(encode(updated)), encoding="utf-8")
-        temporary.replace(path)
+        last = cursor.last if web_first and category == Category.RESEARCH else category
+        updated = Cursor(last, positions, request or cursor.request)
+        save(updated)
         return Assignment(category, ids, request)
     return None

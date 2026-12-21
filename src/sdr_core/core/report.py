@@ -19,6 +19,7 @@ from sdr_core.core.model import (
     SendingPolicy,
     SequenceStep,
 )
+from sdr_core.core.pipeline_metrics import pipeline_metrics
 from sdr_core.profile import Profile
 from sdr_core.profile.calendar import utc
 
@@ -66,6 +67,28 @@ def _inbound(crm: CrmState):
         if message.direction == Direction.INBOUND:
             classification = crm.classifications.get(message.id)
             yield message, classification.category if classification else Category.NEEDS_REVIEW
+
+
+def owner_tasks(crm: CrmState, profile: Profile, now: datetime):
+    """One outstanding task per deal, even after the prospect writes again."""
+    calendar = profile.calendar
+    day = calendar.local_date(now)
+    actions, alerts = [], []
+    for pid, deal in sorted(crm.deals.items()):
+        task = deal.pending_handoff or deal.next_action
+        if not task or task.assignee != deals.Assignee.OWNER:
+            continue
+        row = {
+            "prospectId": pid,
+            "company": crm.prospects[pid].name if pid in crm.prospects else None,
+            "action": task.action,
+            "due": task.due.isoformat(),
+            "messageId": deal.offer_message_id if task.nudge else deal.reply_to,
+        }
+        actions.append(row)
+        if day >= calendar.add_workdays(task.due, 1):
+            alerts.append({**row, "alertId": f"{pid}:{task.due}:{task.nudge or 0}"})
+    return actions, alerts
 
 
 def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
@@ -117,17 +140,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
             for p in crm.prospects.values()
             if p.dossier
         )
-    actions = [
-        {
-            "prospectId": pid,
-            "company": crm.prospects[pid].name if pid in crm.prospects else None,
-            "action": deal.next_action.action,
-            "due": deal.next_action.due.isoformat(),
-            "messageId": deal.reply_to,
-        }
-        for pid, deal in sorted(crm.deals.items())
-        if deal.next_action and deal.next_action.assignee == deals.Assignee.OWNER
-    ]
+    actions, alerts = owner_tasks(crm, profile, now)
     return {
         "date": day.isoformat(),
         "to": profile.report.to,
@@ -140,6 +153,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         "stepsUncertain": sum(
             item.status in {OutreachStatus.SENDING, OutreachStatus.UNKNOWN} for item in reservations
         ),
+        **pipeline_metrics(crm, all_accepted, inbound, calendar, now),
         "commercialProgress": progress,
         "dossierTiers": dict(tiers) if tiers is not None else None,
         "dailyActivity": {
@@ -162,7 +176,8 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
             "overdue": dict(Counter(r.kind for r in deals.due(crm.deals, day - timedelta(days=1)))),
         },
         "ownerPending": actions,
-        **experiments.results(crm),
+        "ownerAlerts": alerts,
+        **experiments.results(crm, now),
     }
 
 
@@ -295,11 +310,43 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         f"Overdue: {counts(data['deals']['overdue'])}",
         "Pending owner actions:",
     ]
+    if stalled := data.get("firstContactsStalled"):
+        lines.insert(
+            1,
+            f"Alert: no first contacts for {stalled['workdays']} workdays "
+            f"(last accepted on {stalled['lastContact']}).",
+        )
+    overdue = {row["prospectId"] for row in data.get("ownerAlerts", [])}
     for item in data["ownerPending"]:
         name = item["company"] or item["prospectId"]
-        lines.append(f"- {item['due']} | {name} | {item['action']}")
+        flag = "OVERDUE " if item["prospectId"] in overdue else ""
+        lines.append(f"- {flag}{item['due']} | {name} | {item['action']}")
     if not data["ownerPending"]:
         lines.append("None")
     for segment, progress in sorted(data["commercialProgress"].items()):
         lines.append(f"{segment}: {counts(progress)}")
+    if "funnel" in data:
+        funnel = ", ".join(f"{key}: {value}" for key, value in data["funnel"].items())
+        timing = data["replyTime"]
+        current = data["deals"]["byStage"].get("qualified", 0)
+        lines.extend(
+            [
+                "",
+                f"All-time funnel: {funnel}",
+                "The cumulative qualified count includes bookings, offers and wins.",
+                f"Deals currently in the qualified stage: {current}",
+                f"Replies over 28 days: {timing['answered']} answered, "
+                f"{timing['unanswered']} unanswered",
+            ]
+        )
+        if timing["answered"]:
+            lines.append(
+                f"Working hours to reply: median {timing['medianHours']}, "
+                f"maximum {timing['maxHours']}"
+            )
+        for trial in data["experiments"]:
+            if trial.get("decision"):
+                lines.append(
+                    f"Experiment {trial['id']} ({trial['closeReason']}): {trial['decision']}"
+                )
     return "\n".join(lines) + "\n"

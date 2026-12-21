@@ -103,6 +103,7 @@ class DossierPolicy:
     # None keeps follow-ups ungated, as every profile adopted before this section existed.
     follow_up: FollowUpRule | None = None
     evidence: EvidencePolicy | None = None
+    track_access: bool = False
 
 
 def _invalid(field: str, message: str) -> ProfileError:
@@ -246,6 +247,7 @@ def parse_dossier_policy(data: dict) -> DossierPolicy:
             "first_contact",
             "follow_up",
             "decision_evidence",
+            "track_access",
         },
     )
     days, a, b = (data.get(key) for key in ("max_age_days", "a_from", "b_from"))
@@ -285,7 +287,12 @@ def parse_dossier_policy(data: dict) -> DossierPolicy:
             },
             limit,
         )
-    policy = DossierPolicy(timedelta(days=days), a, b, axes, first, follow, evidence)
+    track = data.get("track_access", False)
+    if type(track) is not bool or (
+        track and not {"generic", "decision_maker"}.issubset(first.require.get("access", ()))
+    ):
+        raise _invalid("track_access", "expected a boolean and both access levels when enabled")
+    policy = DossierPolicy(timedelta(days=days), a, b, axes, first, follow, evidence, track)
     _check_reachable(policy)
     return policy
 
@@ -330,6 +337,12 @@ def record_dossier(
         evidence.check_replacement(crm, prospect, dossier)
     elif payload.evidence:
         raise CommandRejected("decision evidence requires a configured policy")
+    if (
+        crm.operations
+        and crm.operations.dossier.track_access
+        and payload.choices.get("access") == "generic"
+    ):
+        dossier = replace(dossier, identity=evidence.identity(prospect))
     prospects = {**crm.prospects, prospect.id: replace(prospect, dossier=dossier)}
     return replace(crm, prospects=prospects), {
         "prospectId": str(prospect.id),
@@ -412,6 +425,7 @@ class FirstContactDecision:
     outcome: FirstContact
     reason: str | None = None  # None only for REVIEW
     search: tuple[str, ...] = ()  # axes that alone keep this dossier from qualifying
+    refresh_contact: bool = False
 
 
 def _off(levels: Levels, choices: Mapping[str, str], inside: bool) -> str:
@@ -459,6 +473,25 @@ def first_contact(
         return FirstContactDecision(
             FirstContact.RESEARCH, f"required level missing: {missing}", search
         )
+    if policy.track_access and choices.get("access") == "generic":
+        from sdr_core.core.candidates import site_host
+
+        host = (
+            site_host(prospect.website)
+            if prospect.website
+            else prospect.contacts[0].email.rsplit("@", 1)[1]
+        )
+        pages = [site_host(url) for url in prospect.dossier.research.sources]
+        if (
+            prospect.dossier.identity != evidence.identity(prospect)
+            or not host
+            or not any(page and (page == host or page.endswith("." + host)) for page in pages)
+        ):
+            return FirstContactDecision(
+                FirstContact.RESEARCH,
+                "verify the published mailbox on the company site",
+                refresh_contact=True,
+            )
     return FirstContactDecision(FirstContact.REVIEW)
 
 

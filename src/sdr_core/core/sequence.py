@@ -20,6 +20,7 @@ from sdr_core.core import (
     suppression,
 )
 from sdr_core.core.codec import JsonObject, encode
+from sdr_core.core.contact_policy import check_contact_policy
 from sdr_core.core.deals import Assignee, DealStage
 from sdr_core.core.model import (
     OPEN,
@@ -32,6 +33,7 @@ from sdr_core.core.model import (
     Direction,
     EmailAddress,
     FollowUpPause,
+    FollowUpSkip,
     MessageId,
     Outreach,
     OutreachId,
@@ -321,7 +323,10 @@ def _anchor(crm, payload):
 
 def admit_step(crm: CrmState, payload: PrepareStep, at: datetime) -> None:
     content_policy.check_characters(f"{payload.subject or ''}\n{payload.body}")
-    _admit_spacing(crm, _anchor(crm, payload), payload.step, at)
+    first = _anchor(crm, payload)
+    if crm.policy:
+        check_contact_policy(crm, payload.prospect_id, first, payload.step, at)
+    _admit_spacing(crm, first, payload.step, at)
 
 
 def _prepared(outreach: Outreach) -> JsonObject:
@@ -401,7 +406,7 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         farewell=payload.farewell if payload.step == last_step else None,
     )
     if payload.step == 1:
-        outreach = experiments.label_first_step(crm, rules.profile, prospect, outreach)
+        outreach = experiments.label_first_step(crm, rules.profile, prospect, outreach, at)
     return _save_ready(crm, outreach, at)
 
 
@@ -454,6 +459,8 @@ def _admit_reminder(crm: CrmState, pid: ProspectId) -> None:
     if crm.operations is None or deal is None or deal.next_action is None:
         return
     reminder = deal.stage == DealStage.NURTURE or deal.next_action.assignee == Assignee.PROSPECT
+    if reminder and deal.stage == DealStage.OFFER:
+        raise CommandRejected("offer follow-ups belong to the owner", "owner")
     if reminder and any(pid in held for held in activity.index(crm, crm.operations).holds.values()):
         raise CommandRejected(
             "a message about this prospect is open: handle it before a reminder",
@@ -471,9 +478,9 @@ def admit_reserve(crm: CrmState, payload: Reserve, at: datetime) -> None:
     if outreach is None:
         return
     if isinstance(outreach.purpose, SequenceStep):
-        _admit_spacing(
-            crm, outreach.purpose.first_recipient or outreach.to, outreach.purpose.number, at
-        )
+        first = outreach.purpose.first_recipient or outreach.to
+        check_contact_policy(crm, outreach.prospect_id, first, outreach.purpose.number, at)
+        _admit_spacing(crm, first, outreach.purpose.number, at)
     elif isinstance(outreach.purpose, Reply):
         _admit_reminder(crm, outreach.prospect_id)
 
@@ -534,6 +541,12 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
     else:
         deal = crm.deals[outreach.prospect_id]
         reminder = deal.stage == DealStage.NURTURE or deal.next_action.assignee == Assignee.PROSPECT
+        if (
+            not reminder
+            and crm.operations
+            and not crm.operations.profile.calendar.in_reply_window(at)
+        ):
+            raise send_policy.SendRejected("outside the reply window")
         if reminder and not policy.calendar().in_send_window(at):
             raise send_policy.SendRejected(
                 "reminder outside the send window", send_policy.next_window_open(policy, at)
@@ -547,11 +560,23 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
 
 
 @dataclass(frozen=True)
+class SentAbsence:
+    """A trusted reader's attestation for a full scan of the sending account."""
+
+    account: EmailAddress
+    later_sent_id: MessageId
+    scanned_from: datetime
+
+
+@dataclass(frozen=True)
 class RecordOutcome:
     outreach_id: OutreachId
     attempt_id: AttemptId
     outcome: AttemptOutcome
     receipt: Receipt | None = None
+    sent_absence: SentAbsence | None = dataclasses.field(
+        default=None, metadata={"omit_empty": True}
+    )
 
 
 def admit_outcome(crm: CrmState, payload: RecordOutcome, at: datetime) -> None:
@@ -587,6 +612,30 @@ def record_outcome(
     receipt = payload.receipt
     if receipt and outreach.thread_id is not None and receipt.thread_id != outreach.thread_id:
         result["offThread"] = True
+    proof = payload.sent_absence
+    if proof is not None:
+        witness = crm.messages.get(proof.later_sent_id)
+        if (
+            payload.outcome != AttemptOutcome.FAILED
+            or not crm.operations
+            or not witness
+            or witness.direction != Direction.OUTBOUND
+            or proof.account != crm.operations.profile.mailboxes.send
+            or witness.sender != proof.account
+            or proof.scanned_from != at
+            or any(
+                m.direction == Direction.OUTBOUND
+                and m.at >= last.reserved_at.replace(microsecond=0) - timedelta(minutes=10)
+                and (
+                    (outreach.thread_id and m.thread_id == outreach.thread_id)
+                    or _addresses_mailbox(outreach.to, m.to + m.cc)
+                )
+                for m in crm.messages.values()
+            )
+            or not last.reserved_at < witness.at <= at
+            or at - last.reserved_at < timedelta(hours=1)
+        ):
+            raise CommandRejected("invalid Sent recovery evidence")
     if last.outcome == payload.outcome:
         if receipt != outreach.receipt:
             raise CommandRejected(f"attempt {last.id} already recorded with a different receipt")
@@ -615,7 +664,12 @@ def record_outcome(
         outreach.advance(OutreachStatus(payload.outcome.value)),
         attempts=(
             *outreach.attempts[:-1],
-            dataclasses.replace(last, outcome=payload.outcome, outcome_at=at),
+            dataclasses.replace(
+                last,
+                outcome=payload.outcome,
+                outcome_at=at,
+                later_sent_id=proof.later_sent_id if proof else None,
+            ),
         ),
         receipt=receipt,
     )
@@ -628,7 +682,49 @@ def record_outcome(
             prospects = {**prospects, prospect.id: contacted}
     outbox = {**crm.outbox, outreach.id: updated}
     state = dataclasses.replace(crm, prospects=prospects, outbox=outbox)
-    return activity.after_receipt(state, updated), result
+    return activity.settle_owner_copies(activity.after_receipt(state, updated)), result
+
+
+@dataclass(frozen=True)
+class SkipFollowUp:
+    prospect_id: ProspectId
+    email: EmailAddress
+    reason: str
+
+
+def skip_follow_up(
+    crm: CrmState, payload: SkipFollowUp, at: datetime
+) -> tuple[CrmState, JsonObject]:
+    pid, to, reason = payload.prospect_id, payload.email, payload.reason.strip()
+    if not 1 <= len(reason) <= 500:
+        raise CommandRejected("skip reason needs 1 to 500 characters")
+    view = sequence_of(crm, to)
+    day = _policy(crm).calendar().local_date(at)
+    if (
+        not view
+        or view.prospect_id != pid
+        or not view.next_due
+        or view.next_due > day
+        or not view.next_step
+        or not view.thread_id
+        or view.in_flight
+        or any(o.to == to and o.status in OPEN for o in crm.outbox.values())
+    ):
+        raise CommandRejected("an active follow-up must be due")
+    _check_contact(crm, pid, to)
+    _check_pause(crm, view.next_step)
+    rules = activity.bound(crm)
+    activity.check_step(crm, rules, activity.index(crm, rules), pid, to, view.next_step, at)
+    check_contact_policy(crm, pid, to, view.next_step, at)
+    until = day + timedelta(days=1)
+    skip = FollowUpSkip(pid, view.next_step, reason, at, until)
+    updated = dataclasses.replace(crm, follow_up_skips={**crm.follow_up_skips, to: skip})
+    return updated, {
+        "prospectId": pid,
+        "email": to,
+        "step": view.next_step,
+        "until": until.isoformat(),
+    }
 
 
 @dataclass(frozen=True)
@@ -688,7 +784,7 @@ def check_ready(crm: CrmState, item: Outreach, at: datetime, owners=None) -> Non
             if len(active) != 1 or active[0].to != first or active[0].next_step != 3:
                 raise CommandRejected("expected a single active third step")
         if step == 1:
-            experiments.check_first_step(crm, rules.profile, prospect, item)
+            experiments.check_first_step(crm, rules.profile, prospect, item, at)
     elif isinstance(item.purpose, Referral):
         recipients.check_referral(
             crm, rules, owners, pid, item.purpose.message_id, item.to, at, item.id

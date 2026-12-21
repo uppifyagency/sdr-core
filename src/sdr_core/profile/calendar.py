@@ -54,6 +54,19 @@ class BusinessCalendar:
     closures_yearly: frozenset[tuple[int, int]]  # (month, day)
     closures_once: frozenset[date]
     window: SendWindow
+    reply_window: SendWindow | None = None
+
+    def in_reply_window(self, instant: datetime) -> bool:
+        window = self.reply_window
+        return window is None or window.start <= self._local(instant).time() < window.end
+
+    def time_left(self, instant: datetime, *, replies: bool) -> timedelta:
+        window = self.reply_window if replies else self.window
+        if window is None:
+            return timedelta.max
+        local = self._local(instant)
+        closing = datetime.combine(local.date(), window.end, self.tz)
+        return utc(closing) - utc(instant)
 
     def holidays(self, year: int) -> frozenset[date]:
         return _holidays(self.national, self.closures_yearly, self.closures_once, year)

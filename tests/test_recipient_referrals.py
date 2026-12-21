@@ -358,3 +358,121 @@ def test_automatic_header_does_not_override_a_stop_or_missing_link(changes):
     automatic(flow, **changes)
     with pytest.raises(CommandRejected):
         refer(flow)
+
+
+def test_primary_skip_stops_alternate_and_keeps_the_draft():
+    flow = third()
+    flow.prepare("third", flow.buyer, OTHER, 3, LAST, subject="New idea")
+    flow.run(
+        "skip_follow_up", dict(prospectId=flow.buyer, email=BUYER, reason="Review tomorrow"), LAST
+    )
+    assert not queue(flow, LAST)["followUps"]
+    with pytest.raises(CommandRejected, match="skipped"):
+        flow.reserve("third", LAST)
+    with pytest.raises(CommandRejected, match="skipped"):
+        flow.prepare("later", flow.buyer, OTHER, 3, LAST, subject="New idea")
+    monday = "2027-02-15 10:00"
+    flow.sync(monday)
+    assert queue(flow, monday)["followUps"][0]["preparedId"] == "third"
+    assert rebuild(flow.ledger.values()) == flow.crm
+
+
+def new_envelope(tmp_path, monkeypatch, route):
+    from test_sent_copy import World, story
+
+    world = World(tmp_path, monkeypatch, "gmail", lost=False)
+    if route == "referral":
+        story(world, "1")
+        world.wait(days=1)
+        message = world.mail(
+            body=f"Please contact {OTHER}",
+            subject="Out of office",
+            answers=world.sent[0].message_id,
+        )
+        world.scan()
+        world.run(
+            "prepare_referral",
+            outreachId="new",
+            prospectId=world.pid,
+            to=OTHER,
+            messageId=copy_id(message),
+            subject="Dining room",
+            body=CITATION,
+            citation=CITATION,
+        )
+    else:
+        story(world, "2")
+        world.wait(days=7)
+        world.run(
+            "set_second_contact",
+            prospectId=world.pid,
+            contact=dict(email=OTHER, source="https://acme.example/team"),
+        )
+        world.run(
+            "prepare_step",
+            outreachId="new",
+            prospectId=world.pid,
+            to=OTHER,
+            step=3,
+            subject="Room acoustics",
+            body="My last note.",
+            farewell="My last note.",
+        )
+    return world
+
+
+@pytest.mark.parametrize("route", ["referral", "third"])
+@pytest.mark.parametrize("proof", ["matching", "conflict", "absent"])
+def test_authoritative_scan_checks_actual_recipient(tmp_path, monkeypatch, route, proof):
+    from test_sent_copy import ADAPTERS, READERS
+    from test_sent_recovery import other
+
+    from sdr_core.delivery.binding import MailBinding
+
+    world = new_envelope(tmp_path, monkeypatch, route)
+    world.provider.lost = True
+    world.provider.files = proof == "matching"
+    world.dispatch("new")
+    assert world.provider.sent[-1].to == OTHER and world.provider.sent[-1].thread is None
+    world.service.mail = MailBinding(
+        RULES.profile, ADAPTERS["gmail"], READERS, authoritative_sent=True
+    )
+    world.wait(hours=2)
+    if proof == "conflict":
+        other(world, bcc=("design+tag@acme.example",))
+    elif proof == "absent":
+        other(world)
+    world.scan()
+    expected = {"matching": "sent", "conflict": "unknown", "absent": "failed"}
+    assert world.row("new").status == expected[proof]
+    snap = world.store.read()
+    assert rebuild(snap.ledger.values()) == snap.crm
+
+
+@pytest.mark.parametrize("route", ["referral", "third"])
+def test_dispatch_scans_for_new_company_stop(tmp_path, monkeypatch, route):
+    world = new_envelope(tmp_path, monkeypatch, route)
+    before = len(world.provider.sent)
+    world.mail(sender="director@acme.example", body="Unsubscribe")
+    with pytest.raises(CommandRejected):
+        world.dispatch("new")
+    assert len(world.provider.sent) == before and not world.row("new").attempts
+
+
+@pytest.mark.parametrize("route", ["referral", "third"])
+def test_dispatch_rechecks_outreach_window_after_reservation(tmp_path, monkeypatch, route):
+    world = new_envelope(tmp_path, monkeypatch, route)
+    before = len(world.provider.sent)
+    execute = world.store.execute
+
+    def close_window(revision, command):
+        result = execute(revision, command)
+        if command.type == "reserve":
+            world.now = world.now.replace(hour=23)
+        return result
+
+    monkeypatch.setattr(world.store, "execute", close_window)
+    with pytest.raises(CommandRejected, match="window"):
+        world.dispatch("new")
+    assert len(world.provider.sent) == before
+    assert world.service.reconcile("new") == "unknown"

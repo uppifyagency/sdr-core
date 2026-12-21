@@ -1,12 +1,12 @@
 """Command handlers for parking, deal transitions and profile-dependent admission."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from sdr_core.core import experiments, inbound, prospecting, research
 from sdr_core.core.codec import JsonObject, encode
-from sdr_core.core.deals import DealStage
+from sdr_core.core.deals import DealStage, Fact, QualificationField, Request, RequestType
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.model import (
     OPEN,
@@ -85,6 +85,8 @@ def park(crm: CrmState, payload: Park, at: datetime) -> tuple[CrmState, JsonObje
 
 
 class Transition(StrEnum):
+    QUALIFY = "qualify"
+    CANCEL_CALL = "cancel_call"
     HANDOFF = "handoff"
     HAND_BACK = "hand_back"
     BOOK_CALL = "book_call"
@@ -102,6 +104,10 @@ class UpdateDeal:
     reason: str = ""
     evidence: str = ""
     resume_on: date | None = None
+    qualification: dict[QualificationField, Fact] = field(
+        default_factory=dict, metadata={"omit_empty": True}
+    )
+    request: Request | None = field(default=None, metadata={"omit_empty": True})
 
 
 def _latest_reply(crm: CrmState, pid: ProspectId) -> MessageId | None:
@@ -120,7 +126,9 @@ def _latest_reply(crm: CrmState, pid: ProspectId) -> MessageId | None:
     return latest.id if latest else None
 
 
-def update_deal(crm: CrmState, payload: UpdateDeal, at: datetime) -> tuple[CrmState, JsonObject]:
+def update_deal(
+    crm: CrmState, payload: UpdateDeal, at: datetime, *, legacy: bool = False
+) -> tuple[CrmState, JsonObject]:
     calendar = rules_of(crm).profile.calendar
     pid = payload.prospect_id
     if pid not in crm.deals:
@@ -130,22 +138,45 @@ def update_deal(crm: CrmState, payload: UpdateDeal, at: datetime) -> tuple[CrmSt
     answering = any(
         o.purpose == Reply(deal.reply_to) and o.status in OPEN for o in crm.outbox.values()
     )
+    if payload.qualification or payload.request or payload.transition == Transition.QUALIFY:
+        deal = deal.qualify(at, payload.qualification, payload.request)
     match payload.transition:
+        case Transition.QUALIFY:
+            new = deal
+        case Transition.CANCEL_CALL:
+            new = deal.cancel_call(at, calendar)
         case Transition.HANDOFF:
+            if deal.request and deal.request.type == RequestType.OFFER and not deal.opportunity:
+                raise CommandRejected("qualify the offer request before handoff")
             new = deal.handoff(at, calendar, payload.action)
+            if legacy:
+                new = replace(new, pending_handoff=None)
         case Transition.HAND_BACK:
             new = deal.hand_back(at, calendar, _latest_reply(crm, pid))
         case Transition.BOOK_CALL:
             new = deal.book_call(at, calendar, answering)
         case Transition.OFFER_SENT:
-            new = deal.offer_sent(at, calendar, answering)
+            if legacy:
+                deal._check_open(at)
+                new = (
+                    deal._move(DealStage.OFFER, at, deal.next_action)
+                    if deal._owed and not answering
+                    else deal._wait(DealStage.OFFER, at, calendar)
+                )
+            else:
+                new = deal.offer_sent(at, calendar, answering)
         case Transition.NURTURE:
             new = deal.nurture(at, calendar, payload.reason, payload.resume_on)
         case Transition.WON | Transition.LOST:
             new = deal.close(
                 at, DealStage(payload.transition), reason=payload.reason, evidence=payload.evidence
             )
-    return replace(crm, deals={**crm.deals, pid: new}), {"prospectId": pid, "deal": encode(new)}
+    return replace(crm, deals={**crm.deals, pid: new}), {
+        "prospectId": pid,
+        "deal": encode(new),
+        "missing": encode(new.missing),
+        "stage": new.stage.value,
+    }
 
 
 def eligible(crm: CrmState, rules: OperationsProfile, at: datetime) -> tuple[ProspectId, ...]:
@@ -196,7 +227,7 @@ def record_dossier(crm: CrmState, payload: research.RecordDossier, at: datetime)
     updated, result = research.record_dossier(crm, payload, at)
     prospect = updated.prospects[payload.prospect_id]
     if rules and not research.first_step_refusal(rules.dossier, rules.registry, prospect, at):
-        updated = experiments.assign(updated, prospect)
+        updated = experiments.assign(updated, prospect, at)
     if (
         rules
         and targeted_search(crm, rules, prospect.id, at)

@@ -476,3 +476,144 @@ def test_dispatch_rechecks_outreach_window_after_reservation(tmp_path, monkeypat
         world.dispatch("new")
     assert len(world.provider.sent) == before
     assert world.service.reconcile("new") == "unknown"
+
+
+def close(flow, **changes):
+    return flow.run(
+        "close_sequence",
+        dict(prospectId=flow.buyer, email=BUYER, reason="No further outreach planned") | changes,
+        DUE,
+    )
+
+
+def test_close_retires_earlier_automatic_referrals_and_prepared_steps():
+    flow = started()
+    flow.prepare("second", flow.buyer, BUYER, 2, DUE)
+    automatic(flow, when="2027-02-05 09:59")
+    flow.sync(DUE)
+    refer(flow)
+    assert queue(flow)["replies"][0]["preparedId"] == "intro"
+    close(flow)
+    assert not queue(flow)["replies"] and not queue(flow)["followUps"]
+    for key in ("intro", "second"):
+        with pytest.raises(CommandRejected, match="closed"):
+            flow.reserve(key, DUE)
+    with pytest.raises(CommandRejected, match="closed"):
+        refer(flow, outreachId="again")
+    assert rebuild(flow.ledger.values()) == decode(CrmState, encode(flow.crm)) == flow.crm
+
+
+def test_closure_does_not_suppress_new_mail():
+    flow = started()
+    close(flow)
+    automatic(flow, when="2027-02-05 10:01")
+    later = "2027-02-05 10:02"
+    flow.sync(later)
+    assert queue(flow, later)["replies"][0]["referralAddresses"][0] == OTHER
+    ingest(flow, "question", when=later, threadId="T-first")
+    assert any(row["id"] == "question" for row in queue(flow, later)["replies"])
+
+
+def test_close_requires_reason_correct_sequence_and_no_open_attempt():
+    flow = started()
+    automatic(flow)
+    flow.sync(DUE)
+    for changes in (dict(reason=" "), dict(email=OTHER), dict(prospectId="other")):
+        with pytest.raises(CommandRejected):
+            close(flow, **changes)
+    refer(flow)
+    flow.reserve("intro", DUE)
+    with pytest.raises(CommandRejected):
+        close(flow)
+
+
+def test_read_and_dismiss_emergency_only_notice_with_evidence():
+    from test_read_message import read
+
+    flow = started()
+    body = f"For emergencies only contact {OTHER}."
+    automatic(flow, body=body)
+    flow.sync(DUE)
+    key = queue(flow)["replies"][0]["id"]
+    assert read(flow, key)["message"]["body"] == body
+    with pytest.raises(CommandRejected):
+        flow.run("resolve_non_commercial", dict(messageId=key, evidence=" "), DUE)
+    flow.run("resolve_non_commercial", dict(messageId=key, evidence=body), DUE)
+    assert not queue(flow)["replies"]
+    with pytest.raises(CommandRejected):
+        refer(flow)
+    assert rebuild(flow.ledger.values()) == flow.crm
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_exact_referral_copy_and_later_answer(tmp_path, monkeypatch, conflict):
+    world = new_envelope(tmp_path, monkeypatch, "referral")
+    world.provider.lost = True
+    world.dispatch("new")
+    if conflict:
+        world.run(
+            "add_prospect",
+            name="Other",
+            contacts=[dict(email=OTHER)],
+            country="IT",
+            segment="restaurants",
+        )
+    assert world.status("new") == ("unknown" if conflict else "sent")
+    if not conflict:
+        world.wait(hours=1)
+        key = world.mail(sender=OTHER, answers=world.sent[-1].message_id)
+        world.scan()
+        assert world.crm.messages[copy_id(key)].prospect_ids == (world.pid,)
+        assert world.crm.deals[world.pid].reply_to == copy_id(key)
+    snap = world.store.read()
+    assert rebuild(snap.ledger.values()) == snap.crm
+
+
+def test_noncommercial_referral_does_not_hold_a_later_human_reply():
+    flow = started()
+    ingest(flow, "source", subject="Newsletter", body=f"Contact {OTHER}", inReplyTo=None)
+    flow.sync(DUE)
+    refer(flow)
+    assert queue(flow)["replies"][0]["category"] == "non_commercial"
+    close(flow)
+    assert not queue(flow)["replies"]
+    with pytest.raises(CommandRejected, match="closed"):
+        flow.reserve("intro", DUE)
+    later = "2027-02-05 10:03"
+    ingest(flow, "human", when=later, threadId="T-first", body="May I see the details?")
+    flow.sync(later)
+    assert [(row["id"], row["state"]) for row in queue(flow, later)["replies"]] == [
+        ("human", "agent")
+    ]
+    flow.run(
+        "prepare_reply",
+        dict(
+            outreachId="response",
+            prospectId=flow.buyer,
+            messageId="human",
+            to=BUYER,
+            body="The survey takes one morning. Which room would you like to start with?",
+        ),
+        later,
+    )
+    flow.reserve("response", later)
+    assert rebuild(flow.ledger.values()) == flow.crm
+
+
+def test_referral_copy_rechecks_associations_after_interrupted_scan(tmp_path, monkeypatch):
+    world = new_envelope(tmp_path, monkeypatch, "referral")
+    world.provider.lost = True
+    world.dispatch("new")
+    with monkeypatch.context() as patch:
+        patch.setattr("sdr_core.delivery.inbox.close_from_copy", lambda *args: None)
+        world.service.sync()
+    key = copy_id(world.sent[-1].message_id)
+    assert world.crm.messages[key].prospect_ids == (world.pid,)
+    world.run(
+        "add_prospect",
+        name="Other",
+        contacts=[dict(email=OTHER)],
+        country="IT",
+        segment="restaurants",
+    )
+    assert world.status("new") == "unknown"

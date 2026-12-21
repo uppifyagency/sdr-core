@@ -42,6 +42,16 @@ One open, uncertain or accepted attempt excludes every other candidate on
 that message. A confirmed failure releases the slot. Reconcile uncertainty
 before retrying. An introduction does not advance the original deal as a reply.
 
+## End an active sequence
+
+Use `sdr close-sequence` with a command ID and a payload such as
+`{"prospectId":"P-1","email":"buyer@studio.example","reason":"No further outreach planned"}`.
+Use the original address even if the last step would switch recipients.
+Reconcile outstanding attempts first. Closure stops follow-ups and retires automatic
+and non-commercial suggestions dated at or before closure on that sequence, including
+drafts awaiting reservation. New human replies remain actionable. Record refusals
+and opt-outs through suppression. Use `skip-follow-up` for a one-day delay.
+
 ## Use a second public contact
 
 Verify the published address on a company page. Record it with

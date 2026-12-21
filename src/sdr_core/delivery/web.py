@@ -24,7 +24,17 @@ def marker(directory, day, market):
     return directory / f"web-{day}-{key}.attempt"
 
 
-def available(directory, queue, items):
+def claimed(directory, day, market, items, configured):
+    if any(i.lot.request.day == day and i.lot.request.market == market for i in items):
+        return True
+    return any(
+        (directory / f"ghost-{area.request(day).id}.json").exists()
+        for area in configured
+        if area.market == market
+    )
+
+
+def available(directory, queue, items, *, web_first=False):
     day = date.fromisoformat(queue.details["date"])
     pending = {i.lot.request.market for i in items if i.lot.request.day == day}
     path = directory / "ghost-map.json"
@@ -32,6 +42,10 @@ def available(directory, queue, items):
     for slot in queue.details["prospectingDue"]:
         market = slot["market"]
         if not slot["segment"] or market in pending or marker(directory, day, market).exists():
+            continue
+        if web_first:
+            if not claimed(directory, day, market, items, configured):
+                return slot, False
             continue
         matches = [
             area

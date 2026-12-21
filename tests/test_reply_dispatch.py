@@ -125,6 +125,10 @@ def test_ready_reply_breaks_stall_on_weekend_and_expires(tmp_path, profile, expi
 
 @pytest.fixture
 def service(tmp_path, profile):
+    return research_host(tmp_path, profile)
+
+
+def research_host(tmp_path, profile):
     host, _ = setup(tmp_path, profile, NOW)
     execute(host.store, "configure_operations", NOW, **encode(host.rules))
     (tmp_path / "active").touch()
@@ -206,3 +210,85 @@ def test_closed_send_window_keeps_first_contact_pending(tmp_path, profile):
     runtime = demo.offline()
     assert host.cycle(runtime).status == "idle"
     assert not runtime.calls and not box.sent and not host.checked().crm.outbox
+
+
+@pytest.fixture
+def priority(profile, tmp_path):
+    with (profile / "profile.toml").open("a") as out:
+        out.write("web_first = true\n")
+    host = research_host(tmp_path, profile)
+    path = area_config(tmp_path)
+    template = json.loads(path.read_text())[0]
+    slots = host._lane_queue(host.checked(), NOW).details["prospectingDue"]
+    path.write_text(
+        json.dumps(
+            [
+                dict(template, market=s["market"], region=s["nextRegion"], segment=s["segment"])
+                for s in slots
+            ]
+        )
+    )
+    return host
+
+
+def test_web_first_covers_mapped_markets_before_source_review(priority):
+    runtime = answer(findings())
+    for _ in range(3):
+        assert priority.cycle(runtime).status == "completed"
+    assert [json.loads(c[0].splitlines()[-1])["slot"]["market"] for c in runtime.calls] == [
+        "italy",
+        "europe",
+        "usa",
+    ]
+    assert len(checkpoint.pending(priority.store, priority.checked(), NOW)) == 3
+    assert priority.cycle(runtime).status == "completed"
+    assert len(priority.checked().crm.prospecting) == 1
+
+
+def test_web_first_respects_hold_and_pending_review(priority, tmp_path):
+    from sdr_core.adapters.prospect_source import SourceState, SourceStatus
+    from sdr_core.ghost_browser import areas
+
+    italy, europe, _ = areas(tmp_path / "ghost-map.json")
+    (tmp_path / f"ghost-{italy.request(NOW.date()).id}.json").write_text('{"state":"hold"}')
+    checkpoint.stage(
+        priority.store, europe.request(NOW.date()), SourceState(SourceStatus.DONE), NOW
+    )
+    runtime = answer(findings())
+    assert priority.cycle(runtime).status == "completed"
+    assert json.loads(runtime.calls[0][0].splitlines()[-1])["slot"]["market"] == "usa"
+
+
+def test_research_priority_preserves_category_cursor(tmp_path):
+    from sdr_core.lanes.batches import Category, Collection, assign
+
+    queue = Snapshot(to_review=("r",), to_classify=("c",))
+    sources = {"R-1": ("q",)}
+
+    def choose(view, collect=False, limit=2):
+        return assign(tmp_path, view, limit, sources, collect=collect, web_first=True)
+
+    assert choose(queue).category == Category.REVIEW
+    busy = Snapshot(to_research=("a", "b"), to_review=("r",), to_classify=("c",))
+    assert isinstance(choose(busy, True), Collection)
+    assert choose(busy, True, 1).ids == ("a",)
+    assert choose(busy, False, 1).ids == ("b",)
+    assert choose(queue).category == Category.SOURCE
+    assert choose(queue).category == Category.CLASSIFY
+
+
+def test_web_result_cannot_replace_new_hold(priority, tmp_path):
+    from sdr_core.ghost_browser import areas
+
+    italy = areas(tmp_path / "ghost-map.json")[0]
+    runtime = answer(findings())
+    run = runtime.run
+
+    def intervene(*args):
+        (tmp_path / f"ghost-{italy.request(NOW.date()).id}.json").write_text('{"state":"hold"}')
+        return run(*args)
+
+    runtime.run = intervene
+    assert priority.cycle(runtime).status == "blocked"
+    assert not checkpoint.pending(priority.store, priority.checked(), NOW)
+    assert not priority.checked().crm.prospecting

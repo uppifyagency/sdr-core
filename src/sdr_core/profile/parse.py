@@ -429,8 +429,12 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
                 reader.fail("reply_window", "must include the entire send window")
             calendar = replace(calendar, reply_window=SendWindow(start, end))
     language = None
+    web_first = False
     if "web_search" in root.data:
-        language = root.table("web_search", _keys("language")).get("language", _language)
+        t = root.table("web_search", _keys("language", "web_first"))
+        language = t.get("language", _language)
+        if "web_first" in t.data:
+            web_first = t.get("web_first", _boolean)
     markets = _markets(root)
     legal_footer = _legal_footer(root)
     _check_required_footers(reader, markets, legal_footer)
@@ -455,7 +459,7 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     )
     if reader.issues or profile is None:
         raise ProfileError(tuple(reader.issues))
-    return replace(profile, web_search_language=language)
+    return replace(profile, web_search_language=language, web_first=web_first)
 
 
 def _labels(root: _Table) -> Mapping[str, Mapping[str, str]]:

@@ -12,6 +12,7 @@ end = "22:00"
 
 [web_search]
 language = "en"
+web_first = true
 ```
 
 ## Reply hours
@@ -42,10 +43,17 @@ closing time. A web assignment allows two candidates, or four when both windows
 have at least 70 percent left.
 
 One collection turn covers one due market, its next region and suggested segment.
-Collection alternates with the existing rotation of reviews, source lots, dossiers
-and classification when both have work. A matching Ghost Map area owns that
-slot, including a held request. Other markets can use web search. Pending reviews
-exclude the same market for that date. A web attempt marker is created before
+With `web_first = true`, the host selects due web searches first, even if Ghost
+Map covers every market. Next it processes `toResearch` dossiers. When neither
+is eligible it resumes rotation across dossier reviews, source lots and
+classification. Neither priority task advances that rotation. A sustained
+dossier backlog can delay lower-priority work.
+
+Omit `web_first` or set it to false to alternate collection with existing
+account work and give matching areas to Ghost Map. In both modes pending reviews
+and existing Ghost Map request markers for configured areas protect their market
+for that date. The host checks again before staging web results. A held request
+cannot trigger a web retry. A web attempt marker is created before
 the runtime starts. Failure leaves the block due for operator attention and
 prevents another automatic web attempt for that market on the same local day.
 

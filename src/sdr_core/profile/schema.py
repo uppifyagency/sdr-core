@@ -123,3 +123,4 @@ class Profile:
     screening: Screening = Screening()
     labels: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     web_search_language: LanguageCode | None = None
+    web_first: bool = False

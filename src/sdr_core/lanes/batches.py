@@ -66,6 +66,7 @@ def assign(
     sources: dict[str, tuple[str, ...]],
     *,
     collect: bool = False,
+    web_first: bool = False,
 ) -> Assignment | Collection | None:
     if not 1 <= limit <= 4:
         return None
@@ -86,8 +87,15 @@ def assign(
         Category.RESEARCH: queue.to_research,
         Category.CLASSIFY: queue.to_classify,
     }
-    order = _rotate(tuple(Category), cursor.last)
-    if collect and limit >= 2 and (not cursor.collected or not (sources or any(groups.values()))):
+    rotation = tuple(c for c in Category if not web_first or c != Category.RESEARCH)
+    order = _rotate(rotation, cursor.last)
+    if web_first:
+        order = (Category.RESEARCH, *order)
+    if (
+        collect
+        and limit >= 2
+        and (web_first or not cursor.collected or not (sources or any(groups.values())))
+    ):
         save(Cursor(cursor.last, cursor.rows, cursor.request, True))
         return Collection()
     for category in order:
@@ -106,7 +114,8 @@ def assign(
         positions = {k: v for k, v in cursor.rows.items() if k in groups or k in sources}
         if ids:
             positions[key] = ids[-1]
-        updated = Cursor(category, positions, request or cursor.request)
+        last = cursor.last if web_first and category == Category.RESEARCH else category
+        updated = Cursor(last, positions, request or cursor.request)
         save(updated)
         return Assignment(category, ids, request)
     return None

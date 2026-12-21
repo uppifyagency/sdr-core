@@ -179,12 +179,15 @@ def run(
     items = {i.lot.request.id: i for i in checkpoint.pending(store, initial, start)}
     sources = {key: tuple(c.key for c in i.remaining(initial)) for key, i in items.items()}
     language = initial.crm.operations.profile.web_search_language
+    web_first = initial.crm.operations.profile.web_first
     slot, mapped = None, False
     if language and limit >= 2:
         # Unknown provider scope blocks collection, but existing reviews can proceed.
         with suppress(ValueError, OSError, RecursionError):
-            slot, mapped = web.available(store.directory, queue, items.values())
-    batch = assign(store.directory, queue, limit, sources, collect=bool(slot))
+            slot, mapped = web.available(
+                store.directory, queue, items.values(), web_first=web_first
+            )
+    batch = assign(store.directory, queue, limit, sources, collect=bool(slot), web_first=web_first)
     item = items.get(batch.request) if isinstance(batch, Assignment) else None
     duration = min(timeout(quota), host.rules.profile.calendar.time_left(start, replies=False))
     expires = start.astimezone(UTC) + duration
@@ -213,17 +216,30 @@ def run(
                 return RunResult(0) if found else blocked
             day = date.fromisoformat(queue.details["date"])
             prompt = web.prompt(initial.crm.operations, slot, limit)
-            current()
+
+            def check_scope():
+                snap, now, view = current()
+                if slot not in view.details["prospectingDue"] or snap.revision != initial.revision:
+                    raise CommandRejected("market assignment changed")
+                path = store.directory / "ghost-map.json"
+                if web.claimed(
+                    store.directory,
+                    day,
+                    slot["market"],
+                    checkpoint.pending(store, snap, now),
+                    web.areas(path) if path.exists() else (),
+                ):
+                    raise CommandRejected("market already assigned")
+                return now
+
+            check_scope()
             web.marker(store.directory, day, slot["market"]).touch(exist_ok=False)
             result = runtime.run(prompt, workdir, duration, None)
             calls.append(result)
             if result.returncode or result.blocked:
                 return result
             request, state = web.parse(result.stdout, day, slot, language, limit)
-            snap, now, view = current()
-            if slot not in view.details["prospectingDue"] or snap.revision != initial.revision:
-                return blocked
-            checkpoint.stage(store, request, state, now)
+            checkpoint.stage(store, request, state, check_scope())
             return RunResult(0)
         if not batch:
             if language:

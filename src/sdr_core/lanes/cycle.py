@@ -189,7 +189,13 @@ def run_once(
         if lane == Lane.OUTREACH and band == Band.PRIORITY:
             prompt += "Only due followUps. Skip first contacts and historical follow-ups.\n"
         if lane == Lane.RESEARCH and quota and perform is None:
-            batch = batches.assign(directory, queue, batches.size(quota), {})
+            batch = batches.assign(
+                directory,
+                queue,
+                batches.size(quota),
+                {},
+                web_first=bool(config and config.web_first),
+            )
             prompt += (
                 "\nRead-only research. No writes or new collection. Only this assignment: "
                 + json.dumps(encode(batch))

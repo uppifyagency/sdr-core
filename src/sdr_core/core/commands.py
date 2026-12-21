@@ -51,6 +51,7 @@ from sdr_core.core.sequence import (
     Reserve,
     ResumeFollowUps,
     ResumeHistory,
+    SkipFollowUp,
     admit_outcome,
     admit_reply,
     admit_reserve,
@@ -63,6 +64,7 @@ from sdr_core.core.sequence import (
     reserve,
     resume_follow_ups,
     resume_history,
+    skip_follow_up,
 )
 from sdr_core.core.suppression import (
     CloseErasureTask,
@@ -264,6 +266,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "prepare_step": Handler(PrepareStep, prepare_step, admit_step),
     "reserve": Handler(Reserve, reserve, admit_reserve),
     "outcome": Handler(RecordOutcome, record_outcome, admit_outcome),
+    "skip_follow_up": Handler(SkipFollowUp, skip_follow_up),
     "pause_follow_ups": Handler(PauseFollowUps, pause_follow_ups),
     "resume_follow_ups": Handler(ResumeFollowUps, resume_follow_ups),
     "ingest_message": Handler(IngestMessage, activity.ingest_message),

@@ -126,6 +126,13 @@ def label_first_step(
     if not prospect.segment:
         raise CommandRejected("step 1 needs a segment")
     labels = {**outreach.labels, "segment": prospect.segment}
+    if (
+        crm.operations
+        and crm.operations.dossier.track_access
+        and prospect.dossier
+        and (access := prospect.dossier.choices.get("access"))
+    ):
+        labels["access"] = access
     reason = outreach.outside_experiment
     if reason is not None:
         if not 1 <= len(reason.strip()) <= 500:
@@ -147,7 +154,7 @@ def check_first_step(
     outreach: Outreach,
     now: datetime | None = None,
 ) -> None:
-    labels = {k: v for k, v in outreach.labels.items() if k != "segment"}
+    labels = {k: v for k, v in outreach.labels.items() if k in profile.labels}
     current = label_first_step(crm, profile, prospect, replace(outreach, labels=labels), now)
     if current != outreach:
         raise CommandRejected("experiment or segment changed since preparation")

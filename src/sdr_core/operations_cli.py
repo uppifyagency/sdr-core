@@ -13,6 +13,7 @@ from sdr_core.core.store import RevisionConflict, Store, StoreCorrupt
 from sdr_core.lanes.queue import Lane, lane_queue
 
 WRITES = {
+    "skip-follow-up": "skip_follow_up",
     "experiment": "declare_experiment",
     "park": "park",
     "park-batch": "park_batch",
@@ -23,6 +24,7 @@ WRITES = {
     "close-contact-check": "close_contact_check",
 }
 COMMANDS = {
+    "skip-follow-up": "defer a due step until tomorrow with prospectId, email and reason",
     "queue": "list work for one CRM snapshot",
     "report": "show today's private report without sending it",
     "metrics": "export anonymous aggregate metrics",

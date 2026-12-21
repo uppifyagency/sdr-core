@@ -16,7 +16,7 @@ from sdr_core.core.model import OPEN, CommandId, Direction
 from sdr_core.core.store import Store
 
 from .binding import MailBinding
-from .copies import close_from_copy, same_text
+from .copies import SentScan, close_from_copy, same_text
 from .mail import Hold, IncompleteMail, Receipts, copy_id, ingest, thread_id, wire_id
 
 PAGE = 100
@@ -32,7 +32,8 @@ def _page(
     after = cursor.after_uid if cursor else 0
     uids = [message.uid for message in batch.messages]
     if (
-        (cursor and batch.next_cursor.uid_validity != cursor.uid_validity)
+        type(batch.has_more) is not bool
+        or (cursor and batch.next_cursor.uid_validity != cursor.uid_validity)
         or len(uids) > limit
         or batch.next_cursor.uid_validity <= 0
         or uids != sorted(set(uids))
@@ -87,6 +88,7 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
     crm = store.read().crm
     journal.settle(crm)
     pending = [row for row in crm.outbox.values() if row.status in OPEN and not journal.get(row)]
+    evidence = SentScan() if pending and mail.authoritative_sent else None
     found: dict[str, list[Message]] = {row.id: [] for row in pending}
 
     def scan(mailbox: MailboxId, folder: str, direction: Direction, whole: bool) -> None:
@@ -106,6 +108,8 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             for message in batch.messages:
                 reason = record(message, direction)
                 if folder == "Sent":
+                    if evidence is not None:
+                        evidence.observe(message, pending, now)
                     for row in pending:
                         if message.message_id == wire_id(mail.sender, row) or same_text(
                             message, row
@@ -143,4 +147,6 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
     for row in pending:
         if len(found[row.id]) == 1:
             close_from_copy(store, mail, row, found[row.id][0], now)
+        elif evidence is not None and not found[row.id]:
+            evidence.close_if_absent(store, journal, mail, row, now)
     return count

@@ -487,11 +487,23 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
 
 
 @dataclass(frozen=True)
+class SentAbsence:
+    """A trusted reader's attestation for a full scan of the sending account."""
+
+    account: EmailAddress
+    later_sent_id: MessageId
+    scanned_from: datetime
+
+
+@dataclass(frozen=True)
 class RecordOutcome:
     outreach_id: OutreachId
     attempt_id: AttemptId
     outcome: AttemptOutcome
     receipt: Receipt | None = None
+    sent_absence: SentAbsence | None = dataclasses.field(
+        default=None, metadata={"omit_empty": True}
+    )
 
 
 def admit_outcome(crm: CrmState, payload: RecordOutcome, at: datetime) -> None:
@@ -527,6 +539,30 @@ def record_outcome(
     receipt = payload.receipt
     if receipt and outreach.thread_id is not None and receipt.thread_id != outreach.thread_id:
         result["offThread"] = True
+    proof = payload.sent_absence
+    if proof is not None:
+        witness = crm.messages.get(proof.later_sent_id)
+        if (
+            payload.outcome != AttemptOutcome.FAILED
+            or not crm.operations
+            or not witness
+            or witness.direction != Direction.OUTBOUND
+            or proof.account != crm.operations.profile.mailboxes.send
+            or witness.sender != proof.account
+            or proof.scanned_from != at
+            or any(
+                m.direction == Direction.OUTBOUND
+                and m.at >= last.reserved_at.replace(microsecond=0) - timedelta(minutes=10)
+                and (
+                    (outreach.thread_id and m.thread_id == outreach.thread_id)
+                    or _addresses_mailbox(outreach.to, m.to + m.cc)
+                )
+                for m in crm.messages.values()
+            )
+            or not last.reserved_at < witness.at <= at
+            or at - last.reserved_at < timedelta(hours=1)
+        ):
+            raise CommandRejected("invalid Sent recovery evidence")
     if last.outcome == payload.outcome:
         if receipt != outreach.receipt:
             raise CommandRejected(f"attempt {last.id} already recorded with a different receipt")
@@ -555,7 +591,12 @@ def record_outcome(
         outreach.advance(OutreachStatus(payload.outcome.value)),
         attempts=(
             *outreach.attempts[:-1],
-            dataclasses.replace(last, outcome=payload.outcome, outcome_at=at),
+            dataclasses.replace(
+                last,
+                outcome=payload.outcome,
+                outcome_at=at,
+                later_sent_id=proof.later_sent_id if proof else None,
+            ),
         ),
         receipt=receipt,
     )

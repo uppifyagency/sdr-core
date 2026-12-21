@@ -343,6 +343,7 @@ class Attempt:
     reserved_at: datetime
     outcome: AttemptOutcome | None = None
     outcome_at: datetime | None = None
+    later_sent_id: MessageId | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass(frozen=True)

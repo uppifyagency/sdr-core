@@ -351,7 +351,7 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         farewell=payload.farewell if payload.step == last_step else None,
     )
     if payload.step == 1:
-        outreach = experiments.label_first_step(crm, rules.profile, prospect, outreach)
+        outreach = experiments.label_first_step(crm, rules.profile, prospect, outreach, at)
     return _save_ready(crm, outreach, at)
 
 
@@ -616,7 +616,7 @@ def check_ready(crm: CrmState, item: Outreach, at: datetime, owners=None) -> Non
         step = item.purpose.number
         activity.check_step(crm, rules, owners, pid, item.to, step, at)
         if step == 1:
-            experiments.check_first_step(crm, rules.profile, prospect, item)
+            experiments.check_first_step(crm, rules.profile, prospect, item, at)
     else:
         msg = activity.check_reply(crm, rules, owners, pid, item.to, item.purpose.message_id, at)
         if msg.thread_id != item.thread_id or item.created_at < crm.deals[pid].at:

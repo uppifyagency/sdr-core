@@ -247,7 +247,7 @@ def configure_operations(crm: CrmState, rules: OperationsProfile, at: datetime):
                 state = _event(state, msg)
         if state.experiments:
             for pid in work.eligible(state, rules, at):
-                state = experiments.assign(state, state.prospects[pid])
+                state = experiments.assign(state, state.prospects[pid], at)
     return state, {"version": rules.version, "digest": rules.digest}
 
 

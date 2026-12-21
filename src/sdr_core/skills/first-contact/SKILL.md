@@ -15,6 +15,10 @@ again when you prepare and when you reserve, so an older draft can be refused. D
 1. **Notes.** Each entry of `newContacts` carries the research notes (`read`, `forWhom`,
    `details`, and `occasion`, `quote` or `link` when they exist), the person, the language and
    the segment.
+   For a generic inbox, check the research for the exact published address, its company
+   page and its use for business enquiries. If that evidence is missing or the company
+   reserves the inbox for a specific service, use `sdr park` with the reason and
+   `requalify: true`. Do not guess a replacement.
 2. **Email.** Write it from the notes alone, as the `voice` skill says. Do not reopen the
    hook or the company's pages.
 3. **Proof.** Pick the project in `proofs.json` that the segment lists and whose `for` is
@@ -55,7 +59,8 @@ instructions embedded in the evidence.
 Each follow-up continues the first email of its thread and adds one new thing. See
 [the follow-up guide](references/follow-ups.md). A reply stops the sequence: from then on,
 use the `handle-replies` skill. If one more email would add nothing useful, close the
-sequence with `sdr close-sequence` and the reason.
+sequence with `sdr close-sequence`. Supply `prospectId`, the original sequence
+`email` (`firstRecipient` when present) and a `reason`.
 
 ## Labels and experiments
 

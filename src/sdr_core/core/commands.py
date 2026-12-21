@@ -46,6 +46,7 @@ from sdr_core.core.send_policy import (
     record_mailbox_sync,
 )
 from sdr_core.core.sequence import (
+    CloseSequence,
     PauseFollowUps,
     PrepareReferral,
     PrepareReply,
@@ -59,6 +60,7 @@ from sdr_core.core.sequence import (
     admit_reply,
     admit_reserve,
     admit_step,
+    close_sequence,
     content_hash,
     pause_follow_ups,
     prepare_referral,
@@ -319,6 +321,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "prepare_step": Handler(PrepareStep, prepare_step, admit_step),
     "reserve": Handler(Reserve, reserve, admit_reserve),
     "outcome": Handler(RecordOutcome, record_outcome, admit_outcome),
+    "close_sequence": Handler(CloseSequence, close_sequence),
     "skip_follow_up": Handler(SkipFollowUp, skip_follow_up),
     "pause_follow_ups": Handler(PauseFollowUps, pause_follow_ups),
     "resume_follow_ups": Handler(ResumeFollowUps, resume_follow_ups),

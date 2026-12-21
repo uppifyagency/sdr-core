@@ -43,6 +43,7 @@ from sdr_core.core.model import (
     Referral,
     Reply,
     SendingPolicy,
+    SequenceClosure,
     SequenceStep,
     Stage,
     ThreadId,
@@ -53,6 +54,7 @@ REPLY_PREFIX = re.compile(r"(?:re|aw|sv|antw)\s*:", re.I)
 
 class SequenceStatus(StrEnum):
     ACTIVE = "active"
+    CLOSED = "closed"
     COMPLETED = "completed"
     REPLIED = "replied"
     BOUNCED = "bounced"
@@ -100,6 +102,8 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
             and _addresses_mailbox(to, m.to + m.cc)
             and m.id not in crm_copies
         ]
+        if closure := crm.sequence_closures.get(to):
+            stops.append((closure.at, SequenceStatus.CLOSED))
         soft_seen = False
         for message in sorted(crm.messages.values(), key=lambda m: (m.at, m.id)):
             if message.direction != Direction.INBOUND or message.at <= first_sent:
@@ -110,6 +114,8 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
                 # Older snapshots can contain transport facts without classifications.
                 if same_thread or _addresses_mailbox(to, (message.sender,)):
                     stops.append((message.at, SequenceStatus.REPLIED))
+                continue
+            if activity.closed_referral(crm, message):
                 continue
             if classification.category.is_human:
                 if not same_thread and not _addresses_mailbox(to, classification.subjects):
@@ -228,6 +234,7 @@ def _check_sequence(
     ):
         raise CommandRejected("third step is already in flight")
     if view is not None and view.status in (
+        SequenceStatus.CLOSED,
         SequenceStatus.REPLIED,
         SequenceStatus.BOUNCED,
         SequenceStatus.OUT_OF_CRM,
@@ -683,6 +690,43 @@ def record_outcome(
     outbox = {**crm.outbox, outreach.id: updated}
     state = dataclasses.replace(crm, prospects=prospects, outbox=outbox)
     return activity.settle_owner_copies(activity.after_receipt(state, updated)), result
+
+
+@dataclass(frozen=True)
+class CloseSequence:
+    prospect_id: ProspectId
+    email: EmailAddress
+    reason: str
+
+
+def close_sequence(
+    crm: CrmState, payload: CloseSequence, at: datetime
+) -> tuple[CrmState, JsonObject]:
+    pid, to, reason = payload.prospect_id, payload.email, payload.reason.strip()
+    if not 1 <= len(reason) <= 500:
+        raise CommandRejected("closure reason needs 1 to 500 characters")
+    view = sequence_of(crm, to)
+    if (
+        not view
+        or view.prospect_id != pid
+        or to in crm.sequence_closures
+        or not view.thread_id
+        or not view.sent
+        or view.sent[-1].receipt.accepted_at > at
+        or any(o.prospect_id == pid and o.status in OPEN for o in crm.outbox.values())
+    ):
+        raise CommandRejected("expected an active sequence with no unresolved attempts")
+    closure = SequenceClosure(pid, view.thread_id, reason, at)
+    state = dataclasses.replace(crm, sequence_closures={**crm.sequence_closures, to: closure})
+    # A non-commercial suggestion can itself be the only stop on an active sequence.
+    if view.status != SequenceStatus.ACTIVE:
+        retired = tuple(
+            msg.id for msg in crm.messages.values() if activity.closed_referral(state, msg)
+        )
+        eligible = dataclasses.replace(crm, reviewed=(*crm.reviewed, *retired))
+        if sequence_of(eligible, to).status != SequenceStatus.ACTIVE:
+            raise CommandRejected("expected an active sequence")
+    return state, {"prospectId": pid, "email": to, "status": "closed"}
 
 
 @dataclass(frozen=True)

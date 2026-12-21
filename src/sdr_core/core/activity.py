@@ -107,6 +107,25 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
     return replace(owners, replies=released, holds=holds, waiting=waiting)
 
 
+def closed_referral(crm: CrmState, msg: Message) -> bool:
+    """A commercial close retires earlier suggestions on that sequence only."""
+    item = crm.classifications.get(msg.id)
+    return bool(
+        item
+        and item.referred
+        and item.category in (Category.AUTO_REPLY, Category.NON_COMMERCIAL)
+        and any(
+            msg.prospect_ids == (closure.prospect_id,)
+            and msg.at <= closure.at
+            and (
+                msg.thread_id == closure.thread_id
+                or suppression._mailbox(msg.sender) == suppression._mailbox(address)
+            )
+            for address, closure in crm.sequence_closures.items()
+        )
+    )
+
+
 def _holds(crm: CrmState, rules: OperationsProfile) -> Mapping[MessageId, tuple[ProspectId, ...]]:
     """The prospects that each open message holds. A hold never reaches anyone else.
 
@@ -127,7 +146,7 @@ def _holds(crm: CrmState, rules: OperationsProfile) -> Mapping[MessageId, tuple[
         item = crm.classifications.get(msg.id)
         if not item or msg.direction != Direction.INBOUND or msg.id in crm.reviewed:
             continue
-        if item.category not in (*REVIEW, *NO, Category.REPLY):
+        if item.category not in (*REVIEW, *NO, Category.REPLY) or closed_referral(crm, msg):
             continue
         if not msg.prospect_ids:
             if item.category in (*NO, Category.REPLY, Category.NEEDS_REVIEW):

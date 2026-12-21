@@ -119,7 +119,8 @@ def test_an_unrelated_page_cannot_substantiate_a_generic_address():
         flow.prepare("one", pid, BUYER, 1, START)
 
 
-def test_skip_cli_replays_without_a_second_write(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("command", ["skip-follow-up", "close-sequence"])
+def test_sequence_cli_replays_without_a_second_write(tmp_path, monkeypatch, capsys, command):
     import json
 
     from test_sequence import EXAMPLE, local
@@ -140,7 +141,7 @@ def test_skip_cli_replays_without_a_second_write(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("sdr_core.operations_cli.datetime", Due)
     payload = dict(prospectId=flow.buyer, email=BUYER, reason="Check inventory")
     args = [
-        "skip-follow-up",
+        command,
         "--data-dir",
         str(tmp_path),
         "--profile",

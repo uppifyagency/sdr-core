@@ -576,6 +576,14 @@ class ProspectingBlock:
 
 
 @dataclass(frozen=True)
+class SequenceClosure:
+    prospect_id: ProspectId
+    thread_id: ThreadId
+    reason: str
+    at: datetime
+
+
+@dataclass(frozen=True)
 class FollowUpSkip:
     prospect_id: ProspectId
     step: int
@@ -747,6 +755,9 @@ class CrmState:
     operations: OperationsProfile | None = None
     reviewed: tuple[MessageId, ...] = ()
     contact_checks: Mapping[ContactCheckId, ContactCheck] = field(default_factory=dict)
+    sequence_closures: Mapping[EmailAddress, SequenceClosure] = field(
+        default_factory=dict, metadata={"omit_empty": True}
+    )
     follow_up_skips: Mapping[EmailAddress, FollowUpSkip] = field(
         default_factory=dict, metadata={"omit_empty": True}
     )

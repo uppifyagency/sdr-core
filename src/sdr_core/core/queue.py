@@ -58,6 +58,8 @@ def _conversations(crm, rules, owners, now, busy, prepared):
         classification = crm.classifications.get(msg.id)
         if not classification or msg.direction != Direction.INBOUND or msg.id in crm.reviewed:
             continue
+        if activity.closed_referral(crm, msg):
+            continue
         category = classification.category
         refusal = category in activity.NO and msg.id in owners.holds
         pid = msg.prospect_ids[0] if len(msg.prospect_ids) == 1 else None

@@ -18,10 +18,11 @@ from sdr_core.core.model import (
     MessageId,
     Outreach,
     OutreachStatus,
+    Referral,
     Reply,
     ThreadId,
 )
-from sdr_core.core.suppression import _mailbox
+from sdr_core.core.suppression import _mailbox, prospects_of
 
 
 def undisturbed(
@@ -36,6 +37,11 @@ def undisturbed(
         or sent.direction is not Direction.OUTBOUND
         or sent.prospect_ids != (outreach.prospect_id,)
     ):
+        return False
+    # An interrupted scan may have stored the copy before another prospect claimed the address.
+    if isinstance(outreach.purpose, Referral) and prospects_of(crm, outreach.to) != {
+        outreach.prospect_id
+    }:
         return False
     attempt = outreach.attempts[-1]
     reserved = min(

@@ -152,6 +152,8 @@ def check_referral(crm, rules, owners, pid, key, to, at, current=None):
     ):
         raise CommandRejected("expected an explicit referral on a linked inbound message")
     prospect = crm.prospects[pid]
+    if activity.closed_referral(crm, msg):
+        raise CommandRejected("sequence closed after this referral")
     boxes = rules.profile.mailboxes
     if not set(msg.to + msg.cc).intersection({boxes.send, *boxes.read_only}) or _mailbox(
         msg.sender
@@ -165,6 +167,7 @@ def check_referral(crm, rules, owners, pid, key, to, at, current=None):
         other.direction == Direction.INBOUND
         and other.id != key
         and other.id not in crm.reviewed
+        and not activity.closed_referral(crm, other)
         and pid in other.prospect_ids
         and other.at >= msg.at
         and (

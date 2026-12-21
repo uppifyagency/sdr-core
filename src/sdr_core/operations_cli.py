@@ -13,6 +13,7 @@ from sdr_core.core.store import RevisionConflict, Store, StoreCorrupt
 from sdr_core.lanes.queue import Lane, lane_queue
 
 WRITES = {
+    "close-sequence": "close_sequence",
     "set-second-contact": "set_second_contact",
     "skip-follow-up": "skip_follow_up",
     "experiment": "declare_experiment",
@@ -25,6 +26,7 @@ WRITES = {
     "close-contact-check": "close_contact_check",
 }
 COMMANDS = {
+    "close-sequence": "end an active sequence with prospectId, email and reason",
     "set-second-contact": "record a public alternate address and source, or clear it",
     "skip-follow-up": "defer a due step until tomorrow with prospectId, email and reason",
     "queue": "list work for one CRM snapshot",

@@ -438,6 +438,7 @@ def follow_up_deferral(
         return None
     if research.Hold.FAILED_ATTEMPT in rule.hold_after and any(
         attempt.outcome == AttemptOutcome.FAILED
+        and attempt.later_sent_id is None
         and not work.reviewed_after(crm, pid, attempt.outcome_at or attempt.reserved_at)
         for item in crm.outbox.values()
         if item.prospect_id == pid

@@ -31,7 +31,12 @@ class MailBinding:
         profile: Profile,
         outbound: GmailConfig | SmtpConfig | FakeMailbox,
         inbound: Iterable[ImapConfig] = (),
+        *,
+        authoritative_sent: bool = False,
     ) -> None:
+        if authoritative_sent and not isinstance(outbound, GmailConfig):
+            raise ValueError("authoritative Sent recovery requires Gmail")
+        self.authoritative_sent = authoritative_sent
         boxes = profile.mailboxes
         self.sender = MailboxId(boxes.send)
         self.monitored = (self.sender, *(MailboxId(address) for address in boxes.read_only))

@@ -43,7 +43,9 @@ def add_parsers(commands):
             parser.add_argument("--report", type=ReportMode, choices=list(ReportMode))
         if name == "prepare":
             parser.add_argument("--payload", required=True, help="JSON object")
-            parser.add_argument("--reply", action="store_true")
+            group = parser.add_mutually_exclusive_group()
+            group.add_argument("--reply", action="store_true")
+            group.add_argument("--referral", action="store_true")
         if name in ("reserve", "outcome"):
             parser.add_argument("--outreach-id", required=True)
 
@@ -84,7 +86,11 @@ def _run(args: argparse.Namespace):
         command = Command.parse_untrusted(
             {
                 "commandId": uid(),
-                "type": "prepare_reply" if args.reply else "prepare_step",
+                "type": "prepare_reply"
+                if args.reply
+                else "prepare_referral"
+                if args.referral
+                else "prepare_step",
                 "at": clock().isoformat(),
                 "payload": json.loads(args.payload),
             }

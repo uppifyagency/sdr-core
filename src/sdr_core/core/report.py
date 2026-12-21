@@ -14,6 +14,7 @@ from sdr_core.core.model import (
     Outreach,
     OutreachStatus,
     ProspectId,
+    Referral,
     Reply,
     SendingPolicy,
     SequenceStep,
@@ -106,6 +107,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
     ]
     steps = [item for item in accepted if isinstance(item.purpose, SequenceStep)]
     sent = Counter(item.purpose.number for item in steps)
+    referrals = sum(isinstance(item.purpose, Referral) for item in accepted)
     by_segment = Counter(_segment(crm, pid) for pid in {o.prospect_id for o in steps})
     synced = crm.mailbox_synced_at
     known = synced is not None and synced <= now and calendar.local_date(synced) == day
@@ -156,6 +158,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         "dossierTiers": dict(tiers) if tiers is not None else None,
         "dailyActivity": {
             "contactedBySegment": dict(by_segment),
+            **({"referrals": referrals} if referrals else {}),
             "emailReplies": sum(isinstance(item.purpose, Reply) for item in accepted),
             "positiveReplies": sum(m.id in positive for m, _ in today) if known else None,
         },
@@ -199,7 +202,7 @@ def anonymous_metrics(crm: CrmState, now: datetime) -> JsonObject:
             if item.purpose.number == 1:
                 first[pid] = min(first.get(pid, at), at)
         else:
-            sent["reply"] += 1
+            sent[item.purpose.KIND] += 1
     for history in times.values():
         history.sort()
 
@@ -298,6 +301,7 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         f"Uncertain steps: {data['stepsUncertain']}",
         f"Contacted by segment: {counts(activity['contactedBySegment'])}",
         f"Replies sent: {activity['emailReplies']}",
+        *([f"Referrals sent: {activity['referrals']}"] if activity.get("referrals") else []),
         f"Positive replies received: {positive if positive is not None else 'unknown'}",
         f"Received today: {counts(data['byMessageDate'])}",
         f"Prospecting by market: {counts(data['marketProspecting'])}",

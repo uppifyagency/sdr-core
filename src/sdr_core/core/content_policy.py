@@ -5,7 +5,7 @@ from collections import Counter
 from decimal import Decimal
 from difflib import SequenceMatcher
 
-from sdr_core.core.model import CommandRejected, Outreach, Prospect, Reply, SequenceStep
+from sdr_core.core.model import CommandRejected, Outreach, Prospect, Referral, Reply, SequenceStep
 from sdr_core.profile import Profile
 from sdr_core.profile.parse import REQUIRED_FOOTERS
 
@@ -125,6 +125,10 @@ def check_content(
         and (step.number != 1 or not profile.pricing.allow_first_step)
     ):
         raise CommandRejected("price not allowed on this step")
+    if isinstance(step, Referral) and (not step.citation.strip() or step.citation not in body):
+        raise CommandRejected("quote the referral attribution exactly in the unsigned body")
+    if isinstance(step, Referral) and prices:
+        raise CommandRejected("no price on a referral")
     booking = profile.call.url.removeprefix("https://").rstrip("/").casefold()
     if booking in text.casefold() and (
         not isinstance(step, Reply) or _language(body) not in profile.call.languages
@@ -135,12 +139,16 @@ def check_content(
     if isinstance(step, Reply):
         return
     subject = outreach.subject
-    if step.number == 1 and (
+    if (isinstance(step, Referral) or step.number == 1 or step.first_recipient) and (
         not 2 <= len(subject.split()) <= 9 or subject.isupper() or "!" in subject
     ):
         raise CommandRejected("use a 2-9 word subject without shouting or exclamation marks")
     recent = sorted(
-        (o for o in previous if isinstance(o.purpose, SequenceStep) and o.id != outreach.id),
+        (
+            o
+            for o in previous
+            if isinstance(o.purpose, (SequenceStep, Referral)) and o.id != outreach.id
+        ),
         key=lambda o: (o.created_at, o.id),
     )[-200:]
     words = _words(body)

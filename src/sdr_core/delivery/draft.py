@@ -17,6 +17,8 @@ class Brief:
 
     evidence: dict | None = field(default=None, metadata={"omit_empty": True})
 
+    new_recipient: bool = field(default=False, metadata={"omit_empty": True})
+
     def prompt(self) -> str:
         return (
             "Write one plain-text outreach email for an acoustic design studio. "
@@ -24,7 +26,13 @@ class Brief:
             "Return only JSON with type prepare_step and payload containing body. "
             "No signature, footer, price or links. For step 1 also include subject "
             "(2-5 words) and labels (one key from each listed dimension as its value). "
-            "For later steps omit subject and labels. If last, include a sentence saying "
+            + (
+                "Write a standalone email to a new colleague with a fresh subject and no labels. "
+                "Do not quote the previous correspondence or assume the reader saw it. "
+                if self.new_recipient
+                else "For later steps omit subject and labels. "
+            )
+            + "If last, include a sentence saying "
             "this is the last message and repeat it exactly in payload.farewell.\n"
             + json.dumps(encode(self), ensure_ascii=False)
         )

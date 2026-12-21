@@ -10,7 +10,15 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
-from sdr_core.core import activity, content_policy, experiments, inbound, send_policy, suppression
+from sdr_core.core import (
+    activity,
+    content_policy,
+    experiments,
+    inbound,
+    recipients,
+    send_policy,
+    suppression,
+)
 from sdr_core.core.codec import JsonObject, encode
 from sdr_core.core.contact_policy import check_contact_policy
 from sdr_core.core.deals import Assignee, DealStage
@@ -32,6 +40,7 @@ from sdr_core.core.model import (
     OutreachStatus,
     ProspectId,
     Receipt,
+    Referral,
     Reply,
     SendingPolicy,
     SequenceStep,
@@ -75,7 +84,7 @@ def _addresses_mailbox(to: EmailAddress, addresses: tuple[EmailAddress, ...]) ->
 
 
 def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> SequenceView:
-    to = entries[0].to
+    to = entries[0].purpose.first_recipient or entries[0].to
     sent = tuple(sorted((o for o in entries if o.status == OutreachStatus.SENT), key=_step))
     first = next((o for o in sent if _step(o) == 1), None)
     thread = first.thread_id if first else None
@@ -155,7 +164,7 @@ def sequences(crm: CrmState) -> Mapping[EmailAddress, SequenceView]:
     grouped: dict[EmailAddress, list[Outreach]] = defaultdict(list)
     for outreach in crm.outbox.values():
         if isinstance(outreach.purpose, SequenceStep):
-            grouped[outreach.to].append(outreach)
+            grouped[outreach.purpose.first_recipient or outreach.to].append(outreach)
     return {to: _view(crm, crm.policy, entries) for to, entries in grouped.items()}
 
 
@@ -165,7 +174,8 @@ def sequence_of(crm: CrmState, to: EmailAddress) -> SequenceView | None:
     entries = [
         outreach
         for outreach in crm.outbox.values()
-        if outreach.to == to and isinstance(outreach.purpose, SequenceStep)
+        if isinstance(outreach.purpose, SequenceStep)
+        and (outreach.purpose.first_recipient or outreach.to) == to
     ]
     return _view(crm, crm.policy, entries) if entries else None
 
@@ -207,6 +217,16 @@ def _check_sequence(
             f"{to} is already in a sequence of another prospect", "other_prospect"
         )
     view = sequence_of(crm, to)
+    if (
+        view
+        and view.in_flight
+        and any(
+            o.status in OPEN
+            for o in crm.outbox.values()
+            if isinstance(o.purpose, SequenceStep) and o.purpose.first_recipient == to
+        )
+    ):
+        raise CommandRejected("third step is already in flight")
     if view is not None and view.status in (
         SequenceStatus.REPLIED,
         SequenceStatus.BOUNCED,
@@ -282,11 +302,31 @@ class PrepareStep:
     farewell: str | None = None  # the sentence of the last step that says it is the last
 
 
+def _anchor(crm, payload):
+    prospect = crm.prospects.get(payload.prospect_id)
+    if (
+        payload.step == 3
+        and prospect
+        and prospect.second_contact
+        and prospect.second_contact.email == payload.to
+    ):
+        active = [
+            v.to
+            for v in sequences(crm).values()
+            if v.prospect_id == prospect.id and v.status == SequenceStatus.ACTIVE and v.sent
+        ]
+        if len(active) != 1:
+            raise CommandRejected("a second contact requires one active sequence")
+        return active[0]
+    return payload.to
+
+
 def admit_step(crm: CrmState, payload: PrepareStep, at: datetime) -> None:
     content_policy.check_characters(f"{payload.subject or ''}\n{payload.body}")
+    first = _anchor(crm, payload)
     if crm.policy:
-        check_contact_policy(crm, payload.prospect_id, payload.to, payload.step, at)
-    _admit_spacing(crm, payload.to, payload.step, at)
+        check_contact_policy(crm, payload.prospect_id, first, payload.step, at)
+    _admit_spacing(crm, first, payload.step, at)
 
 
 def _prepared(outreach: Outreach) -> JsonObject:
@@ -304,7 +344,8 @@ def _prepared(outreach: Outreach) -> JsonObject:
 def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[CrmState, JsonObject]:
     policy = _policy(crm)
     _check_not_suppressed(crm, payload.to)
-    _check_contact(crm, payload.prospect_id, payload.to)
+    first_to = _anchor(crm, payload)
+    _check_contact(crm, payload.prospect_id, first_to)
     rules = activity.bound(crm)
     prospect = crm.prospects[payload.prospect_id]
     if payload.step != 1 and (payload.labels or payload.outside_experiment is not None):
@@ -314,7 +355,7 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         raise CommandRejected(f"step must be 1 to {last_step}, got {payload.step}")
     if not payload.body.strip():
         raise CommandRejected("body must not be blank")
-    view = _check_sequence(crm, payload.prospect_id, payload.to, payload.step, at)
+    view = _check_sequence(crm, payload.prospect_id, first_to, payload.step, at)
     if payload.step == last_step:
         farewell = payload.farewell or ""
         if not farewell.strip():
@@ -325,7 +366,17 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         if _normalized(farewell) not in _normalized(payload.body):
             raise CommandRejected("the farewell sentence is not in the body: copy it word for word")
     thread = view.thread_id if view and payload.step > 1 else None
-    if payload.step > 1:
+    if first_to != payload.to:
+        if (
+            not thread
+            or not payload.subject
+            or not payload.subject.strip()
+            or REPLY_PREFIX.match(payload.subject.strip())
+        ):
+            raise CommandRejected("second contact needs the original thread and a new subject")
+        subject = payload.subject.strip()
+        thread = None
+    elif payload.step > 1:
         if thread is None or view is None:
             raise CommandRejected(f"step {payload.step} needs the step-1 thread")
         if payload.subject is not None:
@@ -348,7 +399,7 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
         profile_digest=rules.digest,
         labels=payload.labels,
         outside_experiment=payload.outside_experiment,
-        purpose=SequenceStep(payload.step),
+        purpose=SequenceStep(payload.step, first_to if first_to != payload.to else None),
         content_hash=content_hash(payload.to, subject, body),
         created_at=at,
         thread_id=thread,
@@ -427,15 +478,10 @@ def admit_reserve(crm: CrmState, payload: Reserve, at: datetime) -> None:
     if outreach is None:
         return
     if isinstance(outreach.purpose, SequenceStep):
-        check_contact_policy(
-            crm,
-            outreach.prospect_id,
-            outreach.to,
-            outreach.purpose.number,
-            at,
-        )
-        _admit_spacing(crm, outreach.to, outreach.purpose.number, at)
-    else:
+        first = outreach.purpose.first_recipient or outreach.to
+        check_contact_policy(crm, outreach.prospect_id, first, outreach.purpose.number, at)
+        _admit_spacing(crm, first, outreach.purpose.number, at)
+    elif isinstance(outreach.purpose, Reply):
         _admit_reminder(crm, outreach.prospect_id)
 
 
@@ -450,7 +496,7 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
     }
     _check_not_suppressed(crm, outreach.to)
     if isinstance(outreach.purpose, SequenceStep):
-        _check_contact(crm, outreach.prospect_id, outreach.to)
+        _check_contact(crm, outreach.prospect_id, outreach.purpose.first_recipient or outreach.to)
     if payload.content_hash != outreach.content_hash:
         raise CommandRejected("content changed since prepare: prepare it again")
     if any(
@@ -472,9 +518,17 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
         raise CommandRejected(f"another send to {outreach.to} is already in flight")
     policy = _policy(crm)
     if isinstance(outreach.purpose, SequenceStep):
-        view = _check_sequence(crm, outreach.prospect_id, outreach.to, outreach.purpose.number, at)
+        view = _check_sequence(
+            crm,
+            outreach.prospect_id,
+            outreach.purpose.first_recipient or outreach.to,
+            outreach.purpose.number,
+            at,
+        )
         if outreach.purpose.number > 1 and (
-            not view or not view.thread_id or view.thread_id != outreach.thread_id
+            not view
+            or not view.thread_id
+            or (not outreach.purpose.first_recipient and view.thread_id != outreach.thread_id)
         ):
             raise CommandRejected("step thread changed since prepare")
         if (outreach.purpose.number == len(policy.step_days)) != (outreach.farewell is not None):
@@ -482,7 +536,7 @@ def reserve(crm: CrmState, payload: Reserve, at: datetime) -> tuple[CrmState, Js
                 "final step changed since prepare: prepare with the current policy"
             )
     check_ready(crm, outreach, at)
-    if isinstance(outreach.purpose, SequenceStep):
+    if not isinstance(outreach.purpose, Reply):
         send_policy.check_limits(crm, policy, outreach, at)
     else:
         deal = crm.deals[outreach.prospect_id]
@@ -716,9 +770,25 @@ def check_ready(crm: CrmState, item: Outreach, at: datetime, owners=None) -> Non
     prospect = crm.prospects[pid]
     if isinstance(item.purpose, SequenceStep):
         step = item.purpose.number
-        activity.check_step(crm, rules, owners, pid, item.to, step, at)
+        first = item.purpose.first_recipient or item.to
+        activity.check_step(crm, rules, owners, pid, first, step, at)
+        target = recipients.destination(crm, rules, owners, pid, first, step, at, item.id)
+        if item.to != target:
+            raise CommandRejected("step recipient changed: check the queue")
+        if item.purpose.first_recipient:
+            active = [
+                v
+                for v in sequences(crm).values()
+                if v.prospect_id == pid and v.sent and v.status == SequenceStatus.ACTIVE
+            ]
+            if len(active) != 1 or active[0].to != first or active[0].next_step != 3:
+                raise CommandRejected("expected a single active third step")
         if step == 1:
             experiments.check_first_step(crm, rules.profile, prospect, item, at)
+    elif isinstance(item.purpose, Referral):
+        recipients.check_referral(
+            crm, rules, owners, pid, item.purpose.message_id, item.to, at, item.id
+        )
     else:
         msg = activity.check_reply(crm, rules, owners, pid, item.to, item.purpose.message_id, at)
         if msg.thread_id != item.thread_id or item.created_at < crm.deals[pid].at:
@@ -728,6 +798,41 @@ def check_ready(crm: CrmState, item: Outreach, at: datetime, owners=None) -> Non
     if item.context_digest != _context(crm, pid, item.context_digest):
         raise CommandRejected("prospect or next action changed since preparation")
     content_policy.check_content(rules.profile, prospect, item, tuple(crm.outbox.values()))
+
+
+@dataclass(frozen=True)
+class PrepareReferral:
+    outreach_id: OutreachId
+    prospect_id: ProspectId
+    message_id: MessageId
+    to: EmailAddress
+    subject: str
+    body: str
+    citation: str
+
+
+def prepare_referral(crm: CrmState, payload: PrepareReferral, at: datetime):
+    rules = activity.bound(crm)
+    citation = payload.citation.strip()
+    subject = payload.subject.strip()
+    content_policy.check_characters(subject + "\n" + payload.body)
+    if not subject or REPLY_PREFIX.match(subject) or payload.prospect_id not in crm.prospects:
+        raise CommandRejected("expected a known prospect and a new subject")
+    body = content_policy.render_body(
+        rules.profile, crm.prospects[payload.prospect_id], payload.body
+    )
+    item = Outreach(
+        payload.outreach_id,
+        payload.prospect_id,
+        payload.to,
+        subject,
+        body,
+        Referral(payload.message_id, citation),
+        content_hash(payload.to, subject, body),
+        at,
+        profile_digest=rules.digest,
+    )
+    return _save_ready(crm, item, at)
 
 
 @dataclass(frozen=True)

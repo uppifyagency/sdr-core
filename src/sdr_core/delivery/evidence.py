@@ -17,7 +17,7 @@ def follow_evidence(snap: Snapshot, row: dict) -> dict | None:
     prospect = crm.prospects.get(row["prospectId"])
     if not prospect or not prospect.dossier:
         return None
-    to = row["email"]
+    to = row.get("firstRecipient", row["email"])
     roots = [
         item
         for item in crm.outbox.values()

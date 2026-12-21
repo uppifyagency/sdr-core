@@ -13,6 +13,7 @@ from sdr_core.core import (
     owner,
     prospecting,
     prospects,
+    recipients,
     report,
     research,
     segments,
@@ -30,6 +31,7 @@ from sdr_core.core.model import (
     CrmState,
     Direction,
     OutreachStatus,
+    Referral,
     Reply,
     ReviewOutcome,
     SendingPolicy,
@@ -58,9 +60,17 @@ def _conversations(crm, rules, owners, now, busy, prepared):
             continue
         category = classification.category
         refusal = category in activity.NO and msg.id in owners.holds
-        if category not in (*activity.REVIEW, Category.REPLY) and not refusal:
-            continue
         pid = msg.prospect_ids[0] if len(msg.prospect_ids) == 1 else None
+        candidates = []
+        if pid and crm.operations:
+            for address in classification.referred:
+                try:
+                    recipients.check_referral(crm, rules, owners, pid, msg.id, address, now)
+                except CommandRejected:
+                    continue
+                candidates.append(address)
+        if category not in (*activity.REVIEW, Category.REPLY) and not refusal and not candidates:
+            continue
         deal = crm.deals.get(pid)
         # Mail that arrived after the deal was closed. A customer of a won deal writes to the
         # owner, who answers from their own mailbox. A lost deal reopens on a reply.
@@ -80,7 +90,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
             or (deal and not late and deal.next_action.assignee == deals.Assignee.OWNER)
         ):
             state = ReplyState.OWNER
-        elif category in activity.REVIEW:
+        elif category in activity.REVIEW or category == Category.AUTO_REPLY:
             state = ReplyState.AGENT
         elif not deal or not msg.thread_id:
             state = ReplyState.OWNER
@@ -95,6 +105,22 @@ def _conversations(crm, rules, owners, now, busy, prepared):
             continue
         else:
             state = ReplyState.AGENT
+        draft = prepared.get((pid, msg.sender, Reply(msg.id)))
+        if candidates:
+            for (prospect, address, purpose), key in prepared.items():
+                if (
+                    prospect == pid
+                    and address in candidates
+                    and isinstance(purpose, Referral)
+                    and purpose.message_id == msg.id
+                ):
+                    try:
+                        send_policy.check_limits(crm, crm.policy, crm.outbox[key], now)
+                        send_policy.check_mailbox_fresh(crm, crm.policy, now)
+                    except CommandRejected:
+                        continue
+                    draft = key
+                    break
         pending.update((pid, *owners.holds.get(msg.id, ())))
         replies.append(
             dict(
@@ -104,9 +130,8 @@ def _conversations(crm, rules, owners, now, busy, prepared):
                 email=msg.sender,
                 threadId=msg.thread_id,
                 category=category,
-                preparedId=prepared.get((pid, msg.sender, Reply(msg.id)))
-                if state == ReplyState.AGENT
-                else None,
+                preparedId=draft if state == ReplyState.AGENT else None,
+                **({"referralAddresses": candidates} if candidates else {}),
                 deal=encode(deal),
                 missing=deal.missing if deal else None,
                 suppression=suppression.is_suppressed(crm, msg.sender),
@@ -180,7 +205,7 @@ def _deferred(groups, day):
 
 def _follow_up_stop(crm, view, busy, day):
     """The rule that keeps a started sequence out of today's list before its prospect is judged."""
-    if view.to in busy:
+    if view.in_flight or view.to in busy:
         # The Sent copy of an uncertain send is not a message written outside the CRM.
         return "in_flight"
     if view.status != sequence.SequenceStatus.ACTIVE:
@@ -295,6 +320,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         try:
             activity.check_step(crm, rules, owners, pid, to, view.next_step, now)
             check_contact_policy(crm, pid, to, view.next_step, now)
+            target = recipients.destination(crm, rules, owners, pid, to, view.next_step, now)
         except activity.StepDeferred as waiting:
             defer("followUp", waiting.reason, pid)
             p = crm.prospects[pid]
@@ -314,11 +340,14 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         follows.append(
             dict(
                 prospectId=pid,
-                email=to,
+                email=target,
+                **({"firstRecipient": to} if target != to else {}),
                 step=view.next_step,
                 due=view.next_due,
                 threadId=view.thread_id,
-                preparedId=prepared.get((pid, to, SequenceStep(view.next_step))),
+                preparedId=prepared.get(
+                    (pid, target, SequenceStep(view.next_step, to if target != to else None))
+                ),
             )
         )
     follows.sort(key=lambda r: (r["due"], r["prospectId"], r["email"]))

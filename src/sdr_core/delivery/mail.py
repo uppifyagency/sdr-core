@@ -29,6 +29,7 @@ from sdr_core.core.model import (
     MessageId,
     Outreach,
     OutreachStatus,
+    Referral,
     Reply,
     SequenceStep,
     ThreadId,
@@ -112,7 +113,11 @@ def prepared(sender: MailboxId, row: Outreach, first: SendReceipt | None) -> Pre
     if row.status != OutreachStatus.SENDING or not row.attempts:
         raise ValueError("expected a reserved delivery")
     thread = None
-    if isinstance(row.purpose, Reply) or row.purpose.number > 1:
+    if isinstance(row.purpose, Reply) or (
+        isinstance(row.purpose, SequenceStep)
+        and row.purpose.number > 1
+        and not row.purpose.first_recipient
+    ):
         if not first or thread_id(first.thread_id) != row.thread_id:
             raise ValueError("missing or inconsistent parent message")
         thread = ThreadRef.after(first)
@@ -299,7 +304,11 @@ class Receipts:
             )
 
     def parent(self, crm: CrmState, row: Outreach) -> SendReceipt | None:
-        if row.purpose == SequenceStep(1):
+        if (
+            isinstance(row.purpose, Referral)
+            or row.purpose == SequenceStep(1)
+            or (isinstance(row.purpose, SequenceStep) and row.purpose.first_recipient)
+        ):
             return None
         if isinstance(row.purpose, Reply):
             msg = crm.messages.get(row.purpose.message_id)

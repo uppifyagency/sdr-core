@@ -5,7 +5,7 @@ from collections import Counter
 
 import pytest
 from samples import research
-from test_qualification import GATED, begun, configured, fail_second, queue, study
+from test_qualification import GATED, STRICT, begun, configured, fail_second, queue, study
 from test_sequence import BUYER, CHOICES, RULES, local
 from test_sequence_integration import DUE, START, ingest
 
@@ -38,7 +38,7 @@ def test_an_exclusion_still_stops_a_started_sequence():
 
 
 def test_a_dossier_that_lacks_only_the_decision_maker_comes_before_new_companies():
-    flow = configured()
+    flow = configured(STRICT)
     new = flow.prospect("new@fresh.example")
     weak = flow.prospect("weak@weak.example")
     good = flow.prospect("good@good.example")
@@ -52,7 +52,7 @@ def test_a_dossier_that_lacks_only_the_decision_maker_comes_before_new_companies
 
 
 def test_the_targeted_search_alone_gives_the_research_lane_work():
-    flow = configured()
+    flow = configured(STRICT)
     study(flow, flow.prospect(BUYER), START, **GENERIC)
     assert choose_lane(summarize(queue(flow, START))) is Lane.RESEARCH
 
@@ -68,7 +68,7 @@ def test_the_targeted_search_alone_gives_the_research_lane_work():
     ],
 )
 def test_other_gaps_do_not_ask_for_the_targeted_search(changes, reason):
-    flow = configured()
+    flow = configured(STRICT)
     study(flow, flow.prospect(BUYER), START, **changes)
     data = queue(flow, START)
     assert data["toResearch"] == []
@@ -76,7 +76,7 @@ def test_other_gaps_do_not_ask_for_the_targeted_search(changes, reason):
 
 
 def test_a_search_that_finds_the_decision_maker_opens_the_first_contact():
-    flow = configured()
+    flow = configured(STRICT)
     pid = flow.prospect(BUYER)
     study(flow, pid, START, **GENERIC)
     assert pid not in flow.crm.parked
@@ -87,7 +87,7 @@ def test_a_search_that_finds_the_decision_maker_opens_the_first_contact():
 
 
 def test_a_search_that_finds_nothing_pauses_the_company_for_thirty_days():
-    flow = configured()
+    flow = configured(STRICT)
     pid = flow.prospect(BUYER)
     study(flow, pid, START, **GENERIC)
     study(flow, pid, "2027-02-01 10:05", **GENERIC)
@@ -103,13 +103,13 @@ def test_a_search_that_finds_nothing_pauses_the_company_for_thirty_days():
 
 
 def test_the_search_never_changes_an_existing_pause_or_a_started_sequence():
-    flow = configured()
+    flow = configured(STRICT)
     pid = flow.prospect(BUYER)
     study(flow, pid, START, **GENERIC)
     flow.run("park", dict(prospectId=pid, reason="Closed", until="2027-06-01"), START)
     study(flow, pid, "2027-02-01 10:05", **GENERIC)
     assert flow.crm.parked[pid].reason == "Closed"
-    started = begun()
+    started = begun(STRICT)
     study(started, started.buyer, DUE, **GENERIC)
     study(started, started.buyer, "2027-02-05 10:05", **GENERIC)
     assert not started.crm.parked
@@ -240,7 +240,8 @@ def test_the_queue_offers_exactly_the_steps_that_prepare_accepts():
             flow = begun() if step == 2 else configured()
             pid = flow.buyer if step == 2 else flow.prospect(BUYER)
             flow.sync(when)
-            payload = dict(prospectId=pid, research=encode(research()), choices=CHOICES | changes)
+            facts = research(sources=("https://acme.example/contact",))
+            payload = dict(prospectId=pid, research=encode(facts), choices=CHOICES | changes)
             flow.run("record_dossier", payload, when)
             data = queue(flow, when)
             listed = bool(data["followUps" if step == 2 else "newContacts"])
@@ -251,4 +252,4 @@ def test_the_queue_offers_exactly_the_steps_that_prepare_accepts():
                 accepted = False
             assert listed is accepted, (step, changes)
             offered[step] += listed
-    assert offered == {1: 1, 2: 4}
+    assert offered == {1: 2, 2: 4}

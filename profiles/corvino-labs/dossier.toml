@@ -2,15 +2,14 @@
 max_age_days = 30
 a_from = 8
 b_from = 5
+track_access = true
 
 # A total above the threshold is not enough. Step 1 also needs every level listed in
 # `require`. A `monitor` level means the account is real but the moment is not: wait.
 [first_contact]
-require = { rooms = ["seen"], need = ["partial", "uncovered"], budget = ["hint", "documented"], access = ["decision_maker"] }
+require = { rooms = ["seen"], need = ["partial", "uncovered"], budget = ["hint", "documented"], access = ["decision_maker", "generic"] }
 monitor = { timing = ["unknown", "later"] }
-# When a good dossier lacks only these levels, research looks for them once, before it
-# studies new companies. If the search finds nothing, the company waits 30 days.
-search_first = ["access"]
+search_first = []
 
 # Steps after the first ignore the rules above: step 1 already went to that address at a
 # chosen moment. They stop for review when a later dossier shows an exclusion. `hold_after`
@@ -40,8 +39,8 @@ description = "Is there evidence of a budget for room improvements?"
 points = { unknown = 0, hint = 1, documented = 2 }
 
 [axes.access]
-description = "Who can approve the work?"
-points = { unreachable = 0, central = 0, to_verify = 0, generic = 1, decision_maker = 2 }
+description = "Use a verified decision maker or a published general business address."
+points = { unreachable = 0, central = 0, to_verify = 0, generic = 2, decision_maker = 2 }
 
 [axes.access.exclude]
 unreachable = "no reachable contact"

@@ -276,8 +276,13 @@ def test_a_held_follow_up_is_studied_and_goes_on(tmp_path):
     assert [r["prospectId"] for r in view["followUps"]] == [flow.buyer]
 
 
-def test_a_targeted_search_gets_its_gap_and_its_dossier_and_ends_when_nothing_is_found(tmp_path):
-    flow = configured()
+def test_a_targeted_search_gets_its_gap_and_its_dossier_and_ends_when_nothing_is_found(
+    tmp_path, monkeypatch
+):
+    from test_qualification import STRICT
+
+    monkeypatch.setattr(OperationsProfile, "load", lambda *_: STRICT)
+    flow = configured(STRICT)
     pid = flow.prospect(BUYER)
     study(flow, pid, START, access="generic")
     now = local("2027-02-01 10:10")

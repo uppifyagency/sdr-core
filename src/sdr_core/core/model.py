@@ -560,6 +560,15 @@ class ProspectingBlock:
 
 
 @dataclass(frozen=True)
+class FollowUpSkip:
+    prospect_id: ProspectId
+    step: int
+    reason: str
+    at: datetime
+    until: date
+
+
+@dataclass(frozen=True)
 class FollowUpPause:
     since: datetime
     reason: str
@@ -722,6 +731,9 @@ class CrmState:
     operations: OperationsProfile | None = None
     reviewed: tuple[MessageId, ...] = ()
     contact_checks: Mapping[ContactCheckId, ContactCheck] = field(default_factory=dict)
+    follow_up_skips: Mapping[EmailAddress, FollowUpSkip] = field(
+        default_factory=dict, metadata={"omit_empty": True}
+    )
 
     def __post_init__(self) -> None:
         keyed: tuple[tuple[str, Mapping[str, object], str], ...] = (

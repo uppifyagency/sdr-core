@@ -38,7 +38,9 @@ notes alone, so what is not in them will not be in the email.
 Record what they publish in `material` and what they already use in `currentSolution`.
 Choose one level per axis in the profile's `dossier.toml` from the facts you found.
 Choose the level the sources prove. A public role, a name or a generic inbox does not
-prove who decides. Any exclusion puts the company in tier C.
+prove who decides. For generic access, verify that the company publishes the exact
+address for general business enquiries. Include the company page in `sources`. Never
+guess an address or use a mailbox dedicated to support, bookings or press. Any exclusion puts the company in tier C.
 
 A fresh A or B dossier is necessary for step 1, and not enough. Step 1 also needs every
 level under `first_contact.require`. A level under `first_contact.monitor` means wait.

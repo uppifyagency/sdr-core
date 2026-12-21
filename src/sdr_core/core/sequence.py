@@ -12,6 +12,7 @@ from enum import StrEnum
 
 from sdr_core.core import activity, content_policy, experiments, inbound, send_policy, suppression
 from sdr_core.core.codec import JsonObject, encode
+from sdr_core.core.contact_policy import check_contact_policy
 from sdr_core.core.deals import Assignee, DealStage
 from sdr_core.core.model import (
     OPEN,
@@ -24,6 +25,7 @@ from sdr_core.core.model import (
     Direction,
     EmailAddress,
     FollowUpPause,
+    FollowUpSkip,
     MessageId,
     Outreach,
     OutreachId,
@@ -282,6 +284,8 @@ class PrepareStep:
 
 def admit_step(crm: CrmState, payload: PrepareStep, at: datetime) -> None:
     content_policy.check_characters(f"{payload.subject or ''}\n{payload.body}")
+    if crm.policy:
+        check_contact_policy(crm, payload.prospect_id, payload.to, payload.step, at)
     _admit_spacing(crm, payload.to, payload.step, at)
 
 
@@ -423,6 +427,13 @@ def admit_reserve(crm: CrmState, payload: Reserve, at: datetime) -> None:
     if outreach is None:
         return
     if isinstance(outreach.purpose, SequenceStep):
+        check_contact_policy(
+            crm,
+            outreach.prospect_id,
+            outreach.to,
+            outreach.purpose.number,
+            at,
+        )
         _admit_spacing(crm, outreach.to, outreach.purpose.number, at)
     else:
         _admit_reminder(crm, outreach.prospect_id)
@@ -618,6 +629,48 @@ def record_outcome(
     outbox = {**crm.outbox, outreach.id: updated}
     state = dataclasses.replace(crm, prospects=prospects, outbox=outbox)
     return activity.settle_owner_copies(activity.after_receipt(state, updated)), result
+
+
+@dataclass(frozen=True)
+class SkipFollowUp:
+    prospect_id: ProspectId
+    email: EmailAddress
+    reason: str
+
+
+def skip_follow_up(
+    crm: CrmState, payload: SkipFollowUp, at: datetime
+) -> tuple[CrmState, JsonObject]:
+    pid, to, reason = payload.prospect_id, payload.email, payload.reason.strip()
+    if not 1 <= len(reason) <= 500:
+        raise CommandRejected("skip reason needs 1 to 500 characters")
+    view = sequence_of(crm, to)
+    day = _policy(crm).calendar().local_date(at)
+    if (
+        not view
+        or view.prospect_id != pid
+        or not view.next_due
+        or view.next_due > day
+        or not view.next_step
+        or not view.thread_id
+        or view.in_flight
+        or any(o.to == to and o.status in OPEN for o in crm.outbox.values())
+    ):
+        raise CommandRejected("an active follow-up must be due")
+    _check_contact(crm, pid, to)
+    _check_pause(crm, view.next_step)
+    rules = activity.bound(crm)
+    activity.check_step(crm, rules, activity.index(crm, rules), pid, to, view.next_step, at)
+    check_contact_policy(crm, pid, to, view.next_step, at)
+    until = day + timedelta(days=1)
+    skip = FollowUpSkip(pid, view.next_step, reason, at, until)
+    updated = dataclasses.replace(crm, follow_up_skips={**crm.follow_up_skips, to: skip})
+    return updated, {
+        "prospectId": pid,
+        "email": to,
+        "step": view.next_step,
+        "until": until.isoformat(),
+    }
 
 
 @dataclass(frozen=True)

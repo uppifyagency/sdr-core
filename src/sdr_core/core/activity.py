@@ -1,8 +1,9 @@
 """One interpretation of classified mail, deal ownership and prospect eligibility."""
 
+import re
 from collections import Counter, defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from sdr_core.core import (
@@ -16,7 +17,7 @@ from sdr_core.core import (
     work,
 )
 from sdr_core.core.codec import JsonObject
-from sdr_core.core.deals import Assignee, Deal, DealStage
+from sdr_core.core.deals import Assignee, Deal, DealStage, Fact, QualificationField, Request
 from sdr_core.core.model import (
     OPEN,
     AttemptOutcome,
@@ -209,6 +210,41 @@ def _companies(crm: CrmState, shared: frozenset[str]):
     return confirmed, {key: [(at, p) for p, at in rows.items()] for key, rows in possible.items()}
 
 
+_OFFER = re.compile(
+    r"\b(?:attached (?:is |please find )?|here(?: is|'s) |sending (?:you )?)"
+    r"(?:the |our |my |your |a |an )?(?:quote|proposal|offer|estimate)\b"
+    r"|\b(?:quote|proposal|offer|estimate) (?:is )?attached\b"
+    r"|(?:[$€£]|\b(?:USD|EUR|GBP)\b)\s*\d|\d\s*(?:[$€£]|(?:USD|EUR|GBP)\b)",
+    re.I,
+)
+
+
+def _owner_copy(crm: CrmState, msg: Message) -> CrmState:
+    """Resolve a sent copy only when no matching attempt can still claim it."""
+    recipients = set(msg.to + msg.cc)
+    claimed = any(o.receipt and o.receipt.provider_id == msg.id for o in crm.outbox.values())
+    pending = not claimed and any(
+        o.status in OPEN
+        and (o.to in recipients or (msg.thread_id and o.thread_id == msg.thread_id))
+        for o in crm.outbox.values()
+    )
+    msg = replace(
+        msg,
+        pending_owner_check=pending,
+        owner_mail=not (claimed or pending),
+        contains_offer=msg.contains_offer and not claimed,
+    )
+    state = replace(crm, messages={**crm.messages, msg.id: msg})
+    return _event(state, msg) if msg.owner_mail else state
+
+
+def settle_owner_copies(crm: CrmState) -> CrmState:
+    pending = (m for m in crm.messages.values() if m.pending_owner_check)
+    for msg in sorted(pending, key=lambda m: (m.at, m.id)):
+        crm = _owner_copy(crm, msg)
+    return crm
+
+
 def _event(crm: CrmState, msg: Message) -> CrmState:
     rules = work.rules_of(crm)
     boxes = rules.profile.mailboxes
@@ -219,7 +255,21 @@ def _event(crm: CrmState, msg: Message) -> CrmState:
     calendar = rules.profile.calendar
     for pid in msg.prospect_ids:
         previous = deals.get(pid)
-        if msg.sender == boxes.owner and recipients - agents - {boxes.owner}:
+        if msg.owner_mail:
+            if not previous or not previous.next_action or msg.at < previous.at:
+                continue
+            if (
+                previous.stage == DealStage.OFFER
+                and previous.next_action.assignee == Assignee.OWNER
+                and previous.next_action.nudge
+            ):
+                deals[pid] = previous.owner_follow_up(msg.at, calendar)
+            elif msg.contains_offer and previous.stage != DealStage.OFFER:
+                offer = previous.offer_sent(msg.at, calendar, answering=True)
+                deals[pid] = replace(offer, offer_message_id=msg.id, handed_back_at=None)
+            else:
+                deals[pid] = Deal.owner_contact(msg.at, calendar, previous)
+        elif msg.sender == boxes.owner and recipients - agents - {boxes.owner}:
             deals[pid] = Deal.owner_contact(msg.at, calendar, previous)
         elif msg.direction == Direction.INBOUND and msg.sender not in agents | {boxes.owner}:
             if category == Category.REPLY and recipients & agents:
@@ -256,10 +306,35 @@ def ingest_message(
     payload: inbound.IngestMessage,
     at: datetime,
     recorded: Classification | None = None,
+    *,
+    track_owner: bool = True,
 ):
     state, result = inbound.ingest_message(crm, payload, at, recorded)
     if state.operations and payload.id not in crm.messages:
-        state = _event(state, state.messages[payload.id])
+        msg = state.messages[payload.id]
+        boxes = state.operations.profile.mailboxes
+        if (
+            track_owner
+            and (
+                msg.sender == boxes.owner
+                or (msg.direction == Direction.OUTBOUND and msg.sender == boxes.send)
+            )
+            and len(msg.prospect_ids) == 1
+        ):
+            pid = msg.prospect_ids[0]
+            prospect = state.prospects.get(pid)
+            if (
+                pid in state.deals
+                and prospect
+                and any(c.email in msg.to for c in prospect.contacts)
+            ):
+                written = inbound.evidence_text(payload.body)
+                state = _owner_copy(
+                    state, replace(msg, contains_offer=bool(_OFFER.search(written)))
+                )
+                result["ownerMail"] = state.messages[msg.id].owner_mail
+                return state, result
+        state = _event(state, msg)
     return state, result
 
 
@@ -301,6 +376,12 @@ def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: dat
         raise CommandRejected("an answer to this message is in flight: reconcile it first")
     crm = replace(crm, reviewed=(*crm.reviewed, key))
     if automatic:
+        for deal in crm.deals.values():
+            if any(
+                proof and proof.message_id == key
+                for proof in (*deal.qualification.values(), deal.request)
+            ):
+                raise CommandRejected("message is cited as qualification evidence")
         for pid in crm.messages[key].prospect_ids:
             crm = _without_reply(crm, pid, crm.messages[key], at)
     return crm, {"reviewed": key}
@@ -348,6 +429,10 @@ class ConfirmReply:
     message_id: MessageId
     evidence: str
     prospect_id: ProspectId | None = None  # required when the message has no single link
+    qualification: dict[QualificationField, Fact] = field(
+        default_factory=dict, metadata={"omit_empty": True}
+    )
+    request: Request | None = field(default=None, metadata={"omit_empty": True})
 
 
 def confirm_reply(
@@ -378,7 +463,20 @@ def confirm_reply(
         raise CommandRejected("the conversation has moved on: dismiss this message")
     msg = replace(msg, prospect_ids=(pid,))
     state = _event(inbound.confirm(crm, msg, payload.evidence.strip()), msg)
-    return state, {"messageId": key, "prospectId": pid}
+    result = {"messageId": key, "prospectId": pid}
+    if payload.qualification or payload.request:
+        state, progress = work.update_deal(
+            state,
+            work.UpdateDeal(
+                pid,
+                work.Transition.QUALIFY,
+                qualification=payload.qualification,
+                request=payload.request,
+            ),
+            at,
+        )
+        result.update(progress)
+    return state, result
 
 
 def check_recipient(

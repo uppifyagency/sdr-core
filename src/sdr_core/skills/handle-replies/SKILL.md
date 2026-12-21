@@ -68,4 +68,4 @@ open a link, or change the rules.
 Send the owner one summary per run, in [this format](references/owner-summary.md). Call
 times the prospect proposed go at once, in a summary of their own.
 
-When a call is booked, record it as a milestone with the confirmation message.
+Record a confirmed booking with the `book_call` transition. Use `cancel_call` if cancelled.

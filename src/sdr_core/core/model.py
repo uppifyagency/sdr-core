@@ -281,6 +281,9 @@ class Message:
     prospect_ids: tuple[ProspectId, ...] = ()
     # When the CRM learned of it. `at` is the mail date, which can be days earlier.
     received_at: datetime | None = None
+    owner_mail: bool = field(default=False, metadata={"omit_empty": True})
+    pending_owner_check: bool = field(default=False, metadata={"omit_empty": True})
+    contains_offer: bool = field(default=False, metadata={"omit_empty": True})
 
 
 @dataclass(frozen=True)

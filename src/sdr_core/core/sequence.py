@@ -404,6 +404,8 @@ def _admit_reminder(crm: CrmState, pid: ProspectId) -> None:
     if crm.operations is None or deal is None or deal.next_action is None:
         return
     reminder = deal.stage == DealStage.NURTURE or deal.next_action.assignee == Assignee.PROSPECT
+    if reminder and deal.stage == DealStage.OFFER:
+        raise CommandRejected("offer follow-ups belong to the owner", "owner")
     if reminder and any(pid in held for held in activity.index(crm, crm.operations).holds.values()):
         raise CommandRejected(
             "a message about this prospect is open: handle it before a reminder",
@@ -568,7 +570,7 @@ def record_outcome(
             prospects = {**prospects, prospect.id: contacted}
     outbox = {**crm.outbox, outreach.id: updated}
     state = dataclasses.replace(crm, prospects=prospects, outbox=outbox)
-    return activity.after_receipt(state, updated), result
+    return activity.settle_owner_copies(activity.after_receipt(state, updated)), result
 
 
 @dataclass(frozen=True)

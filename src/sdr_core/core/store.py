@@ -105,6 +105,20 @@ class Store:
             document = json.loads(raw)
             if not isinstance(document, dict) or document.pop("schemaVersion", None) != 1:
                 raise ValueError(f"schemaVersion must be {SCHEMA_VERSION}")
+            # Free-text imports carry no evidence. Keep them out of the qualification count.
+            crm = document.get("crm")
+            deals = crm.get("deals") if isinstance(crm, dict) else None
+            if isinstance(deals, dict):
+                for deal in deals.values():
+                    facts = deal.get("qualification") if isinstance(deal, dict) else None
+                    if (
+                        isinstance(facts, dict)
+                        and facts
+                        and all(isinstance(v, str) for v in facts.values())
+                    ):
+                        if "historicalQualification" in deal:
+                            raise ValueError("ambiguous historical qualification")
+                        deal["historicalQualification"] = deal.pop("qualification")
             return _restore_received_at(decode(Snapshot, document))
         except ValueError as error:
             raise StoreCorrupt(f"{self.path} is unreadable: {error}") from None

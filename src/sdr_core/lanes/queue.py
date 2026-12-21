@@ -30,6 +30,7 @@ class ReplyState(StrEnum):
 class PendingReply:
     id: MessageId
     state: ReplyState
+    ready: bool = False
 
 
 class QueueSummary(Protocol):
@@ -123,7 +124,10 @@ def summarize(data: dict) -> Snapshot:
     return decode(
         Snapshot,
         {
-            "replies": [{"id": r["id"], "state": r["state"]} for r in data["replies"]],
+            "replies": [
+                {"id": r["id"], "state": r["state"], "ready": bool(r.get("preparedId"))}
+                for r in data["replies"]
+            ],
             "reminders": [r["prospectId"] for r in data["deals"]["reminders"]],
             "uncertain": data["uncertain"],
             "reportDue": data["reportDue"],
@@ -220,6 +224,8 @@ def fingerprint(queue: QueueSummary, lane: Lane, *, follow_ups_only: bool = Fals
     work: tuple[object, ...]
     if lane is Lane.REPLIES:
         work = (sorted(_agent_replies(queue)), sorted(queue.reminders), queue.report_due)
+        if ready := sorted(r.id for r in queue.replies if r.ready and r.state == ReplyState.AGENT):
+            work += (ready,)
     elif lane is Lane.OUTREACH:
         work = (sorted(queue.follow_ups), [] if follow_ups_only else sorted(queue.new_contacts))
     else:

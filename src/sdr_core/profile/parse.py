@@ -3,7 +3,7 @@
 import re
 import tomllib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from itertools import pairwise
@@ -311,6 +311,8 @@ SECTIONS = _keys(
     "mailboxes",
     "calendar",
     "send_window",
+    "reply_window",
+    "web_search",
     "sequence",
     "caps",
     "burst",
@@ -419,6 +421,16 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
             else (),
         )
     calendar = _calendar(root)
+    if "reply_window" in root.data:
+        t = root.table("reply_window", _keys("start", "end"))
+        start, end = t.get("start", _clock), t.get("end", _clock)
+        if calendar and start and end:
+            if start > calendar.window.start or end < calendar.window.end:
+                reader.fail("reply_window", "must include the entire send window")
+            calendar = replace(calendar, reply_window=SendWindow(start, end))
+    language = None
+    if "web_search" in root.data:
+        language = root.table("web_search", _keys("language")).get("language", _language)
     markets = _markets(root)
     legal_footer = _legal_footer(root)
     _check_required_footers(reader, markets, legal_footer)
@@ -443,7 +455,7 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     )
     if reader.issues or profile is None:
         raise ProfileError(tuple(reader.issues))
-    return profile
+    return replace(profile, web_search_language=language)
 
 
 def _labels(root: _Table) -> Mapping[str, Mapping[str, str]]:

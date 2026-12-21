@@ -18,7 +18,7 @@ from sdr_core.profile import load_profile
 from . import batches
 from .capacity import Band, excluded
 from .prompt import LANES, instructions
-from .queue import Lane, QueueSummary, ReplyState, choose_lane, fingerprint
+from .queue import Lane, QueueSummary, ReplyState, Snapshot, choose_lane, fingerprint
 from .quota import ObservedQuota, capacity
 from .usage import RunRecord, RunStatus, append, label, reported
 
@@ -148,7 +148,13 @@ def run_once(
             return Outcome("busy")
         if not active.is_file():
             return beat(Outcome("suspended"))
-        if before_pause:
+        config = load_profile(profile) if (profile / "profile.toml").is_file() else None
+        calendar = config.calendar if config else None
+        if calendar and calendar.reply_window and not calendar.in_reply_window(clock()):
+            return beat(Outcome("idle"))
+        if before_pause and (
+            not calendar or not calendar.reply_window or calendar.in_send_window(clock())
+        ):
             before_pause()
             if not active.is_file():
                 return beat(Outcome("suspended"))
@@ -165,12 +171,21 @@ def run_once(
 
         queue = read_queue()
         now = clock()
+        replies_only = False
+        if calendar and calendar.reply_window:
+            if not calendar.in_reply_window(now):
+                return beat(Outcome("idle"))
+            replies_only = not calendar.in_send_window(now)
+            if replies_only:
+                queue = Snapshot(replies=queue.replies)
         band, quota = capacity(directory, now, state.resume_at)
         selected = _select(queue, state.history, now, band, quota)
         lane = selected.lane
         if lane is None:
             return beat(selected)
-        prompt = instructions(load_profile(profile), lane) if perform is None else ""
+        prompt = instructions(config or load_profile(profile), lane) if perform is None else ""
+        if replies_only:
+            prompt += "Only answer pending inbound messages. No reminders, reports or outreach.\n"
         if lane == Lane.OUTREACH and band == Band.PRIORITY:
             prompt += "Only due followUps. Skip first contacts and historical follow-ups.\n"
         if lane == Lane.RESEARCH and quota and perform is None:
@@ -200,6 +215,10 @@ def run_once(
                         timeout = LANES[lane][0]
                         if lane == Lane.RESEARCH and quota:
                             timeout = batches.timeout(quota)
+                        if calendar and calendar.reply_window:
+                            timeout = min(
+                                timeout, calendar.time_left(now, replies=lane == Lane.REPLIES)
+                            )
                         result = runtime.run(prompt, Path(workdir), timeout, None)
                     else:
                         result = perform(selected, Path(workdir))

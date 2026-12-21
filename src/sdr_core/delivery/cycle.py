@@ -217,7 +217,12 @@ class Delivery:
                     labels,
                     follow_evidence(snap, row) if step > 1 else None,
                 )
-                result = runtime.run(brief.prompt(), workdir, LANES[lane][0], None)
+                calendar = self.rules.profile.calendar
+                now = self.clock()
+                if not calendar.in_send_window(now):
+                    return RunResult(0, "BLOCKED: send window closed")
+                timeout = min(LANES[lane][0], calendar.time_left(now, replies=False))
+                result = runtime.run(brief.prompt(), workdir, timeout, None)
                 calls.append(result)
                 if result.returncode or result.blocked:
                     return result

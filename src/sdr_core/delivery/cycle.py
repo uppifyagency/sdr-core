@@ -10,7 +10,7 @@ from sdr_core.adapters.runtime.base import ModelRuntime, RunResult, Usage
 from sdr_core.adapters.scheduler.locked import _try_lock
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command
-from sdr_core.core.model import CommandId, CommandRejected, OutreachStatus, Reply
+from sdr_core.core.model import CommandId, CommandRejected, OutreachStatus, Referral, Reply
 from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.queue import DailyQueue, build_queue
 from sdr_core.core.sequence import OPEN, Reserve, reserve
@@ -23,6 +23,7 @@ from sdr_core.lanes.queue import Lane, has_work
 from . import research
 from .binding import MailBinding
 from .draft import Brief, proposal
+from .evidence import follow_evidence
 from .inbox import read_mail
 from .mail import Receipts, prepared
 from .report import ReportMode, run_report
@@ -127,11 +128,14 @@ class Delivery:
         row = snap.crm.outbox.get(key)
         if not row or row.status != OutreachStatus.READY:
             raise CommandRejected("only a ready draft can be dispatched")
-        lane = Lane.REPLIES if isinstance(row.purpose, Reply) else Lane.OUTREACH
+        lane = Lane.REPLIES if isinstance(row.purpose, (Reply, Referral)) else Lane.OUTREACH
         now = self.clock()
         queue = self._lane_queue(snap, now)
-        if not has_work(queue, lane) or not any(r["preparedId"] == key for r in _rows(queue, lane)):
+        selected = next((r for r in _rows(queue, lane) if r["preparedId"] == key), None)
+        if not has_work(queue, lane) or not selected:
             raise CommandRejected("draft is not in the active queue")
+        if selected.get("firstRecipient") and not follow_evidence(snap, selected):
+            raise CommandRejected("missing original send evidence")
         journal = Receipts(self.store.directory)
         parent = journal.parent(snap.crm, row)
         request = Reserve(key, uuid4().hex, row.content_hash)
@@ -207,7 +211,9 @@ class Delivery:
                 labels = dict(queue.details["labels"]) if step == 1 else {}
                 for dimension, arm in row.get("arms", {}).items():
                     labels[dimension] = {arm["label"]: arm["rule"]}
-                from .evidence import follow_evidence
+                evidence = follow_evidence(snap, row) if step > 1 else None
+                if row.get("firstRecipient") and not evidence:
+                    return RunResult(0, "BLOCKED: missing original send evidence")
 
                 brief = Brief(
                     facts.notes,
@@ -215,7 +221,8 @@ class Delivery:
                     step,
                     step == len(self.rules.profile.sequence.step_days),
                     labels,
-                    follow_evidence(snap, row) if step > 1 else None,
+                    evidence,
+                    new_recipient=bool(row.get("firstRecipient")),
                 )
                 result = runtime.run(brief.prompt(), workdir, LANES[lane][0], None)
                 calls.append(result)

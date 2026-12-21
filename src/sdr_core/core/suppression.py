@@ -19,6 +19,7 @@ from sdr_core.core.model import (
     Outreach,
     OutreachStatus,
     ProspectId,
+    Referral,
     Suppression,
     SuppressionReason,
 )
@@ -75,6 +76,15 @@ def prospects_of(state: CrmState, address: EmailAddress) -> set[ProspectId]:
         prospect.id
         for prospect in state.prospects.values()
         if any(_mailbox(contact.email) == _mailbox(address) for contact in prospect.contacts)
+        or (
+            prospect.second_contact and _mailbox(prospect.second_contact.email) == _mailbox(address)
+        )
+    } | {
+        o.prospect_id
+        for o in state.outbox.values()
+        if isinstance(o.purpose, Referral)
+        and (o.status in (OutreachStatus.SENDING, OutreachStatus.UNKNOWN) or o.receipt)
+        and _mailbox(o.to) == _mailbox(address)
     }
 
 

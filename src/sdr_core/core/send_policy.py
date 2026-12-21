@@ -12,6 +12,7 @@ from sdr_core.core.model import (
     CommandRejected,
     CrmState,
     Outreach,
+    Referral,
     SendingPolicy,
     SequenceStep,
 )
@@ -31,7 +32,7 @@ def step_reservations(crm: CrmState, day: date | None = None) -> list[tuple[Outr
     reservations = [
         (outreach, attempt)
         for outreach in crm.outbox.values()
-        if isinstance(outreach.purpose, SequenceStep)
+        if isinstance(outreach.purpose, (SequenceStep, Referral))
         for attempt in outreach.attempts
         if attempt.outcome != AttemptOutcome.FAILED
     ]

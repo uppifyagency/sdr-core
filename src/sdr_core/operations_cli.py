@@ -13,6 +13,7 @@ from sdr_core.core.store import RevisionConflict, Store, StoreCorrupt
 from sdr_core.lanes.queue import Lane, lane_queue
 
 WRITES = {
+    "set-second-contact": "set_second_contact",
     "experiment": "declare_experiment",
     "park": "park",
     "park-batch": "park_batch",
@@ -23,6 +24,7 @@ WRITES = {
     "close-contact-check": "close_contact_check",
 }
 COMMANDS = {
+    "set-second-contact": "record a public alternate address and source, or clear it",
     "queue": "list work for one CRM snapshot",
     "report": "show today's private report without sending it",
     "metrics": "export anonymous aggregate metrics",

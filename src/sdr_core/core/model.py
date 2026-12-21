@@ -234,6 +234,12 @@ class Dossier:
 
 
 @dataclass(frozen=True)
+class PublicContact:
+    email: EmailAddress
+    source: str
+
+
+@dataclass(frozen=True)
 class Prospect:
     id: ProspectId
     name: str
@@ -247,6 +253,7 @@ class Prospect:
     city: str | None = None
     source_key: SourceKey | None = None
     dossier_reviews: tuple[DossierReview, ...] = field(default=(), metadata={"omit_empty": True})
+    second_contact: PublicContact | None = field(default=None, metadata={"omit_empty": True})
 
     @property
     def current_review(self) -> DossierReview | None:
@@ -287,6 +294,7 @@ class Message:
 class SequenceStep:
     KIND: ClassVar[str] = "step"
     number: int
+    first_recipient: EmailAddress | None = field(default=None, metadata={"omit_empty": True})
 
     def __post_init__(self) -> None:
         if self.number < 1:
@@ -299,7 +307,14 @@ class Reply:
     message_id: MessageId
 
 
-Purpose = SequenceStep | Reply
+@dataclass(frozen=True)
+class Referral:
+    KIND: ClassVar[str] = "referral"
+    message_id: MessageId
+    citation: str
+
+
+Purpose = SequenceStep | Reply | Referral
 
 
 class OutreachStatus(StrEnum):
@@ -452,6 +467,7 @@ class Classification:
     evidence: str
     subjects: tuple[EmailAddress, ...]  # sender for human mail, failed recipients for bounces
     erasure_request: str | None = None  # the matched wording, only on an OPT_OUT
+    referred: tuple[EmailAddress, ...] = field(default=(), metadata={"omit_empty": True})
 
     def __post_init__(self) -> None:
         if self.erasure_request is not None and self.category is not Category.OPT_OUT:

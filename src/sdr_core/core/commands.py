@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
-from sdr_core.core import activity, evidence, inbound, work
+from sdr_core.core import activity, evidence, inbound, recipients, work
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.inbound import IngestMessage
@@ -45,6 +45,7 @@ from sdr_core.core.send_policy import (
 )
 from sdr_core.core.sequence import (
     PauseFollowUps,
+    PrepareReferral,
     PrepareReply,
     PrepareStep,
     RecordOutcome,
@@ -57,6 +58,7 @@ from sdr_core.core.sequence import (
     admit_step,
     content_hash,
     pause_follow_ups,
+    prepare_referral,
     prepare_reply,
     prepare_step,
     record_outcome,
@@ -256,6 +258,8 @@ HANDLERS: Mapping[str, Handler[Any]] = {
         activity.ResolveNonCommercial, activity.resolve_non_commercial
     ),
     "confirm_reply": Handler(activity.ConfirmReply, activity.confirm_reply),
+    "set_second_contact": Handler(recipients.SetSecondContact, recipients.set_second_contact),
+    "prepare_referral": Handler(PrepareReferral, prepare_referral),
     "prepare_reply": Handler(PrepareReply, prepare_reply, admit_reply),
     "resume_history": Handler(ResumeHistory, resume_history),
     "configure_sending": Handler(SendingPolicy, configure_sending),

@@ -30,6 +30,7 @@ from sdr_core.core.model import (
     MessageId,
     Outreach,
     ProspectId,
+    Referral,
     Reply,
     SendingPolicy,
     SequenceStep,
@@ -86,7 +87,7 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
     unconfirmed = {
         o.prospect_id
         for o in crm.outbox.values()
-        if isinstance(o.purpose, Reply) and o.status in OPEN
+        if isinstance(o.purpose, (Reply, Referral)) and o.status in OPEN
     }
     waiting = frozenset(unconfirmed.union(*holds.values()))
     released = dict(owners.replies)
@@ -289,6 +290,7 @@ def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: dat
         not item
         or not (
             item.category in REVIEW
+            or (item.category == Category.AUTO_REPLY and item.referred)
             or closed
             or automatic
             or (refusal and key in index(crm, crm.operations).holds)
@@ -297,7 +299,12 @@ def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: dat
         or key in crm.reviewed
     ):
         raise CommandRejected("only an unresolved review with evidence may be dismissed")
-    if any(o.purpose == Reply(key) and o.status in OPEN for o in crm.outbox.values()):
+    if any(
+        isinstance(o.purpose, (Reply, Referral))
+        and o.purpose.message_id == key
+        and o.status in OPEN
+        for o in crm.outbox.values()
+    ):
         raise CommandRejected("an answer to this message is in flight: reconcile it first")
     crm = replace(crm, reviewed=(*crm.reviewed, key))
     if automatic:

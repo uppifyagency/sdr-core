@@ -403,7 +403,11 @@ def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress
     written, _, below = _split_quote(message.body.lower())
     if _stop_is_limited(text):
         return Category.NEEDS_REVIEW, "a request to stop that has a limit", sender
-    if OPT_OUT.search(text) or ("?" not in written and STOP_WITHOUT_QUESTION.search(text)):
+    if (
+        OPT_OUT.search(text)
+        or re.search(r"^\s*(?:please\s+)?unsubscribe[.!](?:\s|$)", text, re.M)
+        or ("?" not in written and STOP_WITHOUT_QUESTION.search(text))
+    ):
         return Category.OPT_OUT, "explicit request not to be contacted in the current text", sender
     if _is_auto_reply(message, subject, text) and not erasure_request(text):
         return Category.AUTO_REPLY, "automatic reply header or wording; not a person", sender
@@ -440,6 +444,33 @@ def classify(message: IngestMessage) -> Classification:
                 message.id, Category.OPT_OUT, "erasure request", subjects, erasure_request=request
             )
     return Classification(message.id, category, evidence, subjects)
+
+
+def _referred(message: IngestMessage, category: Category) -> tuple[EmailAddress, ...]:
+    if (
+        message.direction != Direction.INBOUND
+        or message.is_delivery_report
+        or message.delivery_status
+        or BOUNCE_SENDER.search(message.sender)
+        or category not in (Category.REPLY, Category.AUTO_REPLY, Category.NON_COMMERCIAL)
+    ):
+        return ()
+    text = current_text(message.body)
+    request = (message.subject + "\n" + text).lower()
+    if (
+        REFUSAL.search(request)
+        or OPT_OUT.search(request)
+        or erasure_request(request)
+        or STOP_WITHOUT_QUESTION.search(request)
+        or _refuses_mail(request)
+    ):
+        return ()
+    addresses = re.findall(
+        r"(?<![\w.+@%-])[a-z0-9_.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+(?![\w@-]|\.\w)", text, re.I
+    )
+    return tuple(
+        sorted({*map(EmailAddress, addresses), *message.to, *message.cc} - {message.sender})
+    )
 
 
 def _linked(
@@ -553,10 +584,20 @@ def ingest_message(
     recorded: Classification | None = None,
 ) -> tuple[CrmState, JsonObject]:
     classification = recorded or classify(payload)
+    if recorded is None and crm.operations:
+        boxes = crm.operations.profile.mailboxes
+        external = set(_referred(payload, classification.category)) - {
+            boxes.owner,
+            boxes.send,
+            *boxes.read_only,
+        }
+        classification = dataclasses.replace(classification, referred=tuple(sorted(external)))
     stored = crm.messages.get(payload.id)
     if stored is not None:
         # The same mailbox message seen again under another command id changes nothing.
         known = crm.classifications.get(payload.id)
+        if known:
+            classification = dataclasses.replace(classification, referred=known.referred)
         confirmed = known is not None and known.evidence.startswith(CONFIRMED)
         if stored.sender != payload.sender or (known != classification and not confirmed):
             raise CommandRejected(f"conflicting message for id {payload.id}")

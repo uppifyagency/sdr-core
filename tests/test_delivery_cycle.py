@@ -313,7 +313,7 @@ def test_cli_manual_steps_and_adapter_only_outcome(tmp_path, capsys, monkeypatch
     assert run("cycle")["status"] == "suspended"
     store = Store(tmp_path)
     demo.seed(store, RULES)
-    assert run("ingest") == {"ingested": 0, "quarantined": 0}
+    assert run("ingest") == {"ingested": 0, "quarantined": 0, "held": []}
     assert main(["activate", "--state-dir", str(tmp_path)]) == 0
     capsys.readouterr()
     pid = next(iter(store.read().crm.prospects))

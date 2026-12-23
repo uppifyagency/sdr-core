@@ -23,6 +23,11 @@ class OwnerIndex:
     # Filled by activity.index: the prospects each open message holds, and everyone held.
     holds: Mapping[MessageId, tuple[ProspectId, ...]] = field(default_factory=dict)
     waiting: frozenset[ProspectId] = frozenset()
+    # Senders of open messages set aside by the reader: their mailbox, and their mail domain
+    # unless it is a shared provider. Nothing goes to either until a person closes them.
+    set_aside: tuple[tuple[str, str | None], ...] = ()
+    # The prospects those messages hold, by contact or website. No answer goes to them either.
+    set_aside_held: frozenset[ProspectId] = frozenset()
 
 
 def _hosts(address: str):

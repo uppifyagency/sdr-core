@@ -29,6 +29,8 @@ COMMANDS = {
     "reserve": "reserve and dispatch one ready draft to FakeMailbox",
     "outcome": "reconcile an existing attempt from local receipts",
     "cycle": "run one active lane with fake mail and a prepared draft",
+    "release": "release one message from quarantine after reading it, with a reason",
+    "close-set-aside": "close the review of a message set aside, after reading it",
 }
 
 
@@ -48,6 +50,15 @@ def add_parsers(commands):
             group.add_argument("--referral", action="store_true")
         if name in ("reserve", "outcome"):
             parser.add_argument("--outreach-id", required=True)
+        if name == "close-set-aside":
+            parser.add_argument("--message-id", required=True)
+            parser.add_argument("--evidence", required=True)
+        if name == "release":
+            parser.add_argument("--mailbox", required=True)
+            parser.add_argument("--folder", required=True)
+            parser.add_argument("--uid-validity", type=int, required=True)
+            parser.add_argument("--uid", type=int, required=True)
+            parser.add_argument("--reason", required=True)
 
 
 def _run(args: argparse.Namespace):
@@ -98,7 +109,21 @@ def _run(args: argparse.Namespace):
         return store.execute(snap.revision, command).result
     if name == "ingest":
         count = delivery.sync()
-        return {"ingested": count, "quarantined": len(Receipts(directory).quarantined())}
+        held = Receipts(directory).quarantined()
+        return {
+            "ingested": count,
+            "quarantined": len(held),
+            # Where each held message is, for `release`. Never its text or sender.
+            "held": [
+                {"mailbox": m, "folder": f, "uidValidity": v, "uid": u, "reason": r}
+                for m, f, v, u, r in held
+            ],
+        }
+    if name == "close-set-aside":
+        return delivery.close_set_aside(args.message_id, args.evidence)
+    if name == "release":
+        place = (args.mailbox, args.folder, args.uid_validity, args.uid)
+        return {"released": delivery.release_hold(*place, args.reason)}
     if name == "reserve":
         return {"status": delivery.dispatch(args.outreach_id)}
     runtime = demo.offline()

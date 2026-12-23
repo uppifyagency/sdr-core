@@ -114,6 +114,28 @@ def admit_edit(crm: CrmState, payload: EditProspect, at: datetime) -> None:
     current = crm.prospects.get(payload.prospect_id)
     if current and (payload.segment, payload.country) != (current.segment, current.country):
         admit_prospect(crm, payload, at)
+    if (
+        crm.operations
+        and current
+        and (payload.contacts, payload.website)
+        != (
+            current.contacts,
+            current.website,
+        )
+    ):
+        # A message set aside holds a prospect by its contacts and website. Changing them
+        # would release it before a person read the message.
+        from sdr_core.core import activity
+        from sdr_core.core.inbound import SET_ASIDE
+
+        if (
+            any(
+                c.evidence == SET_ASIDE and k not in crm.reviewed
+                for k, c in crm.classifications.items()
+            )
+            and payload.prospect_id in activity.index(crm, activity.bound(crm)).set_aside_held
+        ):
+            raise CommandRejected("a message set aside holds this prospect: close it first")
 
 
 def unreached(crm: CrmState, prospect: Prospect) -> set[str]:

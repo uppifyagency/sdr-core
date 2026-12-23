@@ -1,7 +1,7 @@
 """Read each folder from its saved cursor. Quarantine what cannot be saved and keep going."""
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sdr_core.adapters.mail.base import (
     MESSAGE_ID,
@@ -13,14 +13,55 @@ from sdr_core.adapters.mail.base import (
 )
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command
-from sdr_core.core.model import OPEN, CommandId, Direction
+from sdr_core.core.inbound import BOUNCE_SENDER, BOUNCE_SUBJECT, IngestMessage
+from sdr_core.core.model import OPEN, CommandId, Direction, EmailAddress
 from sdr_core.core.store import Store
+from sdr_core.core.suppression import _mailbox
 
 from .binding import MailBinding
 from .copies import SentScan, close_from_copy, same_text
-from .mail import Hold, IncompleteMail, Receipts, copy_id, ingest, thread_id, wire_id
+from .mail import (
+    Hold,
+    IncompleteMail,
+    Receipts,
+    aside_id,
+    copy_id,
+    ingest,
+    thread_id,
+    wire_id,
+)
 
 PAGE = 100
+# An incomplete message that reads the same for this long, while others read, is set aside.
+ASIDE_AFTER = timedelta(hours=1)
+
+
+def _aside_sender(
+    message: Message, folder: str, reason: Hold, ours: frozenset[str]
+) -> EmailAddress | None:
+    """The one sender of an incomplete inbound message. None keeps it in quarantine.
+
+    A Sent copy is evidence of our own send. A possible delivery report names a failed
+    recipient that only a whole reading can stop. A message without one valid sender
+    names nobody to hold, and one from our own mailboxes names only its recipients.
+    """
+    if (
+        folder == "Sent"
+        or reason is not Hold.INCOMPLETE
+        # Past a cut, another sender or a report type may hide: nothing proves who wrote it.
+        or message.incomplete_headers
+        or len(message.sender) != 1
+        or message.delivery_status
+        or message.delivery_report
+        or BOUNCE_SENDER.search(message.sender[0])
+        or any(BOUNCE_SUBJECT.search(s.lower()) for s in (message.subject, *message.extra_subjects))
+    ):
+        return None
+    try:
+        sender = EmailAddress(message.sender[0])
+    except ValueError:
+        return None
+    return None if _mailbox(sender) in ours else sender
 
 
 def _same_but_text(earlier: Mapping, later: Mapping) -> bool:
@@ -62,13 +103,17 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
     The caller may certify freshness only when this returns and the quarantine is empty.
     """
     journal = Receipts(store.directory)
+    ours = mail.ours
     inboxes = [(mailbox, "INBOX") for mailbox in mail.monitored]
     journal.align({(mail.sender, "Sent"), *inboxes}, store.read().ledger)
     retries = journal.quarantined()
     restarted = set()
     count = 0
+    # Proof that a mailbox's reader works: it read some other message whole during this scan.
+    # Each mailbox has its own connection, so one proves nothing about another.
+    read: set[MailboxId] = set()
 
-    def record(message: Message, direction: Direction) -> Hold | None:
+    def record(message: Message, direction: Direction, mailbox: MailboxId) -> Hold | None:
         nonlocal count
         try:
             if direction == Direction.OUTBOUND and message.sender != (mail.sender,):
@@ -100,7 +145,48 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
         except ValueError:
             return Hold.REJECTED
         count += int(not result.replayed)
+        if not message.body_truncated:
+            read.add(mailbox)
         return None
+
+    def works(mailbox: MailboxId, folder: str, validity: int) -> bool:
+        """Without a whole reading in this scan, reread the first messages the CRM holds."""
+        if mailbox in read:
+            return True
+        held = {
+            uid
+            for m, f, v, uid, _ in journal.quarantined()
+            if (m, f, v) == (mailbox, folder, validity)
+        }
+        try:
+            page = _page(mail, mailbox, folder, Cursor(validity, 0), 5)
+        except UidValidityChanged:
+            return False
+        direction = Direction.OUTBOUND if folder == "Sent" else Direction.INBOUND
+        known = store.read().crm.messages
+        for message in page.messages:
+            if message.uid not in held and copy_id(message.message_id) in known:
+                record(message, direction, mailbox)
+        return mailbox in read
+
+    def set_aside(held: tuple, sender: EmailAddress) -> bool:
+        """Save only the sender. The CRM holds its address and company for a person."""
+        nonlocal count
+        mailbox, folder, validity, uid, _ = held
+        key = aside_id(mailbox, folder, validity, uid)
+        if key in store.read().crm.messages:
+            # Set aside before, and found again by a reread from the start: already in the CRM.
+            return True
+        payload = IngestMessage(
+            key, Direction.INBOUND, sender, (), "", journal.first_seen(held, now), set_aside=True
+        )
+        command = Command(CommandId(f"ingest:{key}"), "ingest_message", now, encode(payload))
+        try:
+            result = store.execute(store.read().revision, command)
+        except ValueError:
+            return False
+        count += int(not result.replayed)
+        return True
 
     crm = store.read().crm
     journal.settle(crm)
@@ -123,7 +209,7 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
         while True:
             unsaved = []
             for message in batch.messages:
-                reason = record(message, direction)
+                reason = record(message, direction, mailbox)
                 if folder == "Sent":
                     if evidence is not None:
                         evidence.observe(message, pending, now)
@@ -135,7 +221,7 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
                 if reason:
                     unsaved.append((message.uid, reason))
             # The page is in the ledger, so a crash from here on rereads nothing it needs.
-            journal.advance(mailbox, folder, batch.next_cursor, store.read().ledger, unsaved)
+            journal.advance(mailbox, folder, batch.next_cursor, store.read().ledger, unsaved, now)
             if not batch.has_more:
                 break
             batch = _page(mail, mailbox, folder, batch.next_cursor, PAGE)
@@ -153,10 +239,16 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
         journal.rotate(held)
         page = _page(mail, mailbox, folder, Cursor(validity, uid - 1), 1)
         direction = Direction.OUTBOUND if folder == "Sent" else Direction.INBOUND
-        if (
-            not page.messages
-            or page.messages[0].uid != uid
-            or record(page.messages[0], direction) is None
+        message = page.messages[0] if page.messages and page.messages[0].uid == uid else None
+        reason = record(message, direction, mailbox) if message else None
+        # The stored reason counts too: a copy the CRM refused never leaves by itself.
+        incomplete = reason and held[4] is Hold.INCOMPLETE
+        sender = _aside_sender(message, folder, reason, ours) if incomplete else None
+        if reason is None or (
+            sender
+            and now - journal.first_seen(held, now) >= ASIDE_AFTER
+            and works(mailbox, folder, validity)
+            and set_aside(held, sender)
         ):
             journal.release(held, store.read().ledger)
 

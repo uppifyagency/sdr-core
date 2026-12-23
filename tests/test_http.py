@@ -295,6 +295,7 @@ def test_workspace_change_at_same_port_rejects_browser_write(server):
         "ingest_message",
         "begin_mailbox_sync",
         "record_mailbox_sync",
+        "release_mail_hold",
         "outcome",
     ],
 )

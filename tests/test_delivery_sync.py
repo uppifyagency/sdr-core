@@ -1,13 +1,22 @@
+import json
+import shutil
 from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from test_delivery_cycle import ready, setup
+from test_sequence import EXAMPLE, RULES
 
 from sdr_core.adapters.mail.base import Cursor, MailboxId, MailError
 from sdr_core.adapters.scheduler.locked import _try_lock
+from sdr_core.cli import main
+from sdr_core.core import activity
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command, CommandRejected
-from sdr_core.core.inbound import UNVERIFIED, IngestMessage
+from sdr_core.core.inbound import SET_ASIDE, UNVERIFIED, IngestMessage
+from sdr_core.core.model import EmailAddress
+from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.core.report import report, report_text
 from sdr_core.core.send_policy import SendRejected
 from sdr_core.core.sequence import Reserve
 from sdr_core.core.store import Store
@@ -510,3 +519,377 @@ def test_restore_to_just_before_retry_rereads_repaired_opt_out(tmp_path):
     path.write_bytes(backup)
     assert service.sync() == 1
     assert service.store.read().crm.suppressions
+
+
+PAT = "pat@glass-bay.example"
+
+
+def add_prospect(service, name, email, **fields):
+    snap = service.store.read()
+    payload = {"name": name, "contacts": [{"email": email}]} | fields
+    result = service.store.execute(
+        snap.revision,
+        Command("add-" + name.lower().replace(" ", "-"), "add_prospect", demo.NOW, payload),
+    )
+    return result.result["prospectId"]
+
+
+def later(service, minutes):
+    service.clock = lambda: demo.NOW + timedelta(minutes=minutes)
+
+
+def test_a_stop_in_a_message_set_aside_is_never_bypassed(tmp_path):
+    """After an hour the scan goes on without the message, and nothing reaches its sender."""
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "other")
+    deliver(service, box, "stop", sender=(PAT,), date=None, body="Stop emailing us.")
+    assert service.sync() == 1
+    assert held(tmp_path) == [("INBOX", 2, Hold.INCOMPLETE)]
+
+    # Within the hour it waits in quarantine like before, and every send waits with it.
+    later(service, 59)
+    assert service.sync() == 0
+    assert held(tmp_path) == [("INBOX", 2, Hold.INCOMPLETE)]
+    with pytest.raises(CommandRejected, match="quarantine"):
+        service.dispatch("first")
+
+    # Past the hour, with the other message read again, it enters with its sender only.
+    later(service, 61)
+    assert service.sync() == 1
+    snap = service.store.read()
+    assert not held(tmp_path) and snap.crm.mailbox_synced_at == demo.NOW + timedelta(minutes=61)
+    (key,) = [k for k, c in snap.crm.classifications.items() if c.evidence == SET_ASIDE]
+    message = snap.crm.messages[key]
+    assert (message.sender, message.subject, message.to, message.thread_id) == (PAT, "", (), None)
+    assert snap.ledger[f"ingest:{key}"].command.payload["body"] == ""
+    # Nothing confirms the stop, and nothing goes to the sender or the company either.
+    assert not snap.crm.suppressions
+    assert snap.crm.outbox["first"].status == "stopped"
+    with pytest.raises(CommandRejected, match="ready draft"):
+        service.dispatch("first")
+    owners = activity.index(snap.crm, RULES)
+    pid = snap.crm.outbox["first"].prospect_id
+    assert pid in owners.waiting
+    # A held prospect gets nothing, not even an answer at another address.
+    for address in (PAT, "pat+news@glass-bay.example", "lee@glass-bay.example", BUYER):
+        with pytest.raises(CommandRejected, match="set aside"):
+            activity.check_recipient(snap.crm, owners, pid, EmailAddress(address))
+    elsewhere = add_prospect(service, "Harbor View", BUYER)
+    owners = activity.index(service.store.read().crm, RULES)
+    activity.check_recipient(service.store.read().crm, owners, elsewhere, EmailAddress(BUYER))
+    snap = service.store.read()
+    assert not box.sent
+    data = report(snap.crm, RULES.profile, service.clock())
+    assert data["setAside"] == 1
+    assert "Mail set aside unread: 1." in report_text(data, fresh=True)
+
+    # Only a person closes it: the model can neither dismiss nor confirm it.
+    for kind, payload in (
+        ("resolve_non_commercial", {"messageId": key, "evidence": "Looks unrelated."}),
+        ("confirm_reply", {"messageId": key, "evidence": "Looks like a reply."}),
+    ):
+        with pytest.raises(CommandRejected):
+            service.store.execute(snap.revision, Command(kind, kind, demo.NOW, payload))
+    forged = {"messageId": key, "evidence": "Read."}
+    with pytest.raises(CommandRejected, match="administrator"):
+        Command.parse_untrusted(
+            {
+                "commandId": "c",
+                "type": "close_set_aside",
+                "at": demo.NOW.isoformat(),
+                "payload": forged,
+            }
+        )
+    # Read in the mailbox, the stop is recorded first.
+    payload = {"address": PAT, "reason": "opt_out", "evidence": "Read: stop."}
+    service.store.execute(snap.revision, Command("stop", "suppress_recipient", demo.NOW, payload))
+    with pytest.raises(CommandRejected):
+        service.close_set_aside(key, " ")
+    service.close_set_aside(key, "Read in the mailbox: a stop, recorded.")
+    crm = service.store.read().crm
+    owners = activity.index(crm, RULES)
+    assert not owners.set_aside
+    with pytest.raises(CommandRejected, match="suppressed"):
+        activity.check_recipient(crm, owners, pid, EmailAddress(PAT))
+    activity.check_recipient(crm, owners, pid, EmailAddress("lee@glass-bay.example"))
+    assert "setAside" not in report(crm, RULES.profile, service.clock())
+
+
+def test_a_message_set_aside_from_a_shared_provider_holds_only_its_mailbox(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "other")
+    deliver(service, box, "stop", sender=(PAT,), date=None)
+    service.sync()
+    later(service, 61)
+    service.sync()
+    shared = tmp_path / "shared-profile"
+    shutil.copytree(EXAMPLE, shared)
+    toml = shared / "profile.toml"
+    toml.write_text(
+        toml.read_text().replace("[caps]\n", '[caps]\nshared_domains = ["glass-bay.example"]\n')
+    )
+    rules = OperationsProfile.load(shared)
+    assert rules.profile.caps.shared_domains == ("glass-bay.example",)
+    lee = add_prospect(service, "Lee", "lee@glass-bay.example")
+    crm = service.store.read().crm
+    owners = activity.index(crm, rules)
+    pid = crm.outbox["first"].prospect_id
+    with pytest.raises(CommandRejected, match="set aside"):
+        activity.check_recipient(crm, owners, pid, EmailAddress(PAT))
+    assert lee not in owners.waiting
+    activity.check_recipient(crm, owners, lee, EmailAddress("lee@glass-bay.example"))
+
+
+def test_without_proof_that_the_reader_works_an_incomplete_message_stays_held(tmp_path):
+    """When every message comes back incomplete, the reader is at fault, not the message."""
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "stop", sender=(PAT,), date=None)
+    service.sync()
+    later(service, 180)
+    assert service.sync() == 0
+    assert held(tmp_path) == [("INBOX", 1, Hold.INCOMPLETE)]
+    assert service.store.read().crm.mailbox_synced_at is None
+
+
+def test_a_whole_reading_in_another_mailbox_proves_nothing(tmp_path):
+    """Each mailbox has its own reader: a healthy one says nothing about the other."""
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    shared = MailboxId("info@corvino-labs.example")
+    box.deliver(shared, "INBOX", message_id="<stop@glass-bay.example>", sender=(PAT,))
+    box.deliver(shared, "INBOX", message_id="<two@glass-bay.example>", sender=(PAT,))
+    deliver(service, box, "other")
+    service.sync()
+    later(service, 61)
+    deliver(service, box, "later")
+    service.sync()
+    assert len(Receipts(tmp_path).quarantined()) == 2
+    crm = service.store.read().crm
+    assert crm.mailbox_synced_at is None
+    assert not any(c.evidence == SET_ASIDE for c in crm.classifications.values())
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"sender": (PAT, BUYER)}, id="two-senders"),
+        pytest.param({"sender": ()}, id="no-sender"),
+        pytest.param({"sender": ("not an address",)}, id="unreadable-sender"),
+        pytest.param({"sender": ("mailer-daemon@mx.example",)}, id="bounce-sender"),
+        pytest.param({"subject": "Undeliverable: proposal"}, id="bounce-subject"),
+        pytest.param({"delivery_status": ((PAT, "5.1.1"),)}, id="report"),
+        pytest.param({"delivery_report": True}, id="unparsed-report"),
+        pytest.param({"incomplete_headers": True}, id="cut-headers"),
+        # Our own mail names only its recipients, who may hold a conversation with the owner.
+        pytest.param({"sender": ("marta+notes@corvino-labs.example",)}, id="owner"),
+    ],
+)
+def test_a_message_naming_nobody_to_hold_stays_held_until_a_person_releases_it(tmp_path, fields):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "other")
+    names = ("delivery_status", "delivery_report", "incomplete_headers")
+    report = {k: fields.pop(k) for k in names if k in fields}
+    deliver(service, box, "odd", date=None, **fields)
+    messages = inbox_of(service, box).messages
+    messages[1] = replace(messages[1], **report)
+    service.sync()
+    later(service, 180)
+    assert service.sync() == 0
+    ((mailbox, folder, validity, uid, _),) = Receipts(tmp_path).quarantined()
+    assert service.store.read().crm.mailbox_synced_at is None
+
+    for wrong in ((uid + 1, "Read it."), (uid, " ")):
+        with pytest.raises(CommandRejected):
+            service.release_hold(mailbox, folder, validity, wrong[0], wrong[1])
+    assert Receipts(tmp_path).quarantined()
+    assert service.release_hold(mailbox, folder, validity, uid, "Read it: a printer notice.")
+    (entry,) = [
+        e for e in service.store.read().ledger.values() if e.command.type == "release_mail_hold"
+    ]
+    assert entry.command.payload["reason"] == "Read it: a printer notice."
+    assert not held(tmp_path)
+    service.sync()
+    assert service.store.read().crm.mailbox_synced_at == demo.NOW + timedelta(minutes=180)
+
+
+def test_a_sent_copy_that_stays_incomplete_is_never_set_aside(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "other")
+    box.deliver(
+        service.mail.sender,
+        "Sent",
+        message_id="<copy@corvino.example>",
+        sender=(service.mail.sender,),
+        to=(PAT,),
+        date=None,
+        body="Hello",
+    )
+    service.sync()
+    later(service, 180)
+    service.sync()
+    assert held(tmp_path) == [("Sent", 1, Hold.INCOMPLETE)]
+
+
+def test_the_cli_releases_one_held_message_only_with_its_place_and_a_reason(tmp_path, capsys):
+    args = ["--data-dir", str(tmp_path), "--profile", str(EXAMPLE)]
+    assert main(["configure", *args]) == 0
+    sender = RULES.profile.mailboxes.send
+    journal = Receipts(tmp_path)
+    journal.advance(
+        sender, "INBOX", Cursor(7, 3), Store(tmp_path).read().ledger, [(3, Hold.INCOMPLETE)]
+    )
+    place = ["--mailbox", sender, "--folder", "INBOX", "--uid-validity", "7"]
+    capsys.readouterr()
+    assert main(["release", *args, *place, "--uid", "2", "--reason", "Read it."]) == 2
+    assert "CommandRejected" in capsys.readouterr().err
+    assert main(["release", *args, *place, "--uid", "3", "--reason", "Read it."]) == 0
+    assert json.loads(capsys.readouterr().out) == {"released": True}
+    assert not journal.quarantined()
+
+
+def test_a_copy_the_crm_refused_never_leaves_by_itself_even_when_it_reads_incomplete(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "same", sender=(PAT,))
+    deliver(service, box, "other")
+    service.sync()
+    Receipts(tmp_path).restart(service.mail.sender, "INBOX")
+    messages = inbox_of(service, box).messages
+    messages[0] = replace(messages[0], body="Please stop writing to us.")
+    service.sync()
+    assert held(tmp_path) == [("INBOX", 1, Hold.REJECTED)]
+    messages[0] = replace(messages[0], date=None)
+    later(service, 180)
+    service.sync()
+    assert held(tmp_path) == [("INBOX", 1, Hold.REJECTED)]
+    assert service.store.read().crm.mailbox_synced_at is None
+
+
+def test_a_message_set_aside_and_found_again_from_the_start_leaves_again(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "other")
+    deliver(service, box, "stop", sender=(PAT,), date=None)
+    service.sync()
+    later(service, 61)
+    service.sync()
+    assert not held(tmp_path)
+    Receipts(tmp_path).restart(service.mail.sender, "INBOX")
+    later(service, 70)
+    service.sync()
+    assert held(tmp_path) == [("INBOX", 2, Hold.INCOMPLETE)]
+    later(service, 140)
+    service.sync()
+    assert not held(tmp_path)
+    crm = service.store.read().crm
+    assert crm.mailbox_synced_at == demo.NOW + timedelta(minutes=140)
+    assert sum(c.evidence == SET_ASIDE for c in crm.classifications.values()) == 1
+
+
+def test_a_message_id_on_the_wire_cannot_pass_for_a_message_set_aside(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    validity = inbox_of(service, box).uid_validity
+    forged = f"set-aside {service.mail.sender} INBOX {validity} 2"
+    deliver(service, box, "other", message_id=forged)
+    deliver(service, box, "stop", sender=(PAT,), date=None, body="Stop emailing us.")
+    service.sync()
+    later(service, 61)
+    service.sync()
+    crm = service.store.read().crm
+    (key,) = [k for k, c in crm.classifications.items() if c.evidence == SET_ASIDE]
+    assert crm.messages[key].sender == PAT and copy_id(forged) != key
+    with pytest.raises(CommandRejected, match="set aside"):
+        owners = activity.index(crm, RULES)
+        activity.check_recipient(crm, owners, crm.outbox["first"].prospect_id, EmailAddress(PAT))
+
+
+def test_a_reader_that_now_cuts_the_text_proves_nothing(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "other")
+    deliver(service, box, "stop", sender=(PAT,), date=None)
+    service.sync()
+    messages = inbox_of(service, box).messages
+    messages[0] = replace(messages[0], body_truncated=True)
+    later(service, 180)
+    service.sync()
+    assert held(tmp_path) == [("INBOX", 2, Hold.INCOMPLETE)]
+
+
+def test_a_hold_released_again_at_the_same_place_keeps_the_first_reason(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "odd", sender=(PAT, BUYER))
+    service.sync()
+    ((mailbox, folder, validity, uid, _),) = Receipts(tmp_path).quarantined()
+    service.release_hold(mailbox, folder, validity, uid, "Read it: a printer notice.")
+    Receipts(tmp_path).restart(mailbox, folder)
+    service.sync()
+    assert held(tmp_path) == [("INBOX", uid, Hold.INCOMPLETE)]
+    validity = Receipts(tmp_path).quarantined()[0][2]
+    assert service.release_hold(mailbox, folder, validity, uid, "Read again.")
+    assert not held(tmp_path)
+
+
+def test_a_prospect_held_by_its_website_gets_nothing_at_any_address(tmp_path):
+    """A reply checks the recipient address. The hold of the prospect must stop it too."""
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    group = add_prospect(
+        service, "Group", "desk@hq-group.example", website="https://glass-bay.example"
+    )
+    deliver(service, box, "other")
+    deliver(service, box, "stop", sender=(PAT,), date=None)
+    service.sync()
+    later(service, 61)
+    service.sync()
+    crm = service.store.read().crm
+    owners = activity.index(crm, RULES)
+    assert group in owners.waiting and group in owners.set_aside_held
+    with pytest.raises(CommandRejected, match="set aside"):
+        activity.check_recipient(crm, owners, group, EmailAddress("desk@hq-group.example"))
+
+
+def test_a_prospect_held_by_a_message_set_aside_cannot_be_edited_free(tmp_path):
+    """Its contacts and website say who is held. Changing them would end the hold."""
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    group = add_prospect(service, "Group", "desk@hq-group.example", website="glass-bay.example")
+    deliver(service, box, "other")
+    deliver(service, box, "stop", sender=(PAT,), date=None)
+    service.sync()
+    later(service, 61)
+    service.sync()
+    edit = {
+        "prospectId": group,
+        "name": "Group",
+        "contacts": [{"email": "desk@hq-group.example"}],
+        "website": "hq-group.example",
+    }
+    command = Command.parse_untrusted(
+        {"commandId": "edit", "type": "edit_prospect", "at": demo.NOW.isoformat(), "payload": edit}
+    )
+    with pytest.raises(CommandRejected, match="set aside"):
+        service.store.execute(service.store.read().revision, command)
+    # The name alone may change.
+    renamed = {**edit, "website": "glass-bay.example", "name": "Group Ltd"}
+    service.store.execute(
+        service.store.read().revision, Command("rename", "edit_prospect", demo.NOW, renamed)
+    )
+
+
+def test_a_hold_in_a_tagged_mailbox_can_be_released(tmp_path):
+    ready(tmp_path)
+    service, _ = setup(tmp_path)
+    mailbox = "sales+sdr@corvino.example"
+    Receipts(tmp_path).advance(
+        mailbox, "INBOX", Cursor(7, 3), service.store.read().ledger, [(3, Hold.INCOMPLETE)]
+    )
+    assert service.release_hold(mailbox, "INBOX", 7, 3, "Read it.")
+    assert not Receipts(tmp_path).quarantined()

@@ -62,6 +62,8 @@ Use the installation's data directory and profile. For `park`, `park-batch`, `up
 `resolve-non-commercial`, `confirm-reply`, `experiment` and `record-report`, pass
 `--command-id` and a JSON
 object in `--payload`. Reuse the same id only when retrying the same action.
+`release` and `close-set-aside` belong to the operator, who reads the held mail first:
+never run them.
 
 1. **Read the queue** with the command for your lane below. Check `sendableNow` before sending.
 2. **Replies** (`replies`) and deal reminders (`deals.reminders`) first, with the

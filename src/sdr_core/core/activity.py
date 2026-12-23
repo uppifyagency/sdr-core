@@ -84,7 +84,20 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
         humans,
         mailbox_providers=frozenset(rules.profile.caps.shared_domains),
     )
-    holds = _holds(crm, rules)
+    holds = dict(_holds(crm, rules))
+    aside = _set_aside(crm, rules)
+    aside_held: set[ProspectId] = set()
+    for key, (mailbox, domain) in aside.items():
+        pids = {
+            prospect.id
+            for prospect in crm.prospects.values()
+            if any(_reaches(c.email, mailbox, domain) for c in prospect.contacts)
+            or (domain and _related_host(owner._site_host(prospect), domain))
+        }
+        pids |= set(crm.messages[key].prospect_ids)
+        aside_held |= pids
+        if pids := pids | set(holds.get(key, ())):
+            holds[key] = tuple(sorted(pids))
     unconfirmed = {
         o.prospect_id
         for o in crm.outbox.values()
@@ -104,7 +117,40 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
         ):
             key = ("prospect", pid)
             released[key] = max(deal.at, released.get(key, deal.at))
-    return replace(owners, replies=released, holds=holds, waiting=waiting)
+    return replace(
+        owners,
+        replies=released,
+        holds=holds,
+        waiting=waiting,
+        set_aside=tuple(sorted(aside.values(), key=str)),
+        set_aside_held=frozenset(aside_held),
+    )
+
+
+def _set_aside(crm: CrmState, rules: OperationsProfile) -> dict[MessageId, tuple[str, str | None]]:
+    """Open messages the reader set aside, with the mailbox and company domain they hold."""
+    shared = frozenset(rules.profile.caps.shared_domains)
+    found = {}
+    for msg in crm.messages.values():
+        item = crm.classifications.get(msg.id)
+        if not item or item.evidence != inbound.SET_ASIDE or msg.id in crm.reviewed:
+            continue
+        domain = msg.sender.rpartition("@")[2].lower()
+        company = None if not shared.isdisjoint(owner._hosts(msg.sender)) else domain
+        found[msg.id] = (suppression._mailbox(msg.sender), company)
+    return found
+
+
+def _related_host(host: str | None, domain: str) -> bool:
+    return bool(host) and (
+        host == domain or host.endswith("." + domain) or domain.endswith("." + host)
+    )
+
+
+def _reaches(address: str, mailbox: str, domain: str | None) -> bool:
+    return suppression._mailbox(address) == mailbox or (
+        domain is not None and _related_host(address.rpartition("@")[2].lower(), domain)
+    )
 
 
 def closed_referral(crm: CrmState, msg: Message) -> bool:
@@ -391,6 +437,7 @@ def resolve_non_commercial(crm: CrmState, payload: ResolveNonCommercial, at: dat
         )
         or not payload.evidence.strip()
         or key in crm.reviewed
+        or item.evidence == inbound.SET_ASIDE
     ):
         raise CommandRejected("only an unresolved review with evidence may be dismissed")
     if any(
@@ -479,6 +526,7 @@ def confirm_reply(
         or msg.sender in {boxes.owner, boxes.send, *boxes.read_only}
         or not payload.evidence.strip()
         or key in crm.reviewed
+        or item.evidence == inbound.SET_ASIDE
     ):
         raise CommandRejected("only an unresolved message with evidence may be confirmed")
     pid = payload.prospect_id or (msg.prospect_ids[0] if len(msg.prospect_ids) == 1 else None)
@@ -512,6 +560,12 @@ def check_recipient(
         raise CommandRejected(f"{to} is suppressed ({reason})", "suppressed")
     if owner.owner_holds(owners, pid, to):
         raise CommandRejected("owner holds this conversation", "owner")
+    if pid in owners.set_aside_held or any(
+        _reaches(to, mailbox, domain) for mailbox, domain in owners.set_aside
+    ):
+        raise CommandRejected(
+            "a message set aside by the mail reader holds this sender", "set_aside"
+        )
 
 
 def check_target(
@@ -682,3 +736,24 @@ def after_receipt(crm: CrmState, item: Outreach) -> CrmState:
         return crm
     changed = deal.sent(item.receipt.accepted_at, calendar)
     return replace(crm, deals={**crm.deals, item.prospect_id: changed})
+
+
+@dataclass(frozen=True)
+class CloseSetAside:
+    message_id: MessageId
+    evidence: str
+
+
+def close_set_aside(crm: CrmState, payload: CloseSetAside, at: datetime):
+    """A person read a message set aside in the mailbox. Only the local host sends this:
+    the review holds a whole company, so the model can neither dismiss nor confirm it."""
+    key = payload.message_id
+    item = crm.classifications.get(key)
+    if (
+        not item
+        or item.evidence != inbound.SET_ASIDE
+        or key in crm.reviewed
+        or not payload.evidence.strip()
+    ):
+        raise CommandRejected("only an open message set aside may be closed, with evidence")
+    return replace(crm, reviewed=(*crm.reviewed, key)), {"closed": key}

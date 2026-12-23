@@ -41,9 +41,11 @@ from sdr_core.core.research import RecordDossier
 from sdr_core.core.send_policy import (
     MailboxScan,
     MailboxSync,
+    ReleaseMailHold,
     begin_mailbox_sync,
     configure_sending,
     record_mailbox_sync,
+    release_mail_hold,
 )
 from sdr_core.core.sequence import (
     CloseSequence,
@@ -105,6 +107,8 @@ class Command:
             "resume_history",
             "begin_mailbox_sync",
             "record_mailbox_sync",
+            "release_mail_hold",
+            "close_set_aside",
             "ingest_message",
             "outcome",
         ):
@@ -311,6 +315,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
         activity.ResolveNonCommercial, activity.resolve_non_commercial
     ),
     "confirm_reply": Handler(activity.ConfirmReply, activity.confirm_reply),
+    "close_set_aside": Handler(activity.CloseSetAside, activity.close_set_aside),
     "set_second_contact": Handler(recipients.SetSecondContact, recipients.set_second_contact),
     "prepare_referral": Handler(PrepareReferral, prepare_referral),
     "prepare_reply": Handler(PrepareReply, prepare_reply, admit_reply),
@@ -318,6 +323,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "configure_sending": Handler(SendingPolicy, configure_sending),
     "begin_mailbox_sync": Handler(MailboxScan, begin_mailbox_sync),
     "record_mailbox_sync": Handler(MailboxSync, record_mailbox_sync),
+    "release_mail_hold": Handler(ReleaseMailHold, release_mail_hold),
     "prepare_step": Handler(PrepareStep, prepare_step, admit_step),
     "reserve": Handler(Reserve, reserve, admit_reserve),
     "outcome": Handler(RecordOutcome, record_outcome, admit_outcome),

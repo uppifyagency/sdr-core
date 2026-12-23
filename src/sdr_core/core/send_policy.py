@@ -178,3 +178,28 @@ def record_mailbox_sync(
     return dataclasses.replace(crm, mailbox_synced_at=synced), {
         "mailboxSyncedAt": synced.isoformat()
     }
+
+
+@dataclass(frozen=True)
+class ReleaseMailHold:
+    """A person read a held message in the mailbox. The scan goes on without it."""
+
+    mailbox: str
+    folder: str
+    uid_validity: int
+    uid: int
+    reason: str
+
+
+def release_mail_hold(
+    crm: CrmState, payload: ReleaseMailHold, at: datetime
+) -> tuple[CrmState, JsonObject]:
+    """The ledger keeps who decided and why. The CRM learns nothing from the message."""
+    if (
+        not payload.reason.strip()
+        or not payload.folder
+        or payload.uid_validity <= 0
+        or payload.uid <= 0
+    ):
+        raise CommandRejected("a held message is released only by its place, with a reason")
+    return crm, {"released": True}

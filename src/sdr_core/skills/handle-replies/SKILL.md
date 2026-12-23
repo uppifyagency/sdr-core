@@ -41,8 +41,9 @@ with `sdr update-deal`. If you are unsure, pass the message to
 {{profile.owner.name}} without answering.
 
 When the CRM has no text for a message and asks to open it in the mailbox, nobody has
-read it yet. Pass it to {{profile.owner.name}}. Never dismiss or confirm it from its
-subject or sender.
+read it yet. This includes a message the reader set aside and an automatic reply
+without text, which a person may have sent. Pass it to {{profile.owner.name}}. Never
+dismiss or confirm it from its subject or sender.
 
 Waiting, reminders, colleagues and people who change their mind are in
 [the deal guide](references/deal.md).

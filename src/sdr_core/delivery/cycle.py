@@ -1,5 +1,7 @@
 """One trusted host controls the queue, clock, reservation and transport."""
 
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -95,6 +97,46 @@ class Delivery:
                 )
                 self.store.execute(snap.revision, done)
             return count
+
+    def release_hold(self, mailbox: str, folder: str, validity: int, uid: int, reason: str) -> bool:
+        """A person read a held message in the mailbox. Record why, then stop retrying it.
+
+        Nothing of the message enters the CRM, so a stop in it holds nobody: record it with
+        the suppression commands before the release. The next complete scan restores freshness.
+        """
+        with (self.store.directory / "sync.lock").open("a+b") as lock:
+            if not _try_lock(lock):
+                raise CommandRejected("mailbox sync already running")
+            journal = Receipts(self.store.directory)
+            held = next(
+                (h for h in journal.quarantined() if h[:4] == (mailbox, folder, validity, uid)),
+                None,
+            )
+            if held is None:
+                raise CommandRejected("no such message in quarantine")
+            payload = {
+                "mailbox": mailbox,
+                "folder": folder,
+                "uidValidity": validity,
+                "uid": uid,
+                "reason": reason,
+            }
+            place = json.dumps([mailbox, folder, validity, uid])
+            key = CommandId("release-hold:" + hashlib.sha256(place.encode()).hexdigest())
+            snap = self.checked()
+            if key not in snap.ledger:
+                # A hold found again at the same place keeps the first recorded reason.
+                command = Command(key, "release_mail_hold", self.clock(), payload)
+                self.store.execute(snap.revision, command)
+            journal.release(held, self.store.read().ledger)
+            return True
+
+    def close_set_aside(self, message_id: str, evidence: str) -> dict:
+        """A person read a message set aside in the mailbox. Record a stop in it first."""
+        snap = self.checked()
+        payload = {"messageId": message_id, "evidence": evidence}
+        command = Command(uid(), "close_set_aside", self.clock(), payload)
+        return self.store.execute(snap.revision, command).result
 
     def reconcile(self, key: str) -> str:
         # Acceptance remains a fact even after a profile change.

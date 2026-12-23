@@ -331,6 +331,16 @@ class Receipts:
             ).fetchone()
         return datetime.fromisoformat(row[0])
 
+    def held_since(self) -> tuple[datetime | None, ...]:
+        """When each hold was first seen. None for a hold from an older journal."""
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute(
+                "SELECT h.since FROM quarantine q LEFT JOIN held_since h ON "
+                "h.mailbox=q.mailbox AND h.folder=q.folder AND h.validity=q.validity "
+                "AND h.uid=q.uid"
+            ).fetchall()
+        return tuple(datetime.fromisoformat(r[0]) if r[0] else None for r in rows)
+
     def quarantined(self) -> tuple[Held, ...]:
         with closing(sqlite3.connect(self.path)) as db:
             rows = db.execute("SELECT * FROM quarantine ORDER BY rowid").fetchall()

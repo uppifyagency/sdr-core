@@ -88,6 +88,80 @@ journal prevents a second submission even after a crash. If the provider
 does not file a Sent copy, or the window ends, investigate manually. Never
 delete an attempt to retry.
 
+## Stop alerts
+
+A host that runs `Delivery.cycle` on a schedule can warn a person when the agent
+stops. Add `[alerts]` to `profile.toml` and adopt the updated rules:
+
+```toml
+[alerts]
+channel = "mail"              # or "file"
+to = "ops@corvino-labs.example"  # mail only
+```
+
+The `mail` channel sends from the adopted send mailbox to `to`, and sends nothing
+while the mail binding names another one. The `file` channel appends
+one JSON line per message to `alerts.jsonl` in the data directory and sends nothing.
+Without `[alerts]` the host records nothing. The channel and the recipient live in
+the profile only, and the host uses them once adopted: an edit nobody adopted
+changes nothing. The recipient cannot be the send mailbox or a read-only one, whose
+reader would take the alert for inbound mail.
+
+After every run the host judges its outcome. Inside the working hours (the reply
+window when the profile has one, every day, since replies run every day; otherwise
+the send window on workdays) these are stops. As a fault of their lane: `blocked`,
+`failed` for a timeout, an input that cannot be encoded or another reason of one run,
+and an error raised while the lane's work runs. As a fault everywhere: `failed` for a
+sign-in, network or configuration fault, an error the cycle raises outside a lane's
+work, a suspension that follows a failed sign-in, and mail
+the scans could not read, that is a message held in quarantine for longer than the
+hour the reader takes to set it aside or, with nothing held, no complete scan for two
+hours. A message that will be set aside is announced on its own, not as a stop.
+
+A `blocked` run whose host answer only says that nothing is permitted now, that a
+person must act first or that the send window is closed is healthy for its lane. A
+model answer with the same words is still a stop, and so is a research run that had
+work and lost it, for example to an answer that cannot be read. A stop stays open
+while any of its faults does. A lane's fault ends when that lane runs well:
+`completed`, or one of those host answers. A fault everywhere ends with any run that
+gets past the scan, `stalled` and `running` included, but those two end no lane's
+fault. `idle` and `reserved`, which run no lane, end every fault. A lane's fault
+whose work goes away, for example a reply answered by hand, stays open until one of
+those runs. Time outside the working hours, a suspension a person chose, a usage
+pause and a usage limit only stop the count: an open stop stays open. A `busy` run
+belongs to another run and is not judged. A run whose alerts a slower run is still
+sending waits up to a minute for it.
+
+Only time between two runs of the same local day, with the stop open, counts. After
+one hour of it the host sends one alert with the time the stop began, its minutes
+and its reason codes. When the agent runs again it sends a short notice, and says so
+if the alert was not confirmed delivered. A stop that alternates reasons sends one
+alert.
+
+Each message set aside by the mail reader (see below) is announced once with its
+CRM message ID, by the next judged run. When more than ten messages wait on a
+failing channel the oldest are dropped, counted in `dropped` in `alert.json`, and a
+dropped set-aside notice is not sent again. Close it with `close-set-aside`. One closed
+and set aside again is announced again.
+
+The texts carry outcome codes, times and CRM message IDs only: no mail text,
+sender or prospect data. Each message has a code, such as `AL20270201110000B3`, in
+its subject and Message-ID: the time, the kind and a serial number. The host saves
+each try in `alert.json` before sending. When a try has no answer, the next run looks for the code in Sent and sends again
+only if Sent was read and the copy is still missing five minutes after the try.
+An unreadable Sent folder never leads to a second copy. A provider that files no
+Sent copy cannot tell a lost answer from a refused send, so the alert may then
+arrive twice: a second copy is better than none. A channel fault, or a fault
+of the alerts themselves, goes into `alert.json` and never stops the cycle.
+
+Alerts go out while the agent is suspended, so a stop after a failed sign-in is
+heard. Messages go out in order: one the channel keeps failing on, for example
+because Sent holds a copy with cut headers, holds the later ones until it is fixed,
+and `lastError` in `alert.json` says why. A run whose watch waits more than a minute
+for a slower one is not judged, and leaves no trace.
+
+The host can only alert from a cycle that runs. Watch the scheduler separately.
+
 ## Mailbox scans and quarantine
 
 A scan reads each folder from its saved cursor, one page at a time. The cursor

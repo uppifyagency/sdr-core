@@ -22,13 +22,14 @@ from sdr_core.lanes.cycle import Outcome, run_once
 from sdr_core.lanes.prompt import LANES
 from sdr_core.lanes.queue import Lane, has_work
 
-from . import research
+from . import alert, research
 from .binding import MailBinding
 from .draft import Brief, proposal
 from .evidence import follow_evidence
 from .inbox import read_mail
 from .mail import Receipts, prepared
 from .report import ReportMode, run_report
+from .waiting import NOTHING_PERMITTED, OPERATOR_REVIEW, WINDOW_CLOSED, is_waiting
 
 
 def uid() -> CommandId:
@@ -218,10 +219,15 @@ class Delivery:
             return research.with_sources(self.store, snap, now, queue)
 
         calls: list[RunResult] = []
+        answers: list[RunResult] = []
+        inside: list[Outcome] = []  # The lane whose work is running, while it runs.
 
         def metered(selected: Outcome, workdir: Path) -> RunResult:
             # A run that never reached the model spent nothing. That is known, not missing.
+            inside.append(selected)
             result = perform(selected, workdir)
+            inside.pop()
+            answers.append(result)
             spent = calls[-1] if calls else RunResult(0, usage=Usage(0, 0, 0))
             return replace(result, usage=spent.usage, model=spent.model, effort=spent.effort)
 
@@ -236,7 +242,7 @@ class Delivery:
                 # The last due follow-up may have disappeared since selection.
                 rows = queue.details["followUps"]
             if not rows or not has_work(queue, lane):
-                return RunResult(0, "BLOCKED: no permitted action")
+                return NOTHING_PERMITTED
             row = rows[0]
             if lane == Lane.REPLIES:
                 # An answer that still waits for an operator must not stop a ready one.
@@ -244,7 +250,7 @@ class Delivery:
             key = row["preparedId"]
             if not key:
                 if lane != Lane.OUTREACH:
-                    return RunResult(0, "BLOCKED: operator review required")
+                    return OPERATOR_REVIEW
                 prospect = snap.crm.prospects[row["prospectId"]]
                 if not prospect.dossier or not prospect.dossier.research.notes:
                     return RunResult(0, "BLOCKED: missing research")
@@ -269,7 +275,7 @@ class Delivery:
                 calendar = self.rules.profile.calendar
                 now = self.clock()
                 if not calendar.in_send_window(now):
-                    return RunResult(0, "BLOCKED: send window closed")
+                    return WINDOW_CLOSED
                 timeout = min(LANES[lane][0], calendar.time_left(now, replies=False))
                 result = runtime.run(brief.prompt(), workdir, timeout, None)
                 calls.append(result)
@@ -298,13 +304,20 @@ class Delivery:
             self.dispatch(key)
             return RunResult(0)
 
-        return run_once(
-            self.store.directory,
-            self.profile,
-            scan,
-            runtime,
-            self.clock,
-            read_paused=local_queue,
-            before_pause=lambda: run_report(self),
-            perform=metered,
-        )
+        try:
+            outcome = run_once(
+                self.store.directory,
+                self.profile,
+                scan,
+                runtime,
+                self.clock,
+                read_paused=local_queue,
+                before_pause=lambda: run_report(self),
+                perform=metered,
+            )
+        except Exception as error:
+            # An error inside a lane's work is that lane's fault, not a fault everywhere.
+            alert.watch(self, None, error, lane=inside[-1].lane if inside else None)
+            raise
+        alert.watch(self, outcome, waiting=bool(answers) and is_waiting(answers[-1]))
+        return outcome

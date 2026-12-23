@@ -126,6 +126,18 @@ def test_wrong_action_or_segment(host, bad):
     assert not snap.crm.parked and not snap.crm.prospects[pid].segment
 
 
+@pytest.mark.parametrize("text", ["not json at all", json.dumps({"other": PARK})])
+def test_an_answer_that_loses_the_work_is_no_wait_for_the_alerts(host, monkeypatch, text):
+    """Only the host's own answer says nothing is permitted: a lost batch is a fault."""
+    judged = []
+    monkeypatch.setattr(
+        cycle.alert, "watch", lambda _, o, e=None, waiting=False: judged.append(waiting)
+    )
+    add(host)
+    assert host.cycle(FakeRuntime(RunResult(0, text))).status == "blocked"
+    assert judged == [False]
+
+
 def test_extra_id_and_duplicate_key_reject_whole_response(host):
     pid = add(host)
     assert host.cycle(answer({pid: CLASSIFY, "other": PARK})).status == "blocked"

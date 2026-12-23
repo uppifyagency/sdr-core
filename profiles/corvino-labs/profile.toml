@@ -95,6 +95,12 @@ languages = ["it", "en"]
 at = "18:30"
 to = "marta@corvino-labs.example"
 
+# Optional: warn a person when the agent stays stopped in its hours (docs/delivery.md).
+# channel = "mail" sends from the send mailbox to `to`; "file" writes alerts.jsonl.
+# [alerts]
+# channel = "mail"
+# to = "ops@corvino-labs.example"
+
 # Footer appended to emails sent to each listed country; other countries get none.
 # US mail needs a postal address (CAN-SPAM).
 [legal_footer]

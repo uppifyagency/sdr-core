@@ -22,6 +22,7 @@ from sdr_core.lanes.queue import _unique_keys
 from sdr_core.lanes.quota import ObservedQuota, capacity
 
 from . import web
+from .waiting import NO_RESEARCH
 
 if TYPE_CHECKING:
     from .cycle import Delivery
@@ -168,7 +169,9 @@ def run(
     quota: ObservedQuota,
     calls: list[RunResult],
 ) -> RunResult:
-    blocked = RunResult(0, "BLOCKED: no permitted research action")
+    blocked = NO_RESEARCH
+    # Same words, but not the host's waiting answer: work was there and this run lost it.
+    failed = RunResult(0, NO_RESEARCH.stdout)
     store = host.store
     active = store.directory / "active"
     start = host.clock()  # Before the read: a scan that begins in between is dated later.
@@ -256,11 +259,11 @@ def run(
                 return result
             answers = json.loads(result.stdout, object_pairs_hook=_unique_keys)
             if not isinstance(answers, dict) or not answers or not answers.keys() <= set(batch.ids):
-                return blocked
+                return failed
         if item:
             snap, now, _ = current()
             if item not in checkpoint.pending(store, snap, now):
-                return blocked
+                return failed
             checkpoint.accept(store, snap, item, answers, now)
         else:
             saved = False
@@ -278,7 +281,7 @@ def run(
                 )
                 saved = True
             if not saved:
-                return blocked
+                return failed
     except (OSError, ValueError, RevisionConflict, RecursionError):
-        return blocked
+        return failed
     return RunResult(0)

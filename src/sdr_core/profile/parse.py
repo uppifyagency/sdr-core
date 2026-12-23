@@ -17,6 +17,7 @@ from sdr_core.profile.calendar import BusinessCalendar, SendWindow
 from sdr_core.profile.holidays import NATIONAL_SETS
 from sdr_core.profile.schema import (
     Agent,
+    Alerts,
     Burst,
     CallLink,
     Caps,
@@ -324,6 +325,7 @@ SECTIONS = _keys(
     "content",
     "screening",
     "labels",
+    "alerts",
 )
 
 
@@ -438,6 +440,7 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     markets = _markets(root)
     legal_footer = _legal_footer(root)
     _check_required_footers(reader, markets, legal_footer)
+    alerts = _alerts(root, mailboxes)
     profile = _build(
         Profile,
         company=company,
@@ -459,7 +462,33 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     )
     if reader.issues or profile is None:
         raise ProfileError(tuple(reader.issues))
-    return replace(profile, web_search_language=language, web_first=web_first)
+    return replace(profile, web_search_language=language, web_first=web_first, alerts=alerts)
+
+
+_channel = _matching("mail|file", 'must be "mail" or "file"')
+
+
+def _plain(address: str) -> str:
+    local, _, domain = address.lower().rpartition("@")
+    return local.split("+", 1)[0] + "@" + domain
+
+
+def _alerts(root: _Table, mailboxes: Mailboxes | None) -> Alerts | None:
+    if "alerts" not in root.data:
+        return None
+    t = root.table("alerts", _keys("channel", "to"))
+    channel = t.get("channel", _channel)
+    if channel == "file":
+        if "to" in t.data:
+            root.reader.fail(t.at("to"), "the file channel has no recipient")
+        return Alerts(channel)
+    to = t.get("to", _email)
+    ours = (mailboxes.send, *mailboxes.read_only) if mailboxes else ()
+    if to and _plain(to) in {_plain(box) for box in ours}:
+        # The reader would take the alert for inbound mail.
+        root.reader.fail(t.at("to"), "must not be a mailbox the agent reads")
+        return None
+    return None if channel is None or to is None else Alerts(channel, to)
 
 
 def _labels(root: _Table) -> Mapping[str, Mapping[str, str]]:

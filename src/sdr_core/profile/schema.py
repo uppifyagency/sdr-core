@@ -83,6 +83,14 @@ class Report:
 
 
 @dataclass(frozen=True)
+class Alerts:
+    """Where the host warns a person that the agent stopped. Mail goes from the send mailbox."""
+
+    channel: str  # "mail" or "file"
+    to: EmailAddress | None = None  # mail only
+
+
+@dataclass(frozen=True)
 class Pricing:
     currency: CurrencyCode
     floor: Decimal
@@ -124,3 +132,4 @@ class Profile:
     labels: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     web_search_language: LanguageCode | None = None
     web_first: bool = False
+    alerts: Alerts | None = field(default=None, metadata={"omit_empty": True})

@@ -44,6 +44,10 @@ guess an address or use a mailbox dedicated to support, bookings or press. Any e
 
 A fresh A or B dossier is necessary for step 1, and not enough. Step 1 also needs every
 level under `first_contact.require`. A level under `first_contact.monitor` means wait.
+A level under `first_contact.with_source` opens step 1 only with the page that shows it.
+For an opening that already takes bookings or sales, put that page in `sources` and name
+it in `levelSources`, for example `{"timing": "<page URL>"}`. Fairs, galas and event
+registrations do not count as an opening. Without the page the company waits as `monitor`.
 Save the dossier in every case, including tier C.
 
 A missing or expired dossier comes back in `toResearch`. So does a fresh one when it lacks

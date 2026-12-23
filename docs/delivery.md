@@ -92,14 +92,30 @@ A scan reads each folder from its saved cursor, one page at a time. The cursor
 moves only after the page is in the ledger. A message that cannot be saved does
 not stop the scan. Its mailbox, folder and UID go into the `quarantine` table of
 `receipts.sqlite3` with a fixed reason and no message text. The reason is
-`incomplete` when the sender, date, Message-ID or full body is missing. It is
-`rejected` when the CRM refuses the message.
+`incomplete` when the sender, the date with its timezone or the Message-ID is
+missing, when the Message-ID is repeated, the senders differ or the headers are cut,
+or when the full body of a Sent copy or of a possible delivery report is missing. It is `rejected` when the CRM refuses the
+message.
 
 A source must set `body_truncated` for every preview, even one that looks like a
-complete request. IMAP checks the raw byte count and rejects damaged MIME,
-oversized text and duplicate evidence headers. A guessed charset decode is
-only a preview. A complete message that is empty, has only attachments or lost some
-characters is saved and waits in `replies` for review. It does not stop other sends.
+complete request. IMAP sets it after checking the raw byte count, for damaged MIME,
+an unknown charset, oversized text and duplicate evidence headers. A guessed
+charset decode is only a preview. Rereading such a message gives the same result,
+so a hold would stop every send for good. An incoming message whose text cannot be
+verified is therefore saved with an empty body and `bodyUnverified`. It waits in
+`replies` for review with the evidence "the text or a repeated header could not be
+verified". Another repeated header, such as Date or Subject, enters the same way,
+dated by its first value. Read it in the mailbox. The review halts the sequence of
+the prospects it holds, like any review, and stops nothing else. A message linked
+to no prospect holds only those it may come from, by sender address or company,
+and may hold none.
+A piece of text never confirms an opt-out. If a later rescan reads the same message
+whole, the first reading stands. A Sent copy proves our own send, so an unverified
+one stays in quarantine, and so does a possible delivery report: its failed
+recipient must be stopped from a whole reading. A `multipart/report` of type
+`delivery-status` counts even when its status cannot be parsed. A complete message that is empty, has only attachments or
+lost some characters is saved and waits in `replies` for review. It does not stop
+other sends.
 A delivery report supplies the final recipient and status from each DSN block.
 Conflicting copies of a stored Message-ID stay in quarantine. The original
 classification and suppression remain in force.

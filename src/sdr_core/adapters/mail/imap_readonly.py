@@ -468,5 +468,7 @@ def parse_message(uid: int, raw: bytes, raw_size: int, max_body_chars: int) -> M
         body=body[:max_body_chars],
         body_truncated=incomplete or duplicate or raw_size != len(raw),
         delivery_status=tuple(statuses),
+        delivery_report=message.get_content_type() == "multipart/report"
+        and str(message.get_param("report-type")).lower() == "delivery-status",
         auto_headers={name: value for name, value in auto.items() if value},
     )

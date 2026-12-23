@@ -35,6 +35,7 @@ from sdr_core.profile import ProfileError, load_profile
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "profiles/corvino-labs"
 POLICY = load_dossier_policy(EXAMPLE)
+WITH_SOURCE = 'with_source = { timing = ["later"] }'
 REGISTRY = load_registry(EXAMPLE, load_profile(EXAMPLE))
 BEST = dict(
     rooms="seen", need="uncovered", timing="now", budget="documented", access="decision_maker"
@@ -156,7 +157,7 @@ def test_record_dossier_preserves_prior_state_and_separates_policy_from_replay()
         ('rooms = ["seen"]', 'rooms = ["spotless"]', "first_contact.require.rooms"),
         ('rooms = ["seen"]', "rooms = []", "first_contact.require.rooms"),
         ('rooms = ["seen"]', 'rooms = ["none"]', "also an exclusion"),
-        ('need = ["partial", "uncovered"]', 'timing = ["later"]', "or a monitor"),
+        ('need = ["partial", "uncovered"]', 'timing = ["unknown"]', "or a monitor"),
         ("[first_contact]", "[first_contact]\nextra = 1", "first_contact.extra"),
         ('hold_after = ["failed_attempt"]', 'hold_after = ["requalify"]', "hold_after"),
         ('hold_after = ["failed_attempt"]', "hold_after = 1", "hold_after"),
@@ -164,10 +165,14 @@ def test_record_dossier_preserves_prior_state_and_separates_policy_from_replay()
         ('rooms = ["seen"]', 'rooms = ["seen", "seen"]', "first_contact.require.rooms"),
         ('["failed_attempt"]', '["failed_attempt", "failed_attempt"]', "hold_after"),
         (
-            'timing = ["unknown", "later"] }',
+            'timing = ["unknown"] }\nwith_source = { timing = ["later"] }',
             'timing = ["unknown", "later", "now"] }',
             "first_contact.timing",
         ),
+        (WITH_SOURCE, 'with_source = { timing = ["unknown"] }', "first_contact.with_source.timing"),
+        (WITH_SOURCE, 'with_source = { timing = ["soon"] }', "first_contact.with_source.timing"),
+        (WITH_SOURCE, 'with_source = { access = ["central"] }', "with_source.access"),
+        (WITH_SOURCE, 'with_source = { rooms = ["unclear"] }', "with_source.rooms"),
         ("[follow_up]", '[follow_up]\nrequire = { rooms = ["unclear"] }', "follow_up.rooms"),
         ("search_first = []", 'search_first = ["timing"]', "first_contact.search_first"),
         ("search_first = []", 'search_first = "access"', "first_contact.search_first"),

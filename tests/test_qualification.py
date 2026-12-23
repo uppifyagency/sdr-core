@@ -15,7 +15,7 @@ from sdr_core.core import work
 from sdr_core.core.activity import StepDeferred
 from sdr_core.core.codec import decode, encode
 from sdr_core.core.commands import rebuild
-from sdr_core.core.model import CrmState, Dossier, Parked, SegmentId
+from sdr_core.core.model import CommandRejected, CrmState, Dossier, Parked, SegmentId
 from sdr_core.core.operations_profile import OperationsProfile, _digest
 from sdr_core.core.queue import SAMPLE, build_queue
 from sdr_core.core.research import (
@@ -105,9 +105,7 @@ def test_best_dossier_opens_the_review_and_the_follow_ups():
     assert follow_up(POLICY, BISTRO) == FollowUp.CONTINUE
 
 
-@pytest.mark.parametrize(
-    "changes", [{"access": "generic"}, {"rooms": "unclear"}, {"budget": "unknown"}]
-)
+@pytest.mark.parametrize("changes", [{"access": "generic"}, {"rooms": "unclear"}])
 def test_a_score_above_the_threshold_does_not_replace_a_required_level(changes):
     prospect = lead(**changes)
     rating = score(POLICY, REGISTRY, prospect, prospect.dossier)
@@ -126,6 +124,73 @@ def test_wait_comes_before_missing_levels_and_after_exclusions(timing):
     excluded = lead(timing=timing, need="covered")
     assert outcome(excluded) == FirstContact.EXCLUDED
     assert follow_up(GATED.dossier, excluded) == FollowUp.REVIEW
+
+
+def test_an_unknown_budget_alone_does_not_keep_a_first_contact_out():
+    assert outcome(lead(budget="unknown")) == FirstContact.REVIEW
+    # Every other gate still applies.
+    assert outcome(lead(budget="unknown", need="covered")) == FirstContact.EXCLUDED
+    assert outcome(lead(budget="unknown", rooms="unclear")) == FirstContact.RESEARCH
+    assert outcome(lead(budget="unknown", timing="unknown")) == FirstContact.MONITOR
+
+
+SALES = "https://bistro.example/book-the-new-room"
+
+
+def later(page=SALES, sources=(SALES,), timing="later"):
+    found = research(sources=(*research().sources, *sources))
+    dossier = Dossier(found, BEST | {"timing": timing}, AT, level_sources={"timing": page})
+    return replace(BISTRO, dossier=dossier)
+
+
+def test_a_later_opening_waits_unless_a_source_shows_it_already_sells():
+    decision = first_contact(POLICY, REGISTRY, lead(timing="later"), AT)
+    assert decision.outcome == FirstContact.MONITOR
+    assert decision.reason == "monitor: timing is later without a source that shows it"
+    assert outcome(later()) == FirstContact.REVIEW
+    # The page must be among the sources, and it opens only the level it was given for.
+    assert outcome(later(sources=())) == FirstContact.MONITOR
+    assert outcome(later(timing="unknown")) == FirstContact.MONITOR
+    assert (
+        outcome(
+            replace(
+                later(),
+                dossier=replace(
+                    later().dossier, choices=BEST | {"timing": "later", "need": "covered"}
+                ),
+            )
+        )
+        == FirstContact.EXCLUDED
+    )
+    # A policy without the rule ignores the page.
+    data = json.loads(RULES.document)["dossier"]
+    data["first_contact"].pop("with_source")
+    data["first_contact"]["monitor"]["timing"] = ["unknown", "later"]
+    assert outcome(later(), parse_dossier_policy(data)) == FirstContact.MONITOR
+
+
+def test_record_dossier_accepts_a_level_source_only_for_its_level_and_among_sources():
+    flow = Flow()
+    pid = flow.prospect(BUYER)
+    found = encode(research(sources=(*research().sources, SALES)))
+    base = dict(prospectId=pid, research=found, choices=CHOICES | {"timing": "later"})
+    for timing, sources, error in (
+        ("now", {"timing": SALES}, "only for a level"),
+        ("later", {"rooms": SALES}, "only for a level"),
+        ("later", {"timing": "https://other.example/tickets"}, "one of the sources"),
+    ):
+        payload = base | dict(choices=CHOICES | {"timing": timing}, levelSources=sources)
+        with pytest.raises(CommandRejected, match=error):
+            flow.run("record_dossier", payload, DUE)
+    flow.run("record_dossier", base | dict(levelSources={"timing": SALES}), DUE)
+    dossier = flow.crm.prospects[pid].dossier
+    assert dossier.level_sources == {"timing": SALES}
+    rules = flow.crm.operations
+    decision = first_contact(rules.dossier, rules.registry, flow.crm.prospects[pid], local(DUE))
+    assert decision.outcome == FirstContact.REVIEW
+    assert "monitor" not in queue(flow)["deferred"]["firstContact"]["counts"]
+    # A dossier without the field encodes exactly as before.
+    assert "levelSources" not in encode(Dossier(research(), CHOICES, AT))
 
 
 def test_a_check_nobody_made_is_not_a_check_that_found_nothing(tmp_path):

@@ -7,6 +7,7 @@ from sdr_core.adapters.mail.base import Cursor, MailboxId, MailError
 from sdr_core.adapters.scheduler.locked import _try_lock
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command, CommandRejected
+from sdr_core.core.inbound import UNVERIFIED, IngestMessage
 from sdr_core.core.send_policy import SendRejected
 from sdr_core.core.sequence import Reserve
 from sdr_core.core.store import Store
@@ -343,21 +344,87 @@ def test_a_complete_message_without_readable_text_waits_for_a_person(tmp_path, b
     assert not held(tmp_path) and crm.mailbox_synced_at == demo.NOW
 
 
-def test_unverified_body_cannot_confirm_opt_out_or_freshness(tmp_path):
+def test_unverified_text_waits_for_a_person_and_does_not_stop_the_scan(tmp_path):
+    """A cut or unverifiable text reads the same every time. Held, it would stop every send."""
     ready(tmp_path)
     service, box = setup(tmp_path)
-    deliver(service, box, "preview", body="Unsubscribe")
+    deliver(service, box, "preview", sender=("pat@glass-bay.example",), body="Unsubscribe")
+    deliver(service, box, "other")
     messages = inbox_of(service, box).messages
     messages[0] = replace(messages[0], body_truncated=True)
-    assert service.sync() == 0
+    assert service.sync() == 2
     crm = service.store.read().crm
-    assert not crm.messages and not crm.suppressions and crm.mailbox_synced_at is None
-    assert held(tmp_path) == [("INBOX", 1, Hold.INCOMPLETE)]
-    messages[0] = replace(messages[0], body="Unsubscribe", body_truncated=False)
+    assert not held(tmp_path) and crm.mailbox_synced_at == demo.NOW
+    key = copy_id("<preview@harbor-view.example>")
+    item = crm.classifications[key]
+    assert item.category == "needs_review" and item.evidence == UNVERIFIED
+    # A piece of text proves no stop: nothing is suppressed, and nothing of it is kept.
+    stored = service.store.read().ledger[f"ingest:{key}"].command.payload
+    assert not crm.suppressions and stored["body"] == "" and stored["bodyUnverified"]
+    # The review stops this prospect's draft only.
+    assert service.store.read().crm.outbox["first"].status == "stopped"
+    with pytest.raises(CommandRejected, match="ready draft"):
+        service.dispatch("first")
+    assert not box.sent
+
+    # A whole rescan that now reads the full text keeps the first reading.
+    Receipts(tmp_path).restart(service.mail.sender, "INBOX")
+    messages[0] = replace(messages[0], body_truncated=False)
+    assert service.sync() == 0
+    assert not held(tmp_path)
+    assert service.store.read().crm.classifications[key].evidence == UNVERIFIED
+
+
+@pytest.mark.parametrize("cut_first", [True, False])
+def test_a_conflicting_copy_of_an_unverified_message_stays_held(tmp_path, cut_first):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    deliver(service, box, "same", sender=("pat@glass-bay.example",))
+    messages = inbox_of(service, box).messages
+    messages[0] = replace(messages[0], body_truncated=cut_first)
     assert service.sync() == 1
+    # Another message under the same Message-ID, from someone else, whole or cut.
+    Receipts(tmp_path).restart(service.mail.sender, "INBOX")
+    messages[0] = replace(
+        messages[0], sender=(BUYER,), body="Unsubscribe me", body_truncated=not cut_first
+    )
     assert service.sync() == 0
+    assert held(tmp_path) == [("INBOX", 1, Hold.REJECTED)]
     crm = service.store.read().crm
-    assert crm.suppressions and crm.mailbox_synced_at == demo.NOW
+    assert not crm.suppressions and crm.mailbox_synced_at is None
+
+
+def test_an_unverified_bounce_stays_held_and_blocks_the_send(tmp_path):
+    ready(tmp_path)
+    service, box = setup(tmp_path)
+    status = (("pat@glass-bay.example", "5.1.1"),)
+    deliver(service, box, "dsn", sender=("mailer-daemon@mx.example",))
+    messages = inbox_of(service, box).messages
+    messages[0] = replace(messages[0], delivery_status=status, body_truncated=True)
+    assert service.sync() == 0
+    assert held(tmp_path) == [("INBOX", 1, Hold.INCOMPLETE)]
+    with pytest.raises(CommandRejected, match="quarantine"):
+        service.dispatch("first")
+    assert not box.sent
+    # The whole report, read again, stops the bounced address.
+    messages[0] = replace(messages[0], body_truncated=False)
+    assert service.sync() == 1 and not held(tmp_path)
+    crm = service.store.read().crm
+    assert "pat@glass-bay.example" in crm.suppressions
+
+
+def test_an_unverified_message_carries_no_body():
+    with pytest.raises(ValueError, match="no body"):
+        IngestMessage(
+            id=copy_id("<x@harbor-view.example>"),
+            direction="inbound",
+            sender=BUYER,
+            to=(),
+            subject="Hi",
+            at=demo.NOW,
+            body="Stop",
+            body_unverified=True,
+        )
 
 
 def test_interrupted_retry_rotates_after_new_pages_and_across_restarts(tmp_path, monkeypatch):

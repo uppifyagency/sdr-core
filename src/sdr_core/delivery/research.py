@@ -38,7 +38,8 @@ FORMATS = {
     ),
     Category.RESEARCH: (
         "record_dossier needs research (whatTheyDo, hook, persona with role, language, "
-        "angle, material, currentSolution, sources, notes), choices and evidence."
+        "angle, material, currentSolution, sources, notes), choices and evidence. "
+        "levelSources names, per axis, the source page that shows a with_source level."
     ),
     Category.REVIEW: (
         "review_dossier needs name, dossierAt, previousVersion, facts, "

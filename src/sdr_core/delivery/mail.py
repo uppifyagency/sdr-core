@@ -20,7 +20,7 @@ from sdr_core.adapters.mail.base import (
 )
 from sdr_core.adapters.mail.base import MessageId as WireId
 from sdr_core.core.commands import Command, Ledger
-from sdr_core.core.inbound import DeliveryStatus, IngestMessage
+from sdr_core.core.inbound import BOUNCE_SENDER, BOUNCE_SUBJECT, DeliveryStatus, IngestMessage
 from sdr_core.core.model import (
     CommandId,
     CrmState,
@@ -55,12 +55,27 @@ def thread_id(value: str) -> ThreadId:
 
 
 def ingest(message: Message, direction: Direction, thread: ThreadId | None = None) -> IngestMessage:
+    """Without one sender, date and Message-ID there is no record to hold: quarantine.
+
+    An incoming text that cannot be verified enters with no body, for a person to read in the
+    mailbox. Rereading it gives the same result, so a hold would stop every send for good.
+    A Sent copy is evidence of our own send and stays held. So does a possible delivery
+    report: it may name a failed recipient that only a whole reading can stop.
+    """
+    if message.body_truncated and (
+        message.delivery_status
+        or message.delivery_report
+        or any(BOUNCE_SENDER.search(sender) for sender in message.sender)
+        or BOUNCE_SUBJECT.search(message.subject.lower())
+    ):
+        raise IncompleteMail("an unverified delivery report cannot certify a fresh mailbox")
     if (
         len(message.sender) != 1
         or not message.date
         or message.date.utcoffset() is None
         or message.incomplete_headers
-        or message.body_truncated
+        or message.extra_message_ids
+        or (message.body_truncated and direction is not Direction.INBOUND)
         or not message.message_id
     ):
         raise IncompleteMail("incomplete mail cannot certify a fresh mailbox")
@@ -71,7 +86,7 @@ def ingest(message: Message, direction: Direction, thread: ThreadId | None = Non
         to=tuple(map(EmailAddress, message.to)),
         cc=tuple(map(EmailAddress, message.cc)),
         subject=message.subject,
-        body=message.body,
+        body="" if message.body_truncated else message.body,
         at=message.date,
         thread_id=thread,
         in_reply_to=copy_id(message.in_reply_to) if message.in_reply_to else None,
@@ -82,6 +97,7 @@ def ingest(message: Message, direction: Direction, thread: ThreadId | None = Non
             for address, status in message.delivery_status
         ),
         is_delivery_report=bool(message.delivery_status),
+        body_unverified=message.body_truncated,
     )
 
 

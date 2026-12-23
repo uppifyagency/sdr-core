@@ -248,10 +248,27 @@ class IngestMessage:
     is_delivery_report: bool = False
     # The adapter could not verify the text: `body` is empty and a person reads the mailbox.
     body_unverified: bool = field(default=False, metadata={"omit_empty": True})
+    # The reader could not read this message whole for an hour while it read others. Only
+    # its sender is known: it holds every prospect of that address and company for a person.
+    set_aside: bool = field(default=False, metadata={"omit_empty": True})
 
     def __post_init__(self) -> None:
         if self.body_unverified and self.body:
             raise ValueError("an unverified message carries no body")
+        if self.set_aside and (
+            self.direction is not Direction.INBOUND
+            or self.body
+            or self.subject
+            or self.to
+            or self.cc
+            or self.thread_id
+            or self.in_reply_to
+            or self.references
+            or self.headers
+            or self.delivery_status
+            or self.is_delivery_report
+        ):
+            raise ValueError("a message set aside carries only its sender")
 
     def header(self, name: str) -> str | None:
         found = [value for key, value in self.headers.items() if key.lower() == name.lower()]
@@ -421,6 +438,9 @@ def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress
     ):
         return Category.OPT_OUT, "explicit request not to be contacted in the current text", sender
     if _is_auto_reply(message, subject, text) and not erasure_request(text):
+        if not message.body.strip():
+            # Only a header or a subject says it is automatic. A person may be behind it.
+            return Category.NEEDS_REVIEW, "an automatic reply without text", sender
         return Category.AUTO_REPLY, "automatic reply header or wording; not a person", sender
     if REFUSAL.search(text):
         if re.search(r"\?(?!\S)", written):  # not the "?" inside a link
@@ -445,9 +465,12 @@ def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress
 
 
 UNVERIFIED = "the text or a repeated header could not be verified: read it in the mailbox"
+SET_ASIDE = "set aside after an hour unreadable: read it in the mailbox"
 
 
 def classify(message: IngestMessage) -> Classification:
+    if message.set_aside:
+        return Classification(message.id, Category.NEEDS_REVIEW, SET_ASIDE, (message.sender,))
     if message.body_unverified and message.direction is Direction.INBOUND:
         # A cut text proves neither a stop nor its absence. The review halts only this sequence.
         return Classification(message.id, Category.NEEDS_REVIEW, UNVERIFIED, (message.sender,))

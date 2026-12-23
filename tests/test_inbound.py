@@ -143,6 +143,27 @@ def test_auto_reply_keeps_sequence_until_a_colleague_answers(changes):
     assert sequence_halt(crm.state, prospect).message_id == "m2"
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"headers": {"Auto-Submitted": "auto-replied"}}, id="auto-submitted"),
+        pytest.param({"subject": "Automatic reply: lab"}, id="en-auto"),
+    ],
+)
+def test_an_automatic_reply_without_text_waits_for_a_person_and_holds_only_its_own(changes):
+    """Only a header or a subject says nobody wrote it. A person may be behind it."""
+    crm = Crm()
+    prospect = crm.prospect(BUYER)
+    other = crm.prospect("lee@harbor-view.example", name="Harbor View")
+    crm.outreach("O1", prospect, BUYER, thread="t1")
+    crm.outreach("O2", other, "lee@harbor-view.example", thread="t2")
+    reply = crm.ingest("m1", **({"body": "", "threadId": "t1"} | changes))
+    assert reply["category"] == "needs_review"
+    assert crm.state.classifications["m1"].evidence == "an automatic reply without text"
+    assert crm.status("O1") is STOPPED
+    assert crm.status("O2") is READY
+
+
 def test_colleague_opt_out_stops_the_thread_found_through_a_sent_copy():
     crm = Crm()
     prospect = crm.prospect(BUYER)

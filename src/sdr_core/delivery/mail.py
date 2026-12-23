@@ -49,6 +49,11 @@ def copy_id(wire: str) -> MessageId:
     return MessageId("mail-" + _digest(wire))
 
 
+def aside_id(mailbox: str, folder: str, validity: int, uid: int) -> MessageId:
+    # Its own prefix: no Message-ID on the wire can name a message set aside.
+    return MessageId("aside-" + _digest(mailbox, folder, str(validity), str(uid)))
+
+
 def thread_id(value: str) -> ThreadId:
     # SMTP threads are bracketed RFC IDs. CRM IDs have a more restrictive alphabet.
     return ThreadId(value if ThreadId.PATTERN.fullmatch(value) else "smtp-" + _digest(value))
@@ -200,6 +205,12 @@ class Receipts:
                 "validity INTEGER, uid INTEGER, reason TEXT, "
                 "PRIMARY KEY (mailbox, folder, validity, uid))"
             )
+            # When each hold was first seen. A message set aside after an hour needs it.
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS held_since (mailbox TEXT, folder TEXT, "
+                "validity INTEGER, uid INTEGER, since TEXT, "
+                "PRIMARY KEY (mailbox, folder, validity, uid))"
+            )
             db.execute(
                 "CREATE TABLE IF NOT EXISTS cursors (mailbox TEXT, folder TEXT, "
                 "validity INTEGER, uid INTEGER, revision INTEGER, anchor TEXT, "
@@ -227,7 +238,12 @@ class Receipts:
             ):
                 db.execute("DELETE FROM cursors")
                 db.execute("DELETE FROM quarantine")
-            for table in ("cursors", "quarantine"):
+            db.execute(
+                "DELETE FROM held_since WHERE NOT EXISTS (SELECT 1 FROM quarantine q WHERE "
+                "q.mailbox=held_since.mailbox AND q.folder=held_since.folder AND "
+                "q.validity=held_since.validity AND q.uid=held_since.uid)"
+            )
+            for table in ("cursors", "quarantine", "held_since"):
                 for mailbox, folder in db.execute(
                     f"SELECT DISTINCT mailbox, folder FROM {table}"
                 ).fetchall():
@@ -252,14 +268,24 @@ class Receipts:
         cursor: Cursor,
         ledger: Ledger,
         held: Iterable[tuple[int, Hold]],
+        now: datetime | None = None,
     ) -> None:
         """Move past a saved page. Its unsaved messages enter quarantine in the same commit."""
         anchor = _anchor(ledger)
+        held = list(held)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.executemany(
                 "INSERT OR REPLACE INTO quarantine VALUES (?, ?, ?, ?, ?)",
                 [(mailbox, folder, cursor.uid_validity, uid, reason) for uid, reason in held],
             )
+            if now is not None:
+                db.executemany(
+                    "INSERT OR IGNORE INTO held_since VALUES (?, ?, ?, ?, ?)",
+                    [
+                        (mailbox, folder, cursor.uid_validity, uid, now.isoformat())
+                        for uid, _ in held
+                    ],
+                )
             db.execute(
                 "INSERT OR REPLACE INTO cursors VALUES (?, ?, ?, ?, ?, ?)",
                 (mailbox, folder, cursor.uid_validity, cursor.after_uid, *anchor),
@@ -268,7 +294,7 @@ class Receipts:
     def restart(self, mailbox: MailboxId, folder: str) -> None:
         """Forget a folder so the next page starts at its first message."""
         with closing(sqlite3.connect(self.path)) as db, db:
-            for table in ("cursors", "quarantine"):
+            for table in ("cursors", "quarantine", "held_since"):
                 db.execute(f"DELETE FROM {table} WHERE mailbox=? AND folder=?", (mailbox, folder))
 
     def release(self, held: Held, ledger: Ledger) -> None:
@@ -280,15 +306,30 @@ class Receipts:
                 "WHERE mailbox=? AND folder=? AND validity=?",
                 (*_anchor(ledger), *held[:3]),
             )
-            db.execute(
-                "DELETE FROM quarantine WHERE mailbox=? AND folder=? AND validity=? AND uid=?",
-                held[:4],
-            )
+            for table in ("quarantine", "held_since"):
+                db.execute(
+                    f"DELETE FROM {table} WHERE mailbox=? AND folder=? AND validity=? AND uid=?",
+                    held[:4],
+                )
 
     def rotate(self, held: Held) -> None:
         """Move this hold to the back before I/O, even if the process dies during fetch."""
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT OR REPLACE INTO quarantine VALUES (?, ?, ?, ?, ?)", held)
+
+    def first_seen(self, held: Held, now: datetime) -> datetime:
+        """When a scan first held this message. A hold from an older journal starts now."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO held_since VALUES (?, ?, ?, ?, ?)",
+                (*held[:4], now.isoformat()),
+            )
+            row = db.execute(
+                "SELECT since FROM held_since "
+                "WHERE mailbox=? AND folder=? AND validity=? AND uid=?",
+                held[:4],
+            ).fetchone()
+        return datetime.fromisoformat(row[0])
 
     def quarantined(self) -> tuple[Held, ...]:
         with closing(sqlite3.connect(self.path)) as db:

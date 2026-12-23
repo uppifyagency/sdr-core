@@ -20,6 +20,8 @@ from sdr_core.adapters.mail.fake import FakeMailbox
 from sdr_core.adapters.mail.gmail_api import GmailApiSender, GmailConfig
 from sdr_core.adapters.mail.imap_readonly import ImapConfig, ImapReadOnlySource
 from sdr_core.adapters.mail.smtp import SmtpConfig, SmtpSender
+from sdr_core.core.model import EmailAddress
+from sdr_core.core.suppression import _mailbox
 from sdr_core.profile import Profile
 
 
@@ -40,6 +42,10 @@ class MailBinding:
         boxes = profile.mailboxes
         self.sender = MailboxId(boxes.send)
         self.monitored = (self.sender, *(MailboxId(address) for address in boxes.read_only))
+        # Our own addresses, without +tags: mail from them names no one outside to hold.
+        self.ours = frozenset(
+            _mailbox(EmailAddress(a)) for a in (boxes.owner, boxes.send, *boxes.read_only)
+        )
         self._sources: dict[MailboxId, MailSource] = {}
         self._transport: MailSender
         for reader in inbound:

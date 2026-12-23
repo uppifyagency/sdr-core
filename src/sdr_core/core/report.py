@@ -7,6 +7,7 @@ from statistics import median
 
 from sdr_core.core import deals, experiments, research, send_policy, sequence
 from sdr_core.core.codec import JsonObject
+from sdr_core.core.inbound import SET_ASIDE
 from sdr_core.core.model import (
     Category,
     CrmState,
@@ -141,6 +142,11 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
             if p.dossier
         )
     actions, alerts = owner_tasks(crm, profile, now)
+    # Unread mail the reader set aside: it holds its sender until a person closes it.
+    aside = sum(
+        c.evidence == SET_ASIDE and key not in crm.reviewed
+        for key, c in crm.classifications.items()
+    )
     return {
         "date": day.isoformat(),
         "to": profile.report.to,
@@ -163,6 +169,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
             "positiveReplies": sum(m.id in positive for m, _ in today) if known else None,
         },
         "inboundKnown": known,
+        **({"setAside": aside} if aside else {}),
         "mailboxSyncedAt": synced.isoformat() if synced else None,
         "byMessageDate": _counts(categories) if known else None,
         "total": _counts(Counter(c for _, c in inbound)),
@@ -310,6 +317,12 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         f"Overdue: {counts(data['deals']['overdue'])}",
         "Pending owner actions:",
     ]
+    if data.get("setAside"):
+        lines.insert(
+            2,
+            f"Mail set aside unread: {data['setAside']}. Read it in the mailbox and close "
+            "each review in replies.",
+        )
     if stalled := data.get("firstContactsStalled"):
         lines.insert(
             1,

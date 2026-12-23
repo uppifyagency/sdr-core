@@ -44,7 +44,9 @@ The scheduler switches take `--state-dir DIR` pointing to that same directory.
 | --- | --- |
 | `configure` | Bind or update the trusted administrative profile. A rule change stops ready drafts. |
 | `activate` / `suspend` | Allow or prevent dispatch. |
-| `ingest` | Scan the simulated sender's Sent folder and all monitored inboxes. Prints `ingested` and `quarantined`. Only a complete scan with an empty quarantine certifies freshness. |
+| `ingest` | Scan the simulated sender's Sent folder and all monitored inboxes. Prints `ingested`, `quarantined` and, in `held`, the mailbox, folder, UIDVALIDITY, UID and reason of each held message. Only a complete scan with an empty quarantine certifies freshness. |
+| `release --mailbox M --folder F --uid-validity V --uid U --reason TEXT` | Release one held message after a person read it in the mailbox. The ledger keeps the reason. See [releasing a hold](#releasing-a-hold). |
+| `close-set-aside --message-id ID --evidence TEXT` | Close the review of a [message set aside](#messages-set-aside) after a person read it in the mailbox. |
 | `queue` | Show eligible targets and existing prepared IDs using the current host clock. |
 | `prepare --payload JSON` | Apply a local prepare_step payload. Add `--reply` for prepare_reply. See [field definitions](operations.md). |
 | `reserve --outreach-id ID` | Recheck the queue, reserve and dispatch one ready draft to FakeMailbox, then record its outcome. |
@@ -119,6 +121,10 @@ other sends.
 A delivery report supplies the final recipient and status from each DSN block.
 Conflicting copies of a stored Message-ID stay in quarantine. The original
 classification and suppression remain in force.
+An incoming message that is complete except for an automatic header or subject,
+with no text at all, waits in `replies` for review with the evidence "an
+automatic reply without text". A person may be behind it. It halts the sequences
+it is linked to, like any review.
 
 Every scan starts by clearing the recorded sync time. It records a new one only
 after it reads every folder to the end and leaves nothing in quarantine. Until
@@ -130,8 +136,9 @@ Each scan reads new pages in all monitored folders before retrying old holds.
 The journal moves each hold to the back before fetching it, so an interruption
 leaves the next hold first in line. A message that now reads
 correctly is ingested and released. A message that is no longer in the folder is
-released as well. To release a message that stays unreadable, review it by hand
-and move it out of the scanned folder. Holds of a mailbox that the profile no
+released as well. A message that stays unreadable is set aside after an hour, or
+released by a person, as described below. Moving it out of the scanned folder also
+releases it. Holds of a mailbox that the profile no
 longer monitors are dropped at the next scan.
 
 Only one scan runs at a time per data directory. A second scan stops at once
@@ -140,6 +147,54 @@ new mail adds no messages. A changed UIDVALIDITY restarts that folder from its
 first message, and the ledger ignores the copies it already holds. The Sent
 folder is also read from the start while an attempt has no receipt. A page that
 repeats, reorders or skips UIDs stops the scan.
+
+### Messages set aside
+
+An incoming message held as `incomplete` reads the same on every retry. The
+journal records when a scan first held it. For the first hour it stays in
+quarantine and blocks every send, as before. After that hour the scan sets it
+aside if it has exactly one valid sender and the reader of its mailbox proves it
+works: in the same scan it read another message of that mailbox with its whole text,
+or it rereads whole one of the first five messages of that folder that the CRM
+already holds. A whole reading in another mailbox proves nothing. If every message
+comes back incomplete or cut, the reader is at fault and no message is set aside.
+
+A message set aside enters the CRM with its sender only: no subject, text,
+recipients, thread or date from the message. It is dated when the scan first held
+it. It waits in `replies` for review with the evidence "set aside after an hour
+unreadable: read it in the mailbox", and leaves the quarantine, so the next
+complete scan restores freshness. Until a person closes the review, nothing goes to
+the sender's mailbox, its `+tag` variants or any address at the sender's mail domain,
+the names under it or the names above it. Every prospect with such a contact or
+website is held as well, and gets nothing at any address, answers included. With a
+domain listed in `caps.shared_domains`, only the mailbox is held. The text is never
+read, so no stop or erasure is taken from it.
+
+Only a person closes the review. `resolve_non_commercial` and `confirm_reply` refuse
+it, so the model cannot. Read the message in the mailbox. If it asks to stop, record
+that with the `suppress_recipient` command first. Then run `close-set-aside` with the
+message ID and what you read, or call `Delivery.close_set_aside`. HTTP and model
+inputs cannot send `close_set_aside`, and the model cannot change the contacts or
+website of a held prospect. A reread of the folder from the start finds the message
+again. It waits another hour and leaves again, with no second review unless the
+folder's UIDVALIDITY changed.
+
+A Sent copy, a possible delivery report and a message without exactly one valid
+sender are never set aside, nor is mail from one of our own mailboxes, nor is a
+message with cut headers: what was cut may hide
+another sender or a report. Neither is a message first held as `rejected`, even if a
+later reread finds it incomplete. They stay in
+quarantine until a person releases them.
+
+### Releasing a hold
+
+Read the held message in the mailbox first. If it asks to stop, or reports a failed
+recipient, record that with `suppress_recipient`. Then run `release` with the
+values that `ingest` prints and a reason. The host records the reason in the
+ledger as `release_mail_hold` and drops the hold. Running `release` again for a
+message held again at the same place keeps the first recorded reason. Nothing of the message enters the
+CRM. HTTP and model inputs cannot send this command. A Python host calls
+`Delivery.release_hold` with the same values.
 
 ## Recovery and trust
 

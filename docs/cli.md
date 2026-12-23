@@ -35,7 +35,9 @@ simulation uses the host clock and starts without prospects.
 | --- | --- |
 | `demo [--runtime fake\|codex]` | Rehearse the fictional first contact. The default draft is offline. The optional Codex runtime requires Git, file symlinks and an authenticated CLI and consumes remote quota. |
 | `configure` | Adopt the trusted rules or update them. Changed rules invalidate ready drafts. |
-| `ingest` | Scan simulated folders. Record freshness only after a complete scan with an empty [quarantine](delivery.md#mailbox-scans-and-quarantine). |
+| `ingest` | Scan simulated folders. Record freshness only after a complete scan with an empty [quarantine](delivery.md#mailbox-scans-and-quarantine). Lists where each held message is. |
+| `release --mailbox M --folder F --uid-validity V --uid U --reason TEXT` | Release one held message after reading it in the mailbox. The ledger keeps the reason. See [releasing a hold](delivery.md#releasing-a-hold). |
+| `close-set-aside --message-id ID --evidence TEXT` | Close the review of a [message set aside](delivery.md#messages-set-aside) after reading it in the mailbox. Record a stop first. |
 | `prepare --payload JSON [--reply]` | Store a sequence step or reply using the [payload fields](operations.md). |
 | `reserve --outreach-id ID` | Check eligibility, reserve and dispatch a ready draft to fake mail, then record the result. |
 | `outcome --outreach-id ID` | Reconcile local evidence for an attempt. No receipt argument is accepted. |

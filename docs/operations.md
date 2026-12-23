@@ -281,6 +281,8 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    `review`, `timing` and `contact` are offered when the dossier is missing or expired. They
    take at most half of the list, rounded up. A dossier from the research lane has the time
    when its study began, so mail found during the study still needs a new check. Nothing is lifted by time alone, and `requalify` is not offered there.
+   A level under `first_contact.with_source` waits as `monitor` until the dossier names,
+   in `levelSources`, the page among its sources that shows it.
    A fresh dossier that lacks only axes named in `first_contact.search_first` also enters
    `toResearch`, with those axes in `missing`. These rows come after held follow-ups and
    before new companies, highest score first. If a new dossier still lacks only those

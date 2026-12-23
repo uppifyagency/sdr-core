@@ -1,5 +1,6 @@
 """Read each folder from its saved cursor. Quarantine what cannot be saved and keep going."""
 
+from collections.abc import Mapping
 from datetime import datetime
 
 from sdr_core.adapters.mail.base import (
@@ -20,6 +21,16 @@ from .copies import SentScan, close_from_copy, same_text
 from .mail import Hold, IncompleteMail, Receipts, copy_id, ingest, thread_id, wire_id
 
 PAGE = 100
+
+
+def _same_but_text(earlier: Mapping, later: Mapping) -> bool:
+    """The same message read once with its text and once without: nothing else differs."""
+    if bool(earlier.get("bodyUnverified")) == bool(later.get("bodyUnverified")):
+        return False
+    drop = {"body", "bodyUnverified"}
+    return {k: v for k, v in earlier.items() if k not in drop} == {
+        k: v for k, v in later.items() if k not in drop
+    }
 
 
 def _page(
@@ -70,6 +81,12 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             resolved = prior.thread_id if prior else thread_id(thread) if thread else None
             payload = ingest(message, direction, resolved)
             command = Command(CommandId(f"ingest:{key}"), "ingest_message", now, encode(payload))
+            earlier = snapshot.ledger.get(command.command_id)
+            if earlier and _same_but_text(earlier.command.payload, command.payload):
+                # A text cut once and whole later, or the reverse: the first reading stands.
+                # An unverified one already holds its sequence until a person reads it.
+                # Any other difference is a conflicting copy and the CRM refuses it.
+                return None
             result = store.execute(snapshot.revision, command)
             # A reply whose Message-ID cannot go on the wire is saved but cannot be answered.
             if (

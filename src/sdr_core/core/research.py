@@ -78,6 +78,9 @@ class FirstContactRule:
     monitor: Levels = field(default_factory=dict)
     # Required axes worth one targeted search when they are all that a good dossier lacks.
     search_first: tuple[str, ...] = ()
+    # Levels that open step 1 only when the dossier names, among its sources, the page that
+    # shows them (`levelSources`). Without that page they wait like a monitor level.
+    with_source: Levels = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -200,8 +203,17 @@ def _check_reachable(policy: DossierPolicy) -> None:
 
 
 def _first_contact(axes: Mapping[str, Axis], data: object) -> FirstContactRule:
-    require, monitor = _gate(axes, data, "first_contact", frozenset({"search_first"}))
+    extra = frozenset({"search_first", "with_source"})
+    require, monitor = _gate(axes, data, "first_contact", extra)
     assert isinstance(data, dict)
+    proven = _levels(axes, data.get("with_source", {}), "first_contact.with_source")
+    for name, levels in proven.items():
+        allowed = set(require.get(name, axes[name].points)) - set(monitor.get(name, ()))
+        if not set(levels) <= allowed - axes[name].exclude.keys():
+            raise _invalid(
+                f"first_contact.with_source.{name}",
+                "expected levels that are required or free, never an exclusion or a monitor",
+            )
     names = data.get("search_first", [])
     if (
         not isinstance(names, list)
@@ -209,7 +221,7 @@ def _first_contact(axes: Mapping[str, Axis], data: object) -> FirstContactRule:
         or len(set(names)) != len(names)
     ):
         raise _invalid("first_contact.search_first", "expected a list of axes under require")
-    return FirstContactRule(require, monitor, tuple(names))
+    return FirstContactRule(require, monitor, tuple(names), proven)
 
 
 def _follow_up(axes: Mapping[str, Axis], data: object) -> FollowUpRule:
@@ -303,6 +315,8 @@ class RecordDossier:
     research: Research
     choices: Mapping[str, str]
     evidence: Mapping[str, DecisionFact] = field(default_factory=dict)
+    # axis -> the page among the sources that shows a level under first_contact.with_source
+    level_sources: Mapping[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
 
 
 def _choice_errors(policy: DossierPolicy, choices: Mapping[str, str]) -> list[str]:
@@ -316,7 +330,13 @@ def _choice_errors(policy: DossierPolicy, choices: Mapping[str, str]) -> list[st
 
 
 def admit_dossier(policy: DossierPolicy, payload: RecordDossier) -> list[str]:
-    return _choice_errors(policy, payload.choices)
+    errors = _choice_errors(policy, payload.choices)
+    for axis, page in payload.level_sources.items():
+        if payload.choices.get(axis) not in policy.first_contact.with_source.get(axis, ()):
+            errors.append(f"levelSources.{axis}: only for a level under first_contact.with_source")
+        elif page not in payload.research.sources:
+            errors.append(f"levelSources.{axis}: the page must be one of the sources")
+    return errors
 
 
 def record_dossier(
@@ -329,7 +349,13 @@ def record_dossier(
         raise CommandRejected("research notes are required")
     from sdr_core.core import evidence
 
-    dossier = Dossier(payload.research, dict(payload.choices), at, dict(payload.evidence))
+    dossier = Dossier(
+        payload.research,
+        dict(payload.choices),
+        at,
+        dict(payload.evidence),
+        level_sources=dict(payload.level_sources),
+    )
     if prospect.dossier_reviews and at <= prospect.dossier_reviews[-1].at:
         raise CommandRejected("dossier must follow the latest review")
     if crm.operations and crm.operations.dossier.evidence:
@@ -437,6 +463,16 @@ def _off(levels: Levels, choices: Mapping[str, str], inside: bool) -> str:
     )
 
 
+def _unshown(rule: FirstContactRule, dossier: Dossier) -> str:
+    """Name the levels under `with_source` that the dossier chose without their page."""
+    return ", ".join(
+        f"{axis} is {dossier.choices.get(axis)}"
+        for axis, levels in rule.with_source.items()
+        if dossier.choices.get(axis) in levels
+        and dossier.level_sources.get(axis) not in dossier.research.sources
+    )
+
+
 def first_contact(
     policy: DossierPolicy, registry: Registry, prospect: Prospect, now: datetime
 ) -> FirstContactDecision:
@@ -464,6 +500,10 @@ def first_contact(
         return FirstContactDecision(FirstContact.RESEARCH, "tier C: " + "; ".join(result.unchecked))
     if waiting := _off(policy.first_contact.monitor, choices, inside=True):
         return FirstContactDecision(FirstContact.MONITOR, f"monitor: {waiting}")
+    if unshown := _unshown(policy.first_contact, prospect.dossier):
+        return FirstContactDecision(
+            FirstContact.MONITOR, f"monitor: {unshown} without a source that shows it"
+        )
     if result.tier == Tier.C:
         return FirstContactDecision(FirstContact.RESEARCH, f"tier C: score {result.score} below B")
     if missing := _off(policy.first_contact.require, choices, inside=False):

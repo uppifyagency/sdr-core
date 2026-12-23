@@ -246,6 +246,12 @@ class IngestMessage:
     headers: Mapping[str, str] = field(default_factory=dict)
     delivery_status: tuple[DeliveryStatus, ...] = ()
     is_delivery_report: bool = False
+    # The adapter could not verify the text: `body` is empty and a person reads the mailbox.
+    body_unverified: bool = field(default=False, metadata={"omit_empty": True})
+
+    def __post_init__(self) -> None:
+        if self.body_unverified and self.body:
+            raise ValueError("an unverified message carries no body")
 
     def header(self, name: str) -> str | None:
         found = [value for key, value in self.headers.items() if key.lower() == name.lower()]
@@ -438,7 +444,13 @@ def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress
     return Category.NEEDS_REVIEW, "not enough to classify automatically", sender
 
 
+UNVERIFIED = "the text or a repeated header could not be verified: read it in the mailbox"
+
+
 def classify(message: IngestMessage) -> Classification:
+    if message.body_unverified and message.direction is Direction.INBOUND:
+        # A cut text proves neither a stop nor its absence. The review halts only this sequence.
+        return Classification(message.id, Category.NEEDS_REVIEW, UNVERIFIED, (message.sender,))
     category, evidence, subjects = _category(message)
     if category.is_human and not (
         message.is_delivery_report or BOUNCE_SENDER.search(message.sender)

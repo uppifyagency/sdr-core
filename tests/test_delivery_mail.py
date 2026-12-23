@@ -5,6 +5,9 @@ import pytest
 
 from sdr_core.adapters.mail.base import ThreadRef
 from sdr_core.adapters.mail.fake import FakeMailbox
+from sdr_core.adapters.mail.imap_readonly import parse_message
+from sdr_core.core.codec import encode
+from sdr_core.core.inbound import UNVERIFIED, classify
 from sdr_core.core.model import Attempt, Direction, Outreach, OutreachStatus, SequenceStep
 from sdr_core.delivery.mail import Receipts, copy_id, ingest, prepared, thread_id
 
@@ -69,9 +72,22 @@ def test_ingest_preserves_references_and_rejects_partial_messages():
     assert incoming.in_reply_to == copy_id(sent.message_id)
     assert incoming.references == (incoming.in_reply_to,)
     assert incoming.body == "Unsubscribe"
-    for change in ({"body_truncated": True}, {"sender": ()}, {"date": None}, {"message_id": ""}):
+    for change in (
+        {"sender": ()},
+        {"date": None},
+        {"message_id": ""},
+        {"incomplete_headers": True},
+    ):
         with pytest.raises(ValueError):
             ingest(replace(reply, **change), Direction.INBOUND)
+    with pytest.raises(ValueError):
+        ingest(replace(reply, extra_message_ids=("<other@client.test>",)), Direction.INBOUND)
+    # Unverified text enters empty for a person to read. A Sent copy proves a send: held.
+    cut = ingest(replace(reply, body_truncated=True), Direction.INBOUND)
+    assert cut.body == "" and cut.body_unverified
+    assert encode(incoming).keys() == encode(cut).keys() - {"bodyUnverified"}
+    with pytest.raises(ValueError):
+        ingest(replace(reply, body_truncated=True), Direction.OUTBOUND)
 
 
 def test_reconcile_never_resends_or_guesses_failure(tmp_path):
@@ -101,3 +117,83 @@ def test_independent_fake_mailboxes_do_not_collide_across_contacts():
     first = FakeMailbox().send(prepared(SENDER, one, None))
     second = FakeMailbox().send(prepared(SENDER, other, None))
     assert first.thread_id != second.thread_id
+
+
+RAW = (
+    b"From: Lee <lee@client.test>\r\nTo: agent@corvino.example\r\n"
+    b"Subject: Away\r\nDate: Mon, 21 Dec 2026 10:00:00 +0100\r\n"
+    b"Message-ID: <away@client.test>\r\n%s\r\n%s"
+)
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "missing"),
+    [
+        (b"Content-Type: text/plain; charset=x-unknown\r\n", b"Back on 7 January", 0),
+        (b"Content-Transfer-Encoding: base64\r\n", b"!!not base64!!", 0),
+        (b"", b"Back on 7 January. Do not contact me again.", 3),
+        (b"Content-Type: text/plain\r\nContent-Type: text/html\r\n", b"Back soon", 0),
+    ],
+    ids=["charset", "base64", "cut-fetch", "repeated-type"],
+)
+def test_a_text_the_reader_cannot_verify_enters_for_review(headers, body, missing):
+    raw = RAW % (headers, body)
+    message = parse_message(1, raw[: len(raw) - missing], len(raw), 10_000)
+    assert message.body_truncated
+    incoming = ingest(message, Direction.INBOUND)
+    assert incoming.body == "" and incoming.body_unverified
+    item = classify(incoming)
+    assert (item.category, item.evidence, item.erasure_request) == (
+        "needs_review",
+        UNVERIFIED,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"delivery_status": (("pat@glass-bay.example", "5.1.1"),)},
+        {"sender": ("mailer-daemon@mx.client.test",)},
+        {"subject": "Undeliverable: Quiet rooms"},
+    ],
+    ids=["status", "sender", "subject"],
+)
+def test_an_unverified_delivery_report_stays_held(change):
+    raw = RAW % (b"Content-Type: text/plain; charset=x-unknown\r\n", b"Delivery failed")
+    message = replace(parse_message(1, raw, len(raw), 10_000), **change)
+    assert message.body_truncated
+    with pytest.raises(ValueError):
+        ingest(message, Direction.INBOUND)
+    assert ingest(replace(message, body_truncated=False), Direction.INBOUND)
+
+
+def test_a_report_whose_status_cannot_be_parsed_stays_held():
+    head = (
+        b'Content-Type: multipart/report; report-type=delivery-status; boundary="b"\r\n'
+        b"Subject: Not delivered: Quiet rooms\r\n"
+    )
+    parts = (
+        b"--b\r\nContent-Type: text/plain\r\n\r\nThe message was not delivered.\r\n"
+        b"--b\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.client.test"
+        b"\r\n\r\nFinal-Recipient: rfc822; pat@glass-bay.example\r\n"
+        b"Status: 5.1.1 (user unknown)\r\n--b--\r\n"
+    )
+    raw = (
+        b"From: Mail system <system@client.test>\r\nTo: agent@corvino.example\r\n"
+        b"Date: Mon, 21 Dec 2026 10:00:00 +0100\r\nMessage-ID: <dsn@client.test>\r\n"
+        + head
+        + b"\r\n"
+        + parts
+    )
+    message = parse_message(1, raw, len(raw), 10_000)
+    assert message.delivery_report and message.body_truncated and not message.delivery_status
+    with pytest.raises(ValueError):
+        ingest(message, Direction.INBOUND)
+
+    # A read receipt is not a delivery report: unverified, it waits for review.
+    receipt = raw.replace(b"report-type=delivery-status", b"report-type=disposition-notification")
+    receipt = receipt.replace(b"Content-Type: text/plain", b"Content-Type: text/plain; charset=x-x")
+    message = parse_message(1, receipt, len(receipt), 10_000)
+    assert message.body_truncated and not message.delivery_report
+    assert ingest(message, Direction.INBOUND).body_unverified

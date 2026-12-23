@@ -61,7 +61,7 @@ def test_the_targeted_search_alone_gives_the_research_lane_work():
     ("changes", "reason"),
     [
         (dict(GENERIC, timing="later"), "monitor"),
-        (dict(GENERIC, budget="unknown"), "research"),
+        (dict(GENERIC, rooms="unclear"), "research"),
         (dict(GENERIC, need="covered"), "excluded"),
         (dict(access="to_verify"), "excluded"),
         (dict(GENERIC, rooms="unclear", need="partial", timing="now"), "research"),

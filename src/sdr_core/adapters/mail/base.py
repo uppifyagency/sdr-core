@@ -69,6 +69,8 @@ class Message:
     extra_message_ids: tuple[str, ...] = ()
     delivery_status: tuple[tuple[str, str], ...] = ()  # final recipient and DSN status
     thread_id: str | None = None  # the provider's own thread, when the folder states it
+    # multipart/report of type delivery-status, even when its status is unreadable
+    delivery_report: bool = False
 
 
 @dataclass(frozen=True)

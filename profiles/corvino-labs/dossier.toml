@@ -6,9 +6,13 @@ track_access = true
 
 # A total above the threshold is not enough. Step 1 also needs every level listed in
 # `require`. A `monitor` level means the account is real but the moment is not: wait.
+# A `with_source` level opens step 1 only when `levelSources` names the page, among the
+# sources, that shows it. Here: an opening that already takes bookings or sales. Without
+# that page it waits like a monitor level. An unknown budget does not keep anyone out.
 [first_contact]
-require = { rooms = ["seen"], need = ["partial", "uncovered"], budget = ["hint", "documented"], access = ["decision_maker", "generic"] }
-monitor = { timing = ["unknown", "later"] }
+require = { rooms = ["seen"], need = ["partial", "uncovered"], access = ["decision_maker", "generic"] }
+monitor = { timing = ["unknown"] }
+with_source = { timing = ["later"] }
 search_first = []
 
 # Steps after the first ignore the rules above: step 1 already went to that address at a

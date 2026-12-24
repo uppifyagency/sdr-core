@@ -134,8 +134,11 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         group["contactedWithDeal"] += int(stage is not None and pid in contacted)
         group["won"] += int(stage == deals.DealStage.WON)
         group["lost"] += int(stage == deals.DealStage.LOST)
-    tiers = None
+    tiers = waiting = None
     if crm.operations:
+        from sdr_core.core.queue import build_queue  # The queue reads owner_tasks from here.
+
+        waiting = build_queue(crm, crm.operations, now).details["goodWithoutFirstContact"]
         tiers = Counter(
             research.score(crm.operations.dossier, crm.operations.registry, p, p.dossier).tier.value
             for p in crm.prospects.values()
@@ -162,6 +165,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         **pipeline_metrics(crm, all_accepted, inbound, calendar, now),
         "commercialProgress": progress,
         "dossierTiers": dict(tiers) if tiers is not None else None,
+        **({"goodWithoutFirstContact": waiting} if waiting is not None else {}),
         "dailyActivity": {
             "contactedBySegment": dict(by_segment),
             **({"referrals": referrals} if referrals else {}),
@@ -317,6 +321,13 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         f"Overdue: {counts(data['deals']['overdue'])}",
         "Pending owner actions:",
     ]
+    waiting = data.get("goodWithoutFirstContact")
+    if waiting is not None:
+        reasons = ", ".join(f"{reason}: {n}" for reason, n in waiting.items())
+        total = f"A or B without a first contact: {sum(waiting.values())}"
+        lines.insert(
+            lines.index("Pending owner actions:") - 3, total + (reasons and f" ({reasons})")
+        )
     if data.get("setAside"):
         lines.insert(
             2,

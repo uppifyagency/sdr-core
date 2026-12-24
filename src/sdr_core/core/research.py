@@ -317,6 +317,8 @@ class RecordDossier:
     evidence: Mapping[str, DecisionFact] = field(default_factory=dict)
     # axis -> the page among the sources that shows a level under first_contact.with_source
     level_sources: Mapping[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
+    # A verified reason to wait, found by this study: the company is parked with its dossier.
+    park_reason: str = field(default="", metadata={"omit_empty": True})
 
 
 def _choice_errors(policy: DossierPolicy, choices: Mapping[str, str]) -> list[str]:
@@ -444,6 +446,10 @@ def _research_needed(policy: DossierPolicy, dossier: Dossier | None, now: dateti
         limit = policy.max_age.days
         return f"research is {age.days} days old, the limit is {limit}: research it again"
     return None
+
+
+def fresh(policy: DossierPolicy, dossier: Dossier | None, now: datetime) -> bool:
+    return _research_needed(policy, dossier, now) is None
 
 
 @dataclass(frozen=True)

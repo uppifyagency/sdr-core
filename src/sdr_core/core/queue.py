@@ -255,6 +255,22 @@ def _history(crm, rules, owners, now):
     return sorted(rows, key=lambda row: (row["due"], row["messageId"]))
 
 
+def _good_waiting(crm: CrmState, rules: OperationsProfile, now: datetime, waiting) -> dict:
+    """Count by reason the fresh A or B dossiers that are not ready for a first contact.
+
+    A deal is past the first contact. A prospect ready to write to waits only for its turn.
+    """
+    counts = Counter()
+    for reason, pids in waiting:
+        for pid in pids if reason != "deal" else ():
+            p = crm.prospects[pid]
+            if research.fresh(rules.dossier, p.dossier, now) and (
+                research.score(rules.dossier, rules.registry, p, p.dossier).tier != research.Tier.C
+            ):
+                counts[reason] += 1
+    return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+
 def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> DailyQueue:
     rules = profile
     profile = rules.profile
@@ -301,7 +317,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         deferred[kind][reason.value].append(pid)
 
     # Every row that leaves without work or a deferral is counted under the rule that stopped it.
-    stopped = {"firstContact": Counter(), "followUp": Counter()}
+    stopped = {"firstContact": defaultdict(list), "followUp": defaultdict(list)}
     follows = []
     held_rows = {}
     for to, view in sequence.sequences(crm).items():
@@ -309,12 +325,12 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         if not view.sent and view.status == sequence.SequenceStatus.ACTIVE:
             continue  # No step went out: the prospect still counts as a first contact.
         if stop := _follow_up_stop(crm, view, busy, day):
-            stopped["followUp"][stop] += 1
+            stopped["followUp"][stop].append(pid)
             continue
         try:
             activity.check_recipient(crm, owners, pid, to)
         except CommandRejected as refused:
-            stopped["followUp"][refused.code] += 1
+            stopped["followUp"][refused.code].append(pid)
             continue
         if work.requalify_pending(crm, pid):
             defer("followUp", research.Hold.REQUALIFY, pid)
@@ -337,7 +353,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             if refused.code == "skipped":
                 deferred["followUp"]["skipped"].append(pid)
             else:
-                stopped["followUp"][refused.code] += 1
+                stopped["followUp"][refused.code].append(pid)
             continue
         follows.append(
             dict(
@@ -392,7 +408,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         elif inbound.sequence_halt(crm, pid):
             stop = "stopped_by_mail"
         if stop:
-            stopped["firstContact"][stop] += 1
+            stopped["firstContact"][stop].append(pid)
             continue
         parked = crm.parked.get(pid)
         try:
@@ -401,7 +417,7 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             sequence._check_sequence(crm, pid, to, 1, now)
             check_contact_policy(crm, pid, to, 1, now)
         except CommandRejected as refused:
-            stopped["firstContact"][refused.code] += 1
+            stopped["firstContact"][refused.code].append(pid)
             continue
         if work.requalify_pending(crm, pid):
             defer("firstContact", research.Hold.REQUALIFY, pid)
@@ -426,14 +442,14 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
                     )
                 )
             else:
-                stopped["firstContact"]["parked" if paused else "no_segment"] += 1
+                stopped["firstContact"]["parked" if paused else "no_segment"].append(pid)
             continue
         full_review = False
         if p.dossier and (policy_evidence or p.current_review):
             last = p.current_review
             if last:
                 if paused:
-                    stopped["firstContact"]["parked"] += 1
+                    stopped["firstContact"]["parked"].append(pid)
                     continue
                 outcome = last.review.outcome
                 if (
@@ -462,11 +478,11 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
                             )
                         )
                     else:
-                        stopped["firstContact"]["not_reviewable"] += 1
+                        stopped["firstContact"]["not_reviewable"].append(pid)
                     continue
                 full_review = True
         if paused:
-            stopped["firstContact"]["parked"] += 1
+            stopped["firstContact"]["parked"].append(pid)
             continue
         row = dict(prospectId=pid, email=to, name=p.name, segment=p.segment)
         if full_review:
@@ -558,6 +574,12 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     # Held follow-ups take at most half, whatever their segment, so new accounts still advance.
     held_first = sorted(held_rows.values(), key=lambda item: (item[0], item[1]["prospectId"]))
     todo = [row for _, row in held_first[: max(0, research_limit + 1) // 2]]
+    waiting = [
+        *deferred["firstContact"].items(),
+        *stopped["firstContact"].items(),
+        ("search", [row["prospectId"] for _, row in searches]),
+        ("new_study", [row["prospectId"] for rows in research_rows.values() for row in rows]),
+    ]
     # One missing axis is a shorter study than a new company, and it opens a first contact.
     searches.sort(key=lambda item: item[0])
     todo += [row for _, row in searches[: max(0, research_limit - len(todo))]]
@@ -598,7 +620,11 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             deals=moves,
             followUps=due,
             deferred=_deferred(deferred, day),
-            stopped={kind: dict(sorted(rows.items())) for kind, rows in stopped.items()},
+            stopped={
+                kind: {reason: len(pids) for reason, pids in sorted(rows.items())}
+                for kind, rows in stopped.items()
+            },
+            goodWithoutFirstContact=_good_waiting(crm, rules, now, waiting),
             historicalFollowUps=_history(crm, rules, owners, now),
             newContacts=new,
             followUpsPaused=bool(crm.follow_up_pause),

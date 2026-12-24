@@ -58,17 +58,20 @@ fact. Do not research it again only because it is listed.
 Save the research and the notes with `sdr research`. The CRM checks lengths and required
 fields and names the field it refuses. Fix that field within the same 15 minutes.
 
-If there is no hook, save the facts you found and park the company with `sdr park` and the
-reason. If a page fails to load, try another source. If no source loads, park the company
-for a short time. Choose an end date tied to the occasion.
+If there is no hook, or you verified another reason to wait, save the facts you found and
+park the company with the reason in the same turn: put `parkReason` in the dossier for a
+pause of 30 days, or use `sdr park` right after it to choose the date. If a page
+fails to load, try another source. If no source loads, park the company for a short time.
+Choose an end date tied to the occasion.
 
 A company listed as `requalify` was parked until someone studies it again. The end date
 alone does not reopen it. Look for the new fact, check the sources again and save a complete
 dossier. The same applies to a follow-up listed as `failed_attempt` or `auto_reply`.
 
 A row of `toResearch` with `missing` already qualifies on everything except the axes it
-names, usually who decides. Read its saved dossier and search only for those axes. Check
-that the occasion is still open. Then save the whole dossier again with what you found, even
+names, such as who decides, or photos that nobody could see. Read its saved dossier and
+search only for those axes. When photos are missing, open them and look. Check that the
+occasion is still open. Then save the whole dossier again with what you found, even
 if the level did not change. If it is still missing, the CRM pauses the company for 30 days.
 If no source loads, park the company for a short time instead of saving.
 

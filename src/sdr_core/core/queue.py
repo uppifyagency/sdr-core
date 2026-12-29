@@ -150,7 +150,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
         deal = crm.deals[item.prospect_id]
         offer = item.stage == deals.DealStage.OFFER and item.kind == "nudge"
         try:
-            if offer and not activity.agent_offer_wait(deal, rules.profile):
+            if offer and not activity.agent_follows_offer(deal, rules.profile):
                 raise CommandRejected("offer follow-ups belong to the owner", "owner")
             if not msg:
                 raise CommandRejected("no received message to answer", "no_message")

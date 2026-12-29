@@ -118,7 +118,7 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
         ):
             key = ("prospect", pid)
             released[key] = max(deal.at, released.get(key, deal.at))
-        elif agent_offer_wait(deal, rules.profile):
+        elif agent_follows_offer(deal, rules.profile):
             # The offer mail carries the deal's own instant, and a hold ends only after it.
             key, after = ("prospect", pid), deal.at + timedelta(microseconds=1)
             released[key] = max(after, released.get(key, after))
@@ -132,14 +132,18 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
     )
 
 
-def agent_offer_wait(deal: Deal, profile: Profile) -> bool:
-    """The agent follows up the owner's offer. Owner mail up to the deal's last move is known:
-    any later one hands the deal to the owner."""
+def agent_follows_offer(deal: Deal, profile: Profile) -> bool:
+    """The agent follows up the owner's offer, then resumes after nurture. Owner mail up to the
+    deal's last move is known: any later one hands the deal to the owner."""
+    action = deal.next_action
     return bool(
         profile.deals.offer_follow_ups == OfferFollowUps.AGENT
-        and deal.stage == DealStage.OFFER
-        and deal.next_action
-        and deal.next_action.assignee == Assignee.PROSPECT
+        and deal.offered_at
+        and action
+        and (
+            deal.stage == DealStage.NURTURE
+            or (deal.stage == DealStage.OFFER and action.assignee == Assignee.PROSPECT)
+        )
     )
 
 
@@ -753,7 +757,7 @@ def check_reply(
                 other.sender == rules.profile.mailboxes.owner
                 and (
                     (deal.handed_back_at and other.at <= deal.handed_back_at)
-                    or (agent_offer_wait(deal, rules.profile) and other.at <= deal.at)
+                    or (agent_follows_offer(deal, rules.profile) and other.at <= deal.at)
                 )
             )
             and (

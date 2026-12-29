@@ -75,7 +75,8 @@ def _blocked_follow_up(crm: CrmState, profile: Profile, deal: deals.Deal) -> boo
     """The agent would follow up this offer, but never writes to a blocked recipient."""
     msg = crm.messages.get(deal.reply_to)
     return bool(
-        activity.agent_offer_wait(deal, profile)
+        activity.agent_follows_offer(deal, profile)
+        and deal.next_action.nudge
         and msg
         and suppression.is_suppressed(crm, msg.sender)
     )

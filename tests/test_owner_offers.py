@@ -155,6 +155,8 @@ def test_the_agent_follows_up_from_the_offer_then_nurtures(sender):
     remind(flow, "nudge-2", SECOND, "The proposal stays valid until March if timing changes.")
     assert deal(flow).stage == "nurture"
     assert str(deal(flow).next_action.due) == "2027-05-18"
+    assert not queue(flow, "2027-02-18 10:00")["replies"]
+    assert reminders(flow, "2027-05-18 10:00")[0]["kind"] == "resume"
     assert flow.crm == rebuild(flow.ledger.values())
 
 

@@ -7,7 +7,7 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -97,6 +97,28 @@ class EvidencePolicy:
 
 
 @dataclass(frozen=True)
+class OccasionRule:
+    """Levels of one axis that name the day of the occasion.
+
+    An upcoming level waits for its occasion and must name the day. A current level may name
+    it. Within `window_days` of the day an occasion is current, so an upcoming level without
+    the page that shows it already sells is refused, and a waiting dossier is studied again.
+    """
+
+    axis: str
+    upcoming: tuple[str, ...]
+    current: tuple[str, ...] = ()
+    window_days: int = 90
+
+
+class Resume(StrEnum):
+    """Why a fresh dossier that waits for its occasion goes back to research, once."""
+
+    OCCASION_NEAR = "occasion_near"
+    OCCASION_UNDATED = "occasion_undated"
+
+
+@dataclass(frozen=True)
 class DossierPolicy:
     max_age: timedelta
     a_from: int
@@ -107,6 +129,7 @@ class DossierPolicy:
     follow_up: FollowUpRule | None = None
     evidence: EvidencePolicy | None = None
     track_access: bool = False
+    occasion: OccasionRule | None = None
 
 
 def _invalid(field: str, message: str) -> ProfileError:
@@ -238,6 +261,34 @@ def _follow_up(axes: Mapping[str, Axis], data: object) -> FollowUpRule:
     return FollowUpRule(require, monitor, tuple(Hold(event) for event in events))
 
 
+def _occasion(axes: Mapping[str, Axis], data: object) -> OccasionRule:
+    if not isinstance(data, dict):
+        raise _invalid("occasion", "expected a table")
+    _keys(data, "occasion.", {"axis", "upcoming", "current", "window_days"})
+    name = data.get("axis")
+    axis = axes.get(name) if isinstance(name, str) else None
+    if axis is None:
+        raise _invalid("occasion.axis", "expected a known axis")
+    found = {}
+    for key in ("upcoming", "current"):
+        levels = data.get(key, [])
+        if (
+            not isinstance(levels, list)
+            or (key == "upcoming" and not levels)
+            or any(level not in axis.points or level in axis.exclude for level in levels)
+            or len(set(levels)) != len(levels)
+            or (key == "current" and set(levels) & set(found["upcoming"]))
+        ):
+            raise _invalid(
+                f"occasion.{key}", "expected distinct levels of the axis, never an exclusion"
+            )
+        found[key] = tuple(levels)
+    days = data.get("window_days", 90)
+    if type(days) is not int or not 1 <= days <= 365:
+        raise _invalid("occasion.window_days", "expected an integer from 1 to 365")
+    return OccasionRule(axis.name, found["upcoming"], found["current"], days)
+
+
 def load_dossier_policy(profile_dir: Path) -> DossierPolicy:
     try:
         with (profile_dir / "dossier.toml").open("rb") as file:
@@ -260,6 +311,7 @@ def parse_dossier_policy(data: dict) -> DossierPolicy:
             "follow_up",
             "decision_evidence",
             "track_access",
+            "occasion",
         },
     )
     days, a, b = (data.get(key) for key in ("max_age_days", "a_from", "b_from"))
@@ -304,7 +356,10 @@ def parse_dossier_policy(data: dict) -> DossierPolicy:
         track and not {"generic", "decision_maker"}.issubset(first.require.get("access", ()))
     ):
         raise _invalid("track_access", "expected a boolean and both access levels when enabled")
-    policy = DossierPolicy(timedelta(days=days), a, b, axes, first, follow, evidence, track)
+    occasion = _occasion(named, data["occasion"]) if "occasion" in data else None
+    policy = DossierPolicy(
+        timedelta(days=days), a, b, axes, first, follow, evidence, track, occasion
+    )
     _check_reachable(policy)
     return policy
 
@@ -317,6 +372,7 @@ class RecordDossier:
     evidence: Mapping[str, DecisionFact] = field(default_factory=dict)
     # axis -> the page among the sources that shows a level under first_contact.with_source
     level_sources: Mapping[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
+    occasion_date: date | None = field(default=None, metadata={"omit_empty": True})
 
 
 def _choice_errors(policy: DossierPolicy, choices: Mapping[str, str]) -> list[str]:
@@ -329,14 +385,45 @@ def _choice_errors(policy: DossierPolicy, choices: Mapping[str, str]) -> list[st
     return errors + [f"unknown axis {key!r}" for key in sorted(extra)]
 
 
-def admit_dossier(policy: DossierPolicy, payload: RecordDossier) -> list[str]:
+def _occasion_errors(policy: DossierPolicy, payload: RecordDossier, today: date) -> list[str]:
+    rule, day = policy.occasion, payload.occasion_date
+    if rule is None:
+        return ["occasionDate: the profile names no occasion, leave it out"] if day else []
+    level = payload.choices.get(rule.axis)
+    if day is None:
+        if level not in rule.upcoming:
+            return []
+        return [
+            f"occasionDate: {rule.axis} {level} needs the day of the occasion, YYYY-MM-DD. "
+            "If you know only the period, use its first likely day"
+        ]
+    if level not in (*rule.upcoming, *rule.current):
+        return [f"occasionDate: {rule.axis} {level} names no occasion, leave occasionDate out"]
+    if day < today:
+        return [
+            f"occasionDate {day.isoformat()} has passed: record the next occasion "
+            "(edition, season, opening) or another level"
+        ]
+    if (
+        level in rule.upcoming
+        and rule.axis not in payload.level_sources
+        and (day - today).days <= rule.window_days
+    ):
+        return [
+            f"occasionDate is {(day - today).days} days away, within {rule.window_days}: "
+            f"the occasion is current, choose {rule.axis} {' or '.join(rule.current) or 'again'}"
+        ]
+    return []
+
+
+def admit_dossier(policy: DossierPolicy, payload: RecordDossier, today: date) -> list[str]:
     errors = _choice_errors(policy, payload.choices)
     for axis, page in payload.level_sources.items():
         if payload.choices.get(axis) not in policy.first_contact.with_source.get(axis, ()):
             errors.append(f"levelSources.{axis}: only for a level under first_contact.with_source")
         elif page not in payload.research.sources:
             errors.append(f"levelSources.{axis}: the page must be one of the sources")
-    return errors
+    return errors + _occasion_errors(policy, payload, today)
 
 
 def record_dossier(
@@ -355,6 +442,7 @@ def record_dossier(
         at,
         dict(payload.evidence),
         level_sources=dict(payload.level_sources),
+        occasion_date=payload.occasion_date,
     )
     if prospect.dossier_reviews and at <= prospect.dossier_reviews[-1].at:
         raise CommandRejected("dossier must follow the latest review")
@@ -533,6 +621,30 @@ def first_contact(
                 refresh_contact=True,
             )
     return FirstContactDecision(FirstContact.REVIEW)
+
+
+def resume(
+    policy: DossierPolicy, registry: Registry, prospect: Prospect, today: date
+) -> Resume | None:
+    """Why a fresh A or B dossier that waits for its occasion needs a new study, if it does.
+
+    The new dossier ends it: near the day an upcoming level is refused without its page, and
+    an upcoming level always names the day.
+    """
+    rule, dossier = policy.occasion, prospect.dossier
+    if (
+        rule is None
+        or dossier is None
+        or dossier.choices.get(rule.axis) not in rule.upcoming
+        or rule.axis in dossier.level_sources
+        or score(policy, registry, prospect, dossier).tier == Tier.C
+    ):
+        return None
+    if dossier.occasion_date is None:
+        return Resume.OCCASION_UNDATED
+    if today >= dossier.occasion_date - timedelta(days=rule.window_days):
+        return Resume.OCCASION_NEAR
+    return None
 
 
 def first_step_refusal(

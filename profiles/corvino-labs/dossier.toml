@@ -22,6 +22,16 @@ search_first = []
 [follow_up]
 hold_after = ["failed_attempt"]
 
+# An occasion is the day of the opening, renovation or change of use. `later` waits for it and
+# must name it in `occasionDate`; `now` may name it. Within `window_days` of that day the
+# occasion is current: `later` is refused without its page, and a dossier waiting at `later`
+# goes back to research once. A `later` dossier saved without a day goes back from the next day.
+[occasion]
+axis = "timing"
+upcoming = ["later"]
+current = ["now"]
+window_days = 90
+
 # Choose one level per axis. The best levels must add up to 10.
 # Any listed exclusion forces tier C, regardless of the total.
 [axes.rooms]

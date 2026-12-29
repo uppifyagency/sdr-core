@@ -286,6 +286,16 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    when its study began, so mail found during the study still needs a new check. Nothing is lifted by time alone, and `requalify` is not offered there.
    A level under `first_contact.with_source` waits as `monitor` until the dossier names,
    in `levelSources`, the page among its sources that shows it.
+   With an `[occasion]` section in `dossier.toml`, a dossier names the day of the occasion in
+   `occasionDate`: required for a level under `upcoming`, optional under `current`, refused
+   for any other level and once the day has passed. Within `window_days` (90 by default) an
+   occasion is current, so an `upcoming` level without its page in `levelSources` is refused.
+   A fresh A or B dossier that waits as `monitor` at an `upcoming` level without that page
+   enters `toResearch` once, with `resume` `occasion_near` and `occasionDate`, from the day the
+   window opens, when the list has room. Saved without the day, it enters from the next day as
+   `occasion_undated` and waits under that reason until then. These rows come first in their
+   segment, the nearest occasion first. The new dossier ends them, because it names the day
+   and a near occasion can no longer wait at an `upcoming` level.
    A fresh dossier that lacks only axes named in `first_contact.search_first` also enters
    `toResearch`, with those axes in `missing`. These rows come after held follow-ups and
    before new companies, highest score first. If a new dossier still lacks only those

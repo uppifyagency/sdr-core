@@ -50,6 +50,14 @@ it in `levelSources`, for example `{"timing": "<page URL>"}`. Fairs, galas and e
 registrations do not count as an opening. Without the page the company waits as `monitor`.
 Save the dossier in every case, including tier C.
 
+If `dossier.toml` has an `[occasion]` section, write the day of the event or opening in
+`occasionDate` (`YYYY-MM-DD`) for a level under `upcoming`, and for a level under `current`
+when you know it. If you know only the period, use its first likely day. Leave it out for
+any other level. Within `window_days` of that day the occasion is current: choose a current
+level, unless the page in `levelSources` shows it already sells. If the profile's context
+says how long the work takes and the occasion falls sooner, record the next occasion
+(edition, season, opening) instead.
+
 A missing or expired dossier comes back in `toResearch`. So does a fresh one when it lacks
 only a level worth one more search (see `missing` below). Any other fresh dossier that does not
 qualify goes to `deferred.firstContact` in `sdr queue --lane research`. Leave it there until you find a new
@@ -71,6 +79,10 @@ names, usually who decides. Read its saved dossier and search only for those axe
 that the occasion is still open. Then save the whole dossier again with what you found, even
 if the level did not change. If it is still missing, the CRM pauses the company for 30 days.
 If no source loads, park the company for a short time instead of saving.
+
+A row of `toResearch` with `resume` waits for an occasion. `occasion_near` means its
+`occasionDate` is now inside the window, and `occasion_undated` means the dossier was saved
+without the day. Check the occasion again and save a dossier with the day and today's level.
 
 A row of `toResearch` with `hold` is a follow-up that waits for this check, and a saved
 dossier can send the next step. Check the reason first. For `failed_attempt` or `auto_reply`,

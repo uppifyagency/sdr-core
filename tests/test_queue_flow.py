@@ -5,7 +5,16 @@ from collections import Counter
 
 import pytest
 from samples import research
-from test_qualification import GATED, STRICT, begun, configured, fail_second, queue, study
+from test_qualification import (
+    DISTANT,
+    GATED,
+    STRICT,
+    begun,
+    configured,
+    fail_second,
+    queue,
+    study,
+)
 from test_sequence import BUYER, CHOICES, RULES, local
 from test_sequence_integration import DUE, START, ingest
 
@@ -242,6 +251,8 @@ def test_the_queue_offers_exactly_the_steps_that_prepare_accepts():
             flow.sync(when)
             facts = research(sources=("https://acme.example/contact",))
             payload = dict(prospectId=pid, research=encode(facts), choices=CHOICES | changes)
+            if changes.get("timing") == "later":
+                payload["occasionDate"] = DISTANT
             flow.run("record_dossier", payload, when)
             data = queue(flow, when)
             listed = bool(data["followUps" if step == 2 else "newContacts"])

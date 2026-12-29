@@ -10,6 +10,7 @@ from sdr_core.core import (
     evidence,
     experiments,
     inbound,
+    notes,
     owner,
     prospecting,
     prospects,
@@ -597,6 +598,10 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             sendableNow=slots,
             nextSendAt=send_policy.burst_release(crm, policy, now),
             reportDue=report.report_due(crm, profile, now),
+            ownerNotes=[
+                dict(id=note.message_id, at=note.at, text=note.text) for note in notes.unread(crm)
+            ],
+            notesToConfirm=len(notes.to_confirm(crm)),
             replies=replies,
             deals=moves,
             followUps=due,

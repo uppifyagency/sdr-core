@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from sdr_core.core import (
     experiments,
     inbound,
+    notes,
     owner,
     research,
     segments,
@@ -401,8 +402,15 @@ def ingest_message(
     recorded: Classification | None = None,
     *,
     track_owner: bool = True,
+    track_notes: bool = True,
 ):
-    state, result = inbound.ingest_message(crm, payload, at, recorded)
+    """`track_owner` and `track_notes` are off when a ledger written before them replays."""
+    note = track_notes and payload.id not in crm.messages and notes.is_note(crm, payload)
+    state, result = inbound.ingest_message(crm, payload, at, recorded, unlinked=note)
+    if note:
+        state = notes.record(state, payload)
+        result["ownerNote"] = state.owner_notes[payload.id].status
+        return state, result
     if state.operations and payload.id not in crm.messages:
         msg = state.messages[payload.id]
         boxes = state.operations.profile.mailboxes

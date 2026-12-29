@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Generic, TypeAlias, TypeVar
 
-from sdr_core.core import activity, evidence, inbound, recipients, work
+from sdr_core.core import activity, evidence, inbound, notes, recipients, work
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.experiment_types import DeclareExperiment
 from sdr_core.core.inbound import IngestMessage
@@ -109,6 +109,7 @@ class Command:
             "record_mailbox_sync",
             "release_mail_hold",
             "close_set_aside",
+            "confirm_notes",
             "ingest_message",
             "outcome",
         ):
@@ -299,9 +300,15 @@ def rebuild(entries: Iterable[LedgerEntry]) -> CrmState:
         elif entry.command.type == "ingest_message":
             # What the message meant on arrival, even if the rules have changed since.
             payload = decode(IngestMessage, entry.command.payload, "$.payload")
-            known = inbound.recorded({k: v for k, v in entry.result.items() if k != "ownerMail"})
+            extra = ("ownerMail", "ownerNote")
+            known = inbound.recorded({k: v for k, v in entry.result.items() if k not in extra})
             crm, _ = activity.ingest_message(
-                crm, payload, entry.command.at, known, track_owner="ownerMail" in entry.result
+                crm,
+                payload,
+                entry.command.at,
+                known,
+                track_owner="ownerMail" in entry.result,
+                track_notes="ownerNote" in entry.result,
             )
         else:
             crm, _ = _run(crm, entry.command)
@@ -337,6 +344,8 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "close_erasure_task": Handler(CloseErasureTask, close_erasure_task),
     "release_recipient": Handler(ReleaseRecipient, release_recipient),
     "park": Handler(work.Park, work.park),
+    "apply_note": Handler(notes.ApplyNote, notes.apply_note),
+    "confirm_notes": Handler(notes.ConfirmNotes, notes.confirm_notes),
     "park_batch": Handler(work.ParkBatch, work.park_batch),
     "record_report": Handler(work.RecordReport, work.record_report),
     "update_deal": Handler(work.UpdateDeal, work.update_deal),

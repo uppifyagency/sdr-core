@@ -122,6 +122,16 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             snapshot = store.read()
             key = copy_id(message.message_id)
             prior = snapshot.crm.messages.get(key)
+            if (
+                prior
+                and prior.direction != direction
+                and prior.sender == mail.sender
+                and mail.sender in prior.to + prior.cc
+                and message.sender == (mail.sender,)
+            ):
+                # Mail the send mailbox wrote to itself sits in Sent and in the inbox.
+                # The first copy read stands, and Sent is scanned first.
+                return None
             # Later evidence must not change the command fingerprint on rescan.
             resolved = prior.thread_id if prior else thread_id(thread) if thread else None
             payload = ingest(message, direction, resolved)

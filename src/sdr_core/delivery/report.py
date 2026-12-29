@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sdr_core.adapters.mail.base import MESSAGE_ID, Message, MessageId, PreparedMessage
@@ -58,6 +60,28 @@ def _find(mail: MailBinding, request: PreparedMessage) -> Message | None:
         cursor = batch.next_cursor
 
 
+def _write(path: Path, text: str) -> None:
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("w", encoding="utf-8", newline="") as stream:
+        stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(path)
+
+
+def _confirm_notes(host: Delivery, day: str, listed: Path) -> None:
+    """Once the day's report is recorded, the notes it listed reached the owner."""
+    snap = host.checked()
+    recorded = snap.ledger.get(CommandId(f"report:{day}"))
+    key = CommandId(f"notes:{day}")
+    if not recorded or key in snap.ledger or not listed.is_file():
+        return
+    ids = json.loads(listed.read_text(encoding="utf-8"))
+    if ids:
+        payload = {"messageIds": ids, "receipt": recorded.result["receipt"]}
+        host.store.execute(snap.revision, Command(key, "confirm_notes", host.clock(), payload))
+
+
 def run_report(host: Delivery) -> None:
     """Called before ordinary sync. Only a verified Sent copy closes the day."""
     mode = host.report_mode
@@ -68,10 +92,12 @@ def run_report(host: Delivery) -> None:
     snap = host.checked()
     profile = host.rules.profile
     now = host.clock()
-    if not report_due(snap.crm, profile, now):
-        return
     day = profile.calendar.local_date(now).isoformat()
     path = directory / "reports" / f"{day}.txt"
+    listed = path.with_suffix(".notes.json")
+    _confirm_notes(host, day, listed)
+    if not report_due(snap.crm, profile, now):
+        return
     journal = Receipts(directory)
     if not path.exists():
         path.parent.mkdir(mode=0o700, exist_ok=True)
@@ -80,13 +106,11 @@ def run_report(host: Delivery) -> None:
             fresh = not journal.quarantined()
         except SendRejected:
             fresh = False
-        text = report_text(report(snap.crm, profile, now), fresh=fresh)
-        temporary = path.with_suffix(".tmp")
-        with temporary.open("w", encoding="utf-8", newline="") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary.replace(path)
+        data = report(snap.crm, profile, now)
+        notes = [row["messageId"] for row in data.get("ownerNotes", {}).get("toConfirm", [])]
+        # The text is the commit point: the notes it lists are always saved before it.
+        _write(listed, json.dumps(notes))
+        _write(path, report_text(data, fresh=fresh))
     if mode is not ReportMode.SEND:
         return
     owner = profile.owner.email
@@ -125,3 +149,4 @@ def run_report(host: Delivery) -> None:
                 {"receipt": copy_id(proof.message_id)},
             ),
         )
+        _confirm_notes(host, day, listed)

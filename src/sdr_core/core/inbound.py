@@ -622,7 +622,10 @@ def ingest_message(
     payload: IngestMessage,
     at: datetime,
     recorded: Classification | None = None,
+    *,
+    unlinked: bool = False,
 ) -> tuple[CrmState, JsonObject]:
+    """`unlinked`: the message concerns no prospect, whatever its thread or addresses say."""
     classification = recorded or classify(payload)
     if recorded is None and crm.operations:
         boxes = crm.operations.profile.mailboxes
@@ -643,7 +646,7 @@ def ingest_message(
             raise CommandRejected(f"conflicting message for id {payload.id}")
         return crm, _result(classification, stored)
     category = classification.category
-    linked = _linked(crm, payload, classification.subjects)
+    linked = set() if unlinked else _linked(crm, payload, classification.subjects)
     halts = payload.direction is Direction.INBOUND and halts_sequence(crm, classification)
     message = Message(
         id=payload.id,

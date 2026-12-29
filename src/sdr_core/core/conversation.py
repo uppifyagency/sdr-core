@@ -7,10 +7,11 @@ from sdr_core.core.suppression import _mailbox
 
 
 def read_message(snap: Snapshot, key: str) -> JsonObject:
-    """Errors name IDs only: message text never enters them."""
+    """Errors name IDs only: message text never enters them. Owner mail is readable too:
+    an offer follow-up starts from the owner's offer, even from its Sent copy."""
     msg = snap.crm.messages.get(key)
-    if not msg or msg.direction != Direction.INBOUND:
-        raise ValueError("no inbound message has this ID")
+    if not msg or (msg.direction != Direction.INBOUND and not msg.owner_mail):
+        raise ValueError("no inbound message or owner mail has this ID")
     texts = _mail_texts(snap)
     return encode(
         dict(

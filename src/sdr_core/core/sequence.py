@@ -391,6 +391,8 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
                 f"step {payload.step} goes on the step-1 thread {thread}: leave subject out"
             )
         first = view.sent[0].subject
+        # A subject stored before the encoding check must not reach the prospect again.
+        content_policy.check_characters(first)
         subject = first if REPLY_PREFIX.match(first) else "Re: " + first
     elif payload.subject is None or not payload.subject.strip():
         raise CommandRejected("step 1 needs a subject")

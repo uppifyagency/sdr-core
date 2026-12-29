@@ -11,8 +11,10 @@ from test_statechart import COLLEAGUE, QUESTION, THREAD, WEDNESDAY, queue
 
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import CommandRejected, rebuild
+from sdr_core.core.conversation import read_message
 from sdr_core.core.operations_profile import OperationsProfile, _digest
 from sdr_core.core.report import report
+from sdr_core.core.store import Snapshot
 from sdr_core.profile import ProfileError, parse_profile
 
 OWNER = RULES.profile.mailboxes.owner
@@ -148,6 +150,8 @@ def test_the_agent_follows_up_from_the_offer_then_nurtures(sender):
     (row,) = reminders(flow, FIRST)
     assert row["offerMessageId"] == "offer" and row["replyTo"] == "buyer"
     assert row["stage"] == "offer" and row["kind"] == "nudge"
+    snap = Snapshot(flow.revision, local(FIRST), flow.crm, flow.ledger)
+    assert read_message(snap, row["offerMessageId"])["message"]["body"] == OFFER
     remind(flow, "nudge-1", FIRST, "Shall I hold the delivery slot in the proposal for you?")
     assert (deal(flow).next_action.nudge, str(deal(flow).next_action.due)) == (2, "2027-02-17")
     assert not reminders(flow, "2027-02-16 10:00")

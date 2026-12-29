@@ -1,6 +1,7 @@
 """Owner notes: self-mail from the send mailbox, applied by the agent within CRM limits."""
 
 import shutil
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
@@ -8,9 +9,11 @@ from test_deal_progress import opened
 from test_sequence import AGENT, BUYER, EXAMPLE, RULES, Flow, local
 from test_statechart import THREAD, WEDNESDAY
 
+from sdr_core.adapters.mail.base import Message as MailMessage
 from sdr_core.adapters.mail.fake import FakeMailbox
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command, CommandRejected, rebuild
+from sdr_core.core.model import Direction
 from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.queue import build_queue
 from sdr_core.core.report import report, report_text
@@ -18,7 +21,7 @@ from sdr_core.core.store import Store
 from sdr_core.delivery.binding import MailBinding
 from sdr_core.delivery.cycle import Delivery, configure
 from sdr_core.delivery.inbox import read_mail
-from sdr_core.delivery.mail import Receipts, copy_id
+from sdr_core.delivery.mail import Receipts, copy_id, ingest
 from sdr_core.delivery.report import ReportMode, run_report
 from sdr_core.lanes.queue import Lane, choose_lane
 
@@ -104,6 +107,32 @@ def test_self_mail_with_another_recipient_is_not_a_note(changes):
     flow = companies()
     assert "ownerNote" not in note(flow, "n1", "Bright Field signed.", **changes)
     assert not flow.crm.owner_notes
+
+
+def test_self_mail_with_a_blind_copy_is_not_a_note():
+    """The owner may write to itself and Bcc a prospect: that mail reaches someone outside."""
+    sent = MailMessage(
+        uid=1,
+        message_id="<n1@corvino-labs.example>",
+        in_reply_to="",
+        references=(),
+        sender=(AGENT,),
+        to=(AGENT,),
+        cc=(),
+        subject="Offer",
+        date=local(NOTE_DAY),
+        body="Bright Field: here is the plan.",
+        body_truncated=False,
+        auto_headers={},
+        bcc=("info@brightfield.example",),
+    )
+    payload = ingest(sent, Direction.OUTBOUND)
+    assert payload.blind_copied
+    flow = companies()
+    assert "ownerNote" not in flow.run("ingest_message", encode(payload), NOTE_DAY)
+    assert not flow.crm.owner_notes
+    plain = ingest(replace(sent, bcc=()), Direction.OUTBOUND)
+    assert "blindCopied" not in encode(plain)
 
 
 def test_without_an_owner_mailbox_of_its_own_no_self_mail_is_a_note(tmp_path):

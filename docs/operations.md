@@ -275,11 +275,14 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    `experiment`. The last one means that a running experiment assigns them a variant it
    does not define. Declare a new experiment on that dimension to assign them again.
    Follow-ups wait as `review`, `timing`, `contact`, `requalify`, `failed_attempt` or
-   `auto_reply`. A complete dossier recorded after the event lifts the last three.
-   `toResearch` also offers held follow-ups, with the reason in `hold`, so a new check can
-   lift the hold. `failed_attempt` and `auto_reply` are offered as soon as the list has room.
-   `review`, `timing` and `contact` are offered when the dossier is missing or expired. They
-   take at most half of the list, rounded up. A dossier from the research lane has the time
+   `auto_reply`. A complete dossier recorded after the event lifts the last three. A failed
+   attempt holds nothing once the same step is accepted for the same address with a later
+   reservation. `toResearch` also offers held follow-ups, with the reason in `hold`, so a new
+   check can lift the hold. `failed_attempt` and `auto_reply` are offered as soon as the list
+   has room. `review`, `timing` and `contact` are offered when the dossier is missing or
+   expired. They take at most half of the list, rounded up, and keep that half in the send
+   window even when enough companies are ready and no new research is offered. The daily
+   report counts `failed_attempt` and `auto_reply` holds until a new dossier lifts them. A dossier from the research lane has the time
    when its study began, so mail found during the study still needs a new check. Nothing is lifted by time alone, and `requalify` is not offered there.
    A level under `first_contact.with_source` waits as `monitor` until the dossier names,
    in `levelSources`, the page among its sources that shows it.

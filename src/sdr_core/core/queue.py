@@ -556,12 +556,12 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         bool(p.dossier and calendar.local_date(p.dossier.at) == day) for p in crm.prospects.values()
     )
     added = sum(calendar.local_date(p.created_at) == day for p in crm.prospects.values())
-    research_limit = (
-        min(20, 60 - studied) if window and sum(counts.values()) < remaining + cap else 0
-    )
+    study_limit = min(20, 60 - studied) if window else 0
+    research_limit = study_limit if sum(counts.values()) < remaining + cap else 0
     # Held follow-ups take at most half, whatever their segment, so new accounts still advance.
+    # They keep that half when enough accounts are ready: only a new dossier moves them on.
     held_first = sorted(held_rows.values(), key=lambda item: (item[0], item[1]["prospectId"]))
-    todo = [row for _, row in held_first[: max(0, research_limit + 1) // 2]]
+    todo = [row for _, row in held_first[: max(0, study_limit + 1) // 2]]
     # One missing axis is a shorter study than a new company, and it opens a first contact.
     searches.sort(key=lambda item: item[0])
     todo += [row for _, row in searches[: max(0, research_limit - len(todo))]]

@@ -197,6 +197,13 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
             for p in crm.prospects.values()
             if p.dossier
         )
+    held = {}
+    if crm.operations:
+        from sdr_core.core.queue import build_queue  # the queue imports this module
+
+        counts = build_queue(crm, crm.operations, now).details["deferred"]["followUp"]["counts"]
+        events = (research.Hold.FAILED_ATTEMPT, research.Hold.AUTO_REPLY)
+        held = {reason: n for reason, n in counts.items() if reason in events}
     actions, alerts = owner_tasks(crm, profile, now)
     # Unread mail the reader set aside: it holds its sender until a person closes it.
     aside = sum(
@@ -226,6 +233,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         },
         "inboundKnown": known,
         **({"setAside": aside} if aside else {}),
+        **({"heldFollowUps": held} if held else {}),
         **({"ownerNotes": noted} if (noted := owner_notes(crm, profile)) else {}),
         "mailboxSyncedAt": synced.isoformat() if synced else None,
         "byMessageDate": _counts(categories) if known else None,
@@ -401,6 +409,8 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
             f"Mail set aside unread: {data['setAside']}. Read it in the mailbox and close "
             "each review in replies.",
         )
+    if held := data.get("heldFollowUps"):
+        lines.insert(2, f"Follow-ups held until a new dossier: {counts(held)}")
     if stalled := data.get("firstContactsStalled"):
         lines.insert(
             1,

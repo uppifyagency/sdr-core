@@ -147,8 +147,10 @@ def _conversations(crm, rules, owners, now, busy, prepared):
         msg = crm.messages.get(item.reply_to)
         if msg and msg.sender in busy:
             continue
+        deal = crm.deals[item.prospect_id]
+        offer = item.stage == deals.DealStage.OFFER and item.kind == "nudge"
         try:
-            if item.stage == deals.DealStage.OFFER and item.kind == "nudge":
+            if offer and not activity.agent_follows_offer(deal, rules.profile):
                 raise CommandRejected("offer follow-ups belong to the owner", "owner")
             if not msg:
                 raise CommandRejected("no received message to answer", "no_message")
@@ -167,6 +169,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
                 "email": msg.sender,
                 "threadId": msg.thread_id,
                 "preparedId": prepared.get((item.prospect_id, msg.sender, Reply(msg.id))),
+                **({"offerMessageId": deal.offer_message_id} if offer else {}),
             }
         )
     return replies, dict(reminders=reminders, blocked=blocked)

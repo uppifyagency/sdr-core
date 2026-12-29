@@ -150,5 +150,5 @@ def test_cli_reads_without_writing(tmp_path, capsys):
     assert main([*args, "--message-id", "missing"]) == 2
     output = capsys.readouterr()
     assert not output.out
-    assert output.err == "sdr read-message: no inbound message has this ID\n"
+    assert output.err == "sdr read-message: no inbound message or owner mail has this ID\n"
     assert files(tmp_path) == before

@@ -7,6 +7,7 @@ from enum import StrEnum
 
 from sdr_core.core.identity import MessageId, ProspectId
 from sdr_core.profile.calendar import BusinessCalendar, utc
+from sdr_core.profile.schema import OfferFollowUps
 
 # After this many resumptions without an answer, the last nudge closes the deal as lost.
 MAX_RESUMES = 2
@@ -326,7 +327,11 @@ class Deal:
         return replace(self._move(DealStage.CALL_BOOKED, at, action), pending_handoff=None)
 
     def offer_sent(
-        self, at: datetime, calendar: BusinessCalendar, answering: bool = False
+        self,
+        at: datetime,
+        calendar: BusinessCalendar,
+        answering: bool = False,
+        by: OfferFollowUps = OfferFollowUps.OWNER,
     ) -> "Deal":
         """A reply the agent owes still goes first. The wait for an answer starts after it."""
         self._check_open(at)
@@ -337,14 +342,29 @@ class Deal:
         )
         if self._owed and not answering:
             return offered._move(DealStage.OFFER, at, self.next_action)
-        return offered._offer_task(at, calendar)
+        return offered._offer_wait(at, calendar, by)
 
-    def _offer_task(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
+    def _offer_wait(self, at: datetime, calendar: BusinessCalendar, by: OfferFollowUps) -> "Deal":
+        """Both schedules are the same: three workdays, then eight from the offer."""
+        if by == OfferFollowUps.AGENT:
+            return self._wait(DealStage.OFFER, at, calendar)
         day = calendar.local_date(at)
         task = NextAction(
             Assignee.OWNER, "Follow up on the offer (1)", calendar.add_workdays(day, 3), day, 1
         )
         return self._move(DealStage.OFFER, at, task)
+
+    def offer_follow_ups_by(self, by: OfferFollowUps) -> "Deal":
+        """Hand a pending offer follow-up to whoever the profile now names, on the same dates."""
+        action = self.next_action
+        if self.stage != DealStage.OFFER or not action or not action.nudge:
+            return self
+        if by == OfferFollowUps.AGENT:
+            follow_up = replace(action, assignee=Assignee.PROSPECT, action="Await reply")
+        else:
+            label = f"Follow up on the offer ({action.nudge})"
+            follow_up = replace(action, assignee=Assignee.OWNER, action=label)
+        return replace(self, next_action=follow_up)
 
     def owner_follow_up(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
         self._check_open(at)
@@ -368,7 +388,9 @@ class Deal:
         action = NextAction(Assignee.PROSPECT, "Await reply", calendar.add_workdays(day, 3), day, 1)
         return self._move(stage, at, action)
 
-    def sent(self, at: datetime, calendar: BusinessCalendar) -> "Deal":
+    def sent(
+        self, at: datetime, calendar: BusinessCalendar, by: OfferFollowUps = OfferFollowUps.OWNER
+    ) -> "Deal":
         """Apply an accepted agent reply, nudge or resumption."""
         self._check_open(at)
         day = calendar.local_date(at)
@@ -390,7 +412,7 @@ class Deal:
             second = max(calendar.add_workdays(day, 1), target)
             return replace(self, at=at, next_action=replace(action, due=second, nudge=2))
         if self.stage == DealStage.OFFER and self.offered_at:
-            return self._offer_task(at, calendar)
+            return self._offer_wait(at, calendar, by)
         waiting = self._wait(self._active_stage, at, calendar)
         if self.stage == DealStage.NURTURE:
             return replace(waiting, resumes=self.resumes + 1)

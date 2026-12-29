@@ -39,20 +39,33 @@ ownerPending and one ownerAlerts entry per deal after another workday.
 Use alertId to deduplicate across reads. These are persistent views of open
 work. They send no notifications and disappear when the task clears.
 
-An unreceipted Sent copy from the shared sender to a known contact on one
-open deal counts as owner mail. This assumes only the owner and CRM use
-that sender. Matching open attempts defer attribution until reconciliation.
+An unreceipted Sent copy from the shared sender on one open deal counts as
+owner mail when it goes to a known contact or to an address that already
+sent a human reply about the prospect. A copy with no other link joins the
+prospect that address wrote about. Our own mailboxes never count, and a
+forward to a colleague who never wrote stays out. This assumes only the
+owner and CRM use that sender. Matching open attempts defer attribution until reconciliation.
 An owner message with an English offer phrase or priced amount in the new
 body records the offer, retains the message ID and clears the handoff.
 Detection is heuristic. Review ambiguous mail and use offer_sent for a
 missed offer. A duplicate offer_sent cannot reset the active schedule.
 
-The owner follows up at three and eight workdays from the start of the
-wait. A late first follow-up leaves at least one workday before the second.
-A manual offer preserves an outstanding reply and starts the wait after
-that answer. Owner mail on or after each due date advances the task. After
-the second follow-up the deal enters 90-day nurture. No automatic offer
-reminder is authorized. Existing owner holds still apply.
+Offer follow-ups fall three and eight workdays after the local day of the
+offer mail, even when the CRM reads it later. A late first follow-up leaves
+at least one workday before the second. A manual offer preserves an
+outstanding reply and starts the wait after that answer. After the second
+follow-up the deal enters 90-day nurture.
+
+The profile key `offer_follow_ups` in `[deals]` names who sends them. With
+`owner`, the default, they are owner tasks. Owner mail on or after each due
+date advances the task, and the CRM refuses agent reminders on an offer.
+With `agent`, the offer starts the prospect wait of an agent nudge. The
+queue lists each follow-up with offerMessageId, null for a manual offer.
+The offer mail holds neither these follow-ups nor the resumption after
+nurture. Any later owner mail hands the deal to the owner and does not
+restart the count. The agent never writes to a blocked recipient: the
+follow-up becomes an owner task that says so. A new choice moves pending
+follow-ups between owner tasks and prospect waits on the same dates.
 
 ## Compatibility
 
@@ -60,7 +73,8 @@ Earlier public records need no qualification fields. Store reads move
 imported string-only qualification maps to historicalQualification without
 counting them. Empty new fields stay out of draft digests. Historical
 commands retain their original results and rebuild under the previous
-offer and handoff rules. Old offer reminders are blocked at admission.
+offer and handoff rules. Old offer reminders are blocked at admission unless the profile names the
+agent.
 
 ## Reading the report
 

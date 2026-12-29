@@ -101,6 +101,11 @@ to = "marta@corvino-labs.example"
 # channel = "mail"
 # to = "ops@corvino-labs.example"
 
+# Optional: who follows up an offer the owner sent, "owner" (default) or "agent".
+# The agent never writes to a blocked recipient; any later owner mail hands the deal back.
+# [deals]
+# offer_follow_ups = "agent"
+
 # Footer appended to emails sent to each listed country; other countries get none.
 # US mail needs a postal address (CAN-SPAM).
 [legal_footer]

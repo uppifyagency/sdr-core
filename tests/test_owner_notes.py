@@ -11,6 +11,7 @@ from test_statechart import THREAD, WEDNESDAY
 from sdr_core.adapters.mail.fake import FakeMailbox
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command, CommandRejected, rebuild
+from sdr_core.core.operations_profile import OperationsProfile
 from sdr_core.core.queue import build_queue
 from sdr_core.core.report import report, report_text
 from sdr_core.core.store import Store
@@ -20,7 +21,6 @@ from sdr_core.delivery.inbox import read_mail
 from sdr_core.delivery.mail import Receipts, copy_id
 from sdr_core.delivery.report import ReportMode, run_report
 from sdr_core.lanes.queue import Lane, choose_lane
-from sdr_core.profile import ProfileError, load_profile
 
 NOTE_DAY = "2027-01-06 09:00"  # a Wednesday
 LATER = "2027-01-06 12:00"
@@ -106,20 +106,20 @@ def test_self_mail_with_another_recipient_is_not_a_note(changes):
     assert not flow.crm.owner_notes
 
 
-@pytest.mark.parametrize("field", ["owner", "report"])
-def test_no_mail_the_crm_sends_can_be_addressed_to_the_send_mailbox(tmp_path, field):
+def test_without_an_owner_mailbox_of_its_own_no_self_mail_is_a_note(tmp_path):
+    """The report goes to the owner: when the owner reads the send mailbox, it is self-mail.
+    Profiles like this one still load, so ledgers that adopted them still replay."""
     directory = tmp_path / "profile"
     shutil.copytree(EXAMPLE, directory)
     toml = directory / "profile.toml"
-    text = toml.read_text()
-    if field == "owner":
-        text = text.replace('owner = "marta@corvino-labs.example"', f'owner = "{AGENT}"')
-    else:
-        text = text.replace('to = "marta@corvino-labs.example"', f'to = "{AGENT}"')
-    toml.write_text(text)
-    with pytest.raises(ProfileError) as error:
-        load_profile(directory)
-    assert {"mailboxes.owner", "report.to"} & {i.field for i in error.value.issues}
+    toml.write_text(toml.read_text().replace("marta@corvino-labs.example", AGENT))
+    shared = OperationsProfile.load(directory)
+    assert shared.profile.mailboxes.owner == shared.profile.report.to == AGENT
+    flow = companies()
+    flow.run("configure_operations", encode(shared), "2027-01-05 08:00")
+    assert "ownerNote" not in note(flow, "n1", "Daily report for 2027-01-06")
+    assert not flow.crm.owner_notes
+    assert flow.crm == rebuild(flow.ledger.values())
 
 
 def _scan(tmp_path, folders):

@@ -132,7 +132,7 @@ def test_research_age_is_an_exclusive_limit_and_requeues_only_new_contacts():
 
 def test_record_dossier_preserves_prior_state_and_separates_policy_from_replay():
     payload = RecordDossier(BISTRO.id, research(), {"old": "yes"})
-    assert len(admit_dossier(POLICY, payload)) == len(POLICY.axes) + 1
+    assert len(admit_dossier(POLICY, payload, AT.date())) == len(POLICY.axes) + 1
     with pytest.raises(CommandRejected, match="unknown prospect"):
         record_dossier(CrmState(), payload, AT)
     original = CrmState({BISTRO.id: BISTRO})

@@ -235,6 +235,8 @@ class Dossier:
     identity: str | None = field(default=None, metadata={"omit_empty": True})
     # axis -> the source page that shows a level which opens step 1 only with proof
     level_sources: Mapping[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
+    # The day of the event or opening the dossier waits for, under the profile's occasion rule.
+    occasion_date: date | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass(frozen=True)

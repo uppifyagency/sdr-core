@@ -249,8 +249,10 @@ def targeted_search(
 
 def record_dossier(crm: CrmState, payload: research.RecordDossier, at: datetime):
     rules = crm.operations
-    if rules and (errors := research.admit_dossier(rules.dossier, payload)):
-        raise CommandRejected("; ".join(errors))
+    if rules:
+        today = rules.profile.calendar.local_date(at)
+        if errors := research.admit_dossier(rules.dossier, payload, today):
+            raise CommandRejected("; ".join(errors))
     updated, result = research.record_dossier(crm, payload, at)
     prospect = updated.prospects[payload.prospect_id]
     if rules and not research.first_step_refusal(rules.dossier, rules.registry, prospect, at):

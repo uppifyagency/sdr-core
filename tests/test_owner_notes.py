@@ -173,6 +173,33 @@ def _scan(tmp_path, folders):
     return store.read().crm.owner_notes[copy_id("<note-1@corvino-labs.example>")]
 
 
+def test_a_blind_copy_stored_before_the_flag_existed_rereads_without_a_hold(tmp_path):
+    """Ledgers written before `blindCopied` hold such mail without it. A rescan must not
+    turn the same copy into a conflict that stops every send."""
+    store = Store(tmp_path)
+    configure(store, RULES, local(NOTE_DAY))
+    box = FakeMailbox()
+    mail = MailBinding(RULES.profile, box)
+    fields = dict(
+        message_id="<plan-1@corvino-labs.example>",
+        sender=(mail.sender,),
+        to=(mail.sender,),
+        bcc=("info@brightfield.example",),
+        subject="Plan",
+        body="Bright Field: here is the plan.",
+        date=local(NOTE_DAY),
+    )
+    box.deliver(mail.sender, "Sent", **fields)
+    (message,) = box.fetch(mail.sender, "Sent", None, 10).messages
+    old = encode(ingest(message, Direction.OUTBOUND))
+    del old["blindCopied"]
+    key = copy_id(fields["message_id"])
+    snap = store.read()
+    store.execute(snap.revision, Command(f"ingest:{key}", "ingest_message", local(NOTE_DAY), old))
+    read_mail(store, mail, local(LATER))
+    assert not Receipts(tmp_path).quarantined()
+
+
 def test_both_copies_of_a_note_read_together_make_one_unread_note(tmp_path):
     assert _scan(tmp_path, [("Sent", "INBOX")]).status == "unread"
 

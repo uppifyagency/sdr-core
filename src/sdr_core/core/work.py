@@ -164,7 +164,8 @@ def update_deal(
                     else deal._wait(DealStage.OFFER, at, calendar)
                 )
             else:
-                new = deal.offer_sent(at, calendar, answering)
+                by = rules_of(crm).profile.deals.offer_follow_ups
+                new = deal.offer_sent(at, calendar, answering, by)
         case Transition.NURTURE:
             new = deal.nurture(at, calendar, payload.reason, payload.resume_on)
         case Transition.WON | Transition.LOST:

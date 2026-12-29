@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import time, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from typing import NewType
 
 from sdr_core.core.identity import EmailAddress
@@ -112,6 +113,18 @@ class Screening:
     restricted_mail_domains: tuple[str, ...] = ()  # addresses there are never contacted
 
 
+class OfferFollowUps(StrEnum):
+    OWNER = "owner"
+    AGENT = "agent"
+
+
+@dataclass(frozen=True)
+class Deals:
+    """Who follows up an offer the owner sent. The agent never writes to a blocked recipient."""
+
+    offer_follow_ups: OfferFollowUps = OfferFollowUps.OWNER
+
+
 @dataclass(frozen=True)
 class Profile:
     company: Company
@@ -129,6 +142,7 @@ class Profile:
     pricing: Pricing
     content: Content = Content()
     screening: Screening = Screening()
+    deals: Deals = Deals()
     labels: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     web_search_language: LanguageCode | None = None
     web_first: bool = False

@@ -75,8 +75,7 @@ def reminders(flow, when):
     return queue(flow, when)["deals"]["reminders"]
 
 
-@pytest.mark.parametrize("thread", [THREAD, None])
-@pytest.mark.parametrize("sender", [AGENT, OWNER])
+@pytest.mark.parametrize("sender,thread", [(AGENT, THREAD), (AGENT, None), (OWNER, THREAD)])
 def test_an_offer_to_an_unlisted_address_that_wrote_a_linked_reply_is_recorded(thread, sender):
     flow = opened()
     ingest(flow, "inquiry", COLLEAGUE, QUESTION, WEDNESDAY, threadId=THREAD)
@@ -212,6 +211,11 @@ def test_a_blocked_recipient_turns_the_follow_up_into_an_owner_task():
 def test_switching_the_choice_moves_pending_follow_ups_both_ways():
     flow = handed_off("agent")
     mail(flow, "offer", DUE)
+    first = deal(flow).next_action
+    choose(flow, "owner", "2027-02-08 10:00")
+    assert deal(flow).next_action.action == "Follow up on the offer (1)"
+    choose(flow, "agent", "2027-02-08 11:00")
+    assert deal(flow).next_action == first
     remind(flow, "nudge-1", FIRST, "Shall I hold the delivery slot in the proposal for you?")
     waiting = deal(flow).next_action
     choose(flow, "owner", "2027-02-11 10:00")

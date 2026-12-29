@@ -466,7 +466,11 @@ def _admit_reminder(crm: CrmState, pid: ProspectId) -> None:
     if crm.operations is None or deal is None or deal.next_action is None:
         return
     reminder = deal.stage == DealStage.NURTURE or deal.next_action.assignee == Assignee.PROSPECT
-    if reminder and deal.stage == DealStage.OFFER:
+    if (
+        reminder
+        and deal.stage == DealStage.OFFER
+        and not activity.agent_offer_wait(deal, crm.operations.profile)
+    ):
         raise CommandRejected("offer follow-ups belong to the owner", "owner")
     if reminder and any(pid in held for held in activity.index(crm, crm.operations).holds.values()):
         raise CommandRejected(

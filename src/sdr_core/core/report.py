@@ -2,10 +2,11 @@
 
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from statistics import median
 
-from sdr_core.core import deals, experiments, research, send_policy, sequence
+from sdr_core.core import activity, deals, experiments, research, send_policy, sequence, suppression
 from sdr_core.core.codec import JsonObject
 from sdr_core.core.inbound import SET_ASIDE
 from sdr_core.core.model import (
@@ -70,6 +71,16 @@ def _inbound(crm: CrmState):
             yield message, classification.category if classification else Category.NEEDS_REVIEW
 
 
+def _blocked_follow_up(crm: CrmState, profile: Profile, deal: deals.Deal) -> bool:
+    """The agent would follow up this offer, but never writes to a blocked recipient."""
+    msg = crm.messages.get(deal.reply_to)
+    return bool(
+        activity.agent_offer_wait(deal, profile)
+        and msg
+        and suppression.is_suppressed(crm, msg.sender)
+    )
+
+
 def owner_tasks(crm: CrmState, profile: Profile, now: datetime):
     """One outstanding task per deal, even after the prospect writes again."""
     calendar = profile.calendar
@@ -77,7 +88,10 @@ def owner_tasks(crm: CrmState, profile: Profile, now: datetime):
     actions, alerts = [], []
     for pid, deal in sorted(crm.deals.items()):
         task = deal.pending_handoff or deal.next_action
-        if not task or task.assignee != deals.Assignee.OWNER:
+        if _blocked_follow_up(crm, profile, deal):
+            action = f"Follow up on the offer ({task.nudge}) yourself: the recipient is blocked"
+            task = replace(task, action=action)
+        elif not task or task.assignee != deals.Assignee.OWNER:
             continue
         row = {
             "prospectId": pid,

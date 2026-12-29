@@ -251,6 +251,9 @@ class IngestMessage:
     # The reader could not read this message whole for an hour while it read others. Only
     # its sender is known: it holds every prospect of that address and company for a person.
     set_aside: bool = field(default=False, metadata={"omit_empty": True})
+    # Mail addressed to its own sender alone carried a Bcc, so it reached someone else. Set only
+    # for that shape, so rescans of every other message keep their command fingerprint.
+    blind_copied: bool = field(default=False, metadata={"omit_empty": True})
 
     def __post_init__(self) -> None:
         if self.body_unverified and self.body:
@@ -622,7 +625,10 @@ def ingest_message(
     payload: IngestMessage,
     at: datetime,
     recorded: Classification | None = None,
+    *,
+    unlinked: bool = False,
 ) -> tuple[CrmState, JsonObject]:
+    """`unlinked`: the message concerns no prospect, whatever its thread or addresses say."""
     classification = recorded or classify(payload)
     if recorded is None and crm.operations:
         boxes = crm.operations.profile.mailboxes
@@ -643,7 +649,7 @@ def ingest_message(
             raise CommandRejected(f"conflicting message for id {payload.id}")
         return crm, _result(classification, stored)
     category = classification.category
-    linked = _linked(crm, payload, classification.subjects)
+    linked = set() if unlinked else _linked(crm, payload, classification.subjects)
     halts = payload.direction is Direction.INBOUND and halts_sequence(crm, classification)
     message = Message(
         id=payload.id,

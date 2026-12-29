@@ -41,6 +41,9 @@ class QueueSummary(Protocol):
     """
 
     @property
+    def owner_notes(self) -> tuple[MessageId, ...]: ...
+
+    @property
     def replies(self) -> tuple[PendingReply, ...]: ...
 
     @property
@@ -86,6 +89,7 @@ class Snapshot:
 
     replies: tuple[PendingReply, ...] = ()
     reminders: tuple[ProspectId, ...] = ()
+    owner_notes: tuple[MessageId, ...] = ()
     report_due: bool = False
     sendable_now: int = 0
     follow_ups: tuple[ProspectId, ...] = ()
@@ -129,6 +133,7 @@ def summarize(data: dict) -> Snapshot:
                 for r in data["replies"]
             ],
             "reminders": [r["prospectId"] for r in data["deals"]["reminders"]],
+            "ownerNotes": [r["id"] for r in data.get("ownerNotes", [])],
             "uncertain": data["uncertain"],
             "reportDue": data["reportDue"],
             "sendableNow": data["sendableNow"],
@@ -145,7 +150,8 @@ def summarize(data: dict) -> Snapshot:
 
 _COMMON = ("date", "configured", "cap", "remaining", "inWindow", "mailboxFresh", "sendableNow")
 _FIELDS = {
-    Lane.REPLIES: ("replies", "deals", "uncertain", "reportDue"),
+    # The owner's notes come before replies: one may change what a reply needs.
+    Lane.REPLIES: ("ownerNotes", "notesToConfirm", "replies", "deals", "uncertain", "reportDue"),
     Lane.OUTREACH: (
         "followUps",
         "historicalFollowUps",
@@ -201,7 +207,9 @@ def _agent_replies(queue: QueueSummary) -> list[MessageId]:
 def has_work(queue: QueueSummary, lane: Lane) -> bool:
     """The producer already leaves out every prospect that waits for our reply."""
     if lane is Lane.REPLIES:
-        return bool(_agent_replies(queue) or queue.reminders or queue.report_due)
+        return bool(
+            queue.owner_notes or _agent_replies(queue) or queue.reminders or queue.report_due
+        )
     if lane is Lane.OUTREACH:
         return queue.sendable_now > 0 and bool(queue.follow_ups or queue.new_contacts)
     return bool(
@@ -226,6 +234,8 @@ def fingerprint(queue: QueueSummary, lane: Lane, *, follow_ups_only: bool = Fals
         work = (sorted(_agent_replies(queue)), sorted(queue.reminders), queue.report_due)
         if ready := sorted(r.id for r in queue.replies if r.ready and r.state == ReplyState.AGENT):
             work += (ready,)
+        if queue.owner_notes:
+            work += ("notes", sorted(queue.owner_notes))
     elif lane is Lane.OUTREACH:
         work = (sorted(queue.follow_ups), [] if follow_ups_only else sorted(queue.new_contacts))
     else:

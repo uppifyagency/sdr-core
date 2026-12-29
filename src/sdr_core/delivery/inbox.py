@@ -64,6 +64,15 @@ def _aside_sender(
     return None if _mailbox(sender) in ours else sender
 
 
+def _same_but_flag(earlier: Mapping, later: Mapping) -> bool:
+    """A copy stored before `blindCopied` existed, read again with it: the first reading stands."""
+    return (
+        "blindCopied" in later
+        and "blindCopied" not in earlier
+        and {k: v for k, v in later.items() if k != "blindCopied"} == dict(earlier)
+    )
+
+
 def _same_but_text(earlier: Mapping, later: Mapping) -> bool:
     """The same message read once with its text and once without: nothing else differs."""
     if bool(earlier.get("bodyUnverified")) == bool(later.get("bodyUnverified")):
@@ -122,12 +131,25 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             snapshot = store.read()
             key = copy_id(message.message_id)
             prior = snapshot.crm.messages.get(key)
+            if (
+                prior
+                and prior.direction != direction
+                and prior.sender == mail.sender
+                and mail.sender in prior.to + prior.cc
+                and message.sender == (mail.sender,)
+            ):
+                # Mail the send mailbox wrote to itself sits in Sent and in the inbox.
+                # The first copy read stands, and Sent is scanned first.
+                return None
             # Later evidence must not change the command fingerprint on rescan.
             resolved = prior.thread_id if prior else thread_id(thread) if thread else None
             payload = ingest(message, direction, resolved)
             command = Command(CommandId(f"ingest:{key}"), "ingest_message", now, encode(payload))
             earlier = snapshot.ledger.get(command.command_id)
-            if earlier and _same_but_text(earlier.command.payload, command.payload):
+            if earlier and (
+                _same_but_text(earlier.command.payload, command.payload)
+                or _same_but_flag(earlier.command.payload, command.payload)
+            ):
                 # A text cut once and whole later, or the reverse: the first reading stands.
                 # An unverified one already holds its sequence until a person reads it.
                 # Any other difference is a conflicting copy and the CRM refuses it.

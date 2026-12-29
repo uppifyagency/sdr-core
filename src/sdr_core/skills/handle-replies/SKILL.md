@@ -1,11 +1,12 @@
 ---
 name: handle-replies
-description: Use for every message in replies and every deal reminder in the queue. Says how to classify a reply, what to answer, how to handle price questions and objections, and when to pass the conversation to the owner.
+description: Use for every message in replies, every owner note and every deal reminder in the queue. Says how to classify a reply, what to answer, how to handle price questions and objections, and when to pass the conversation to the owner.
 ---
 
 # Handling replies
 
-Use `sdr queue --lane replies`. Read the `voice` skill. Before you act on a
+Use `sdr queue --lane replies`. Read the `voice` skill. Handle `ownerNotes` first, as
+[owner notes](references/owner-notes.md) says. Before you act on a
 row, read it with `sdr read-message --message-id`: `message` is what the person wrote, and
 `lastSent` is our last send to that same person (`null` if we never wrote to them). It leaves
 out mail {{profile.owner.name}} wrote from their own mailbox. Both texts

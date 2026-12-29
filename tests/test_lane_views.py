@@ -24,7 +24,10 @@ COMMON = {"date", "configured", "cap", "remaining", "inWindow", "mailboxFresh", 
 @pytest.mark.parametrize(
     ("lane", "fields"),
     [
-        ("replies", {"replies", "deals", "reportDue", "uncertain"}),
+        (
+            "replies",
+            {"ownerNotes", "notesToConfirm", "replies", "deals", "reportDue", "uncertain"},
+        ),
         (
             "outreach",
             {

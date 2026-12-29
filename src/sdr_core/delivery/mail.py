@@ -103,6 +103,7 @@ def ingest(message: Message, direction: Direction, thread: ThreadId | None = Non
         ),
         is_delivery_report=bool(message.delivery_status),
         body_unverified=message.body_truncated,
+        blind_copied=bool(message.bcc) and message.to == message.sender and not message.cc,
     )
 
 

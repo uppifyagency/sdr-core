@@ -43,7 +43,7 @@ def is_note(crm: CrmState, message: inbound.IngestMessage) -> bool:
 
     When the owner reads the send mailbox, the daily report is such mail too: no notes then.
     """
-    if not crm.operations or message.body_unverified:
+    if not crm.operations or message.body_unverified or message.blind_copied:
         return False
     boxes = crm.operations.profile.mailboxes
     send = boxes.send

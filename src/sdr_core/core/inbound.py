@@ -251,6 +251,9 @@ class IngestMessage:
     # The reader could not read this message whole for an hour while it read others. Only
     # its sender is known: it holds every prospect of that address and company for a person.
     set_aside: bool = field(default=False, metadata={"omit_empty": True})
+    # Mail addressed to its own sender alone carried a Bcc, so it reached someone else. Set only
+    # for that shape, so rescans of every other message keep their command fingerprint.
+    blind_copied: bool = field(default=False, metadata={"omit_empty": True})
 
     def __post_init__(self) -> None:
         if self.body_unverified and self.body:

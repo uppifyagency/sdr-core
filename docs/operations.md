@@ -324,7 +324,7 @@ tests/test_statechart.py tests/test_queue.py`.
 ## Owner notes
 
 The owner tells the agent what happened outside the mailbox by writing a note: an email
-from the send mailbox to itself alone, with no Cc. The copy in the Sent folder proves
+from the send mailbox to itself alone, with no Cc or Bcc. The copy in the Sent folder proves
 that the agent's own mailbox wrote it. The CRM stores it as an owner note with its text
 above any quoted or forwarded part, at most 2000 characters. A note links no prospect,
 moves no deal and holds nobody. The same mail read only in the inbox, as a forged sender

@@ -671,12 +671,20 @@ def follow_up_deferral(
     rule = rules.dossier.follow_up
     if rule is None:
         return None
+    rows = [item for item in crm.outbox.values() if item.prospect_id == pid]
+    # The same step later accepted for the same address replaces a failed attempt.
+    accepted = defaultdict(list)
+    for item in rows:
+        if isinstance(item.purpose, SequenceStep):
+            for attempt in item.attempts:
+                if attempt.outcome == AttemptOutcome.SENT:
+                    accepted[item.purpose, item.to].append(attempt.reserved_at)
     if research.Hold.FAILED_ATTEMPT in rule.hold_after and any(
         attempt.outcome == AttemptOutcome.FAILED
         and attempt.later_sent_id is None
+        and not any(at > attempt.reserved_at for at in accepted[item.purpose, item.to])
         and not work.reviewed_after(crm, pid, attempt.outcome_at or attempt.reserved_at)
-        for item in crm.outbox.values()
-        if item.prospect_id == pid
+        for item in rows
         for attempt in item.attempts
     ):
         return research.Hold.FAILED_ATTEMPT

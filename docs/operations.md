@@ -321,6 +321,70 @@ The offline conversation replays in `tests/test_statechart.py` exercise S1 throu
 with invented records and no provider. Run them with `PYTHONPATH=src python3 -m pytest -q
 tests/test_statechart.py tests/test_queue.py`.
 
+## Owner notes
+
+The owner tells the agent what happened outside the mailbox by writing a note: an email
+from the send mailbox to itself alone, with no Cc. The copy in the Sent folder proves
+that the agent's own mailbox wrote it. The CRM stores it as an owner note with its text
+above any quoted or forwarded part, at most 2000 characters. A note links no prospect,
+moves no deal and holds nobody. The same mail read only in the inbox, as a forged sender
+would make it, is kept as an `invalid` note and can never act. Sent is scanned first, so
+a note normally keeps its Sent reading and the inbox copy is skipped. The profile refuses
+an owner mailbox or report destination equal to the send mailbox, so no mail the CRM
+sends can become a note.
+
+Unread notes come first in the replies lane, in `ownerNotes` with `id`, `at` and `text`,
+oldest first. `notesToConfirm` counts the notes read since the last report. The agent
+answers each note once with `apply_note`:
+
+| Field | Meaning |
+| --- | --- |
+| `messageId` | The note. |
+| `outcome` | `apply`, `ask`, `refuse` or `request`. |
+| `understood` | What the agent understood, 1 to 1000 characters. Always required. |
+| `question` | Required for `ask`. |
+| `wontDo` | Required for `refuse`: one phrase for each thing the agent will not do. |
+| `quote` | For `apply` and `request`: words of the note that name the prospect. |
+| `prospectId` | Optional. It must be the prospect the quote names. |
+| `commands` | For `apply`: `park` or `update_deal`, each `{"type", "payload"}` without a prospect or command ID. |
+| `dateQuote` | Words of the note that give the date of `until` or `resumeOn`. |
+
+The quote must be whole words of the note, compared without case or accents. Every word of
+it longer than two letters must appear in the name, website host or contact addresses of
+exactly one prospect. A prospect parked as the duplicate of another that the quote also
+names does not count, until it has been worked. Two companies with one name are refused:
+use `ask`. If another prospect named in full in the note shares a word, quote the words
+that tell them apart.
+
+The CRM writes the evidence of every command: "Owner note of DATE: understood". A
+`qualify` transition, qualification facts and requests are refused, since they need the
+prospect's own words. Anything else is refused too: put it in `wontDo`. If the prospect
+wrote after the note and nobody answered, `apply` is refused until the agent answers.
+
+A command date needs `dateQuote`. The note must contain exactly one date the CRM can read,
+the quote must cover it and every command date must equal it. Relative words count from the
+note's local day. ISO dates such as `2027-01-15` and day/month dates such as `15/01`,
+`15/01/2027` or `15/01/27` work in any language. In English and Italian the CRM also reads a
+day with a month name or an abbreviation of three letters or more, an English month before
+its day, today, tomorrow, the day after tomorrow and weekdays, which always mean the next
+one and never today. A bare number is a day only after a word such as `il`, `l'`, `dal`,
+`entro`, `on`, `by` or `the`, or after a weekday. A time, an amount or a number before
+another word is not a date. "Today" beside another date says when they spoke and does not
+count. In any other language, write numeric dates or let the agent ask.
+
+A note never releases a suppressed contact. With a blocked contact, `nurture` and
+`hand_back` are refused, while `park` and closing moves still run. `request` is valid only
+for a prospect with a blocked contact: it records the address and reason for the owner and
+changes nothing else.
+
+The daily report lists the unread notes with the oldest date, and every note read since the
+last report with its date, outcome, prospect, what the agent understood, question, refusals
+and blocked contacts. Invalid notes are listed too, so the owner learns they did not count.
+The host saves the listed IDs in `reports/DATE.notes.json` before the report text. After
+`record_report` it runs `confirm_notes` with the report receipt for exactly those IDs. A
+note read after the text was written waits for the next report. `confirm_notes` belongs to
+the host and is refused from a model.
+
 ## Decision evidence and internal reviews
 
 To require evidence across an adopted profile, add a table like this to

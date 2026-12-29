@@ -80,6 +80,9 @@ One copy must match the day's subject, configured sender and sole owner.
 A conflicting copy, duplicate proof headers, Cc or Bcc stops the cycle for
 review. The owner, owner mailbox and report destination must agree.
 Only verified evidence records the day in the CRM.
+With the text the host saves `reports/YYYY-MM-DD.notes.json`, the owner notes that
+the report lists. Once the day is recorded, those notes are confirmed with its receipt,
+also by a later run after a crash.
 
 Keep the reports directory and journal with the CRM. A day in
 `report_attempts` without a recorded report means delivery is uncertain.
@@ -195,6 +198,8 @@ other sends.
 A delivery report supplies the final recipient and status from each DSN block.
 Conflicting copies of a stored Message-ID stay in quarantine. The original
 classification and suppression remain in force.
+Mail the send mailbox writes to itself sits in Sent and in its inbox under one
+Message-ID. The first copy read stands and the other is skipped without a hold.
 An incoming message that is complete except for an automatic header or subject,
 with no text at all, waits in `replies` for review with the evidence "an
 automatic reply without text". A person may be behind it. It halts the sequences

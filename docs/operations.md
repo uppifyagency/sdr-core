@@ -329,9 +329,9 @@ that the agent's own mailbox wrote it. The CRM stores it as an owner note with i
 above any quoted or forwarded part, at most 2000 characters. A note links no prospect,
 moves no deal and holds nobody. The same mail read only in the inbox, as a forged sender
 would make it, is kept as an `invalid` note and can never act. Sent is scanned first, so
-a note normally keeps its Sent reading and the inbox copy is skipped. The profile refuses
-an owner mailbox or report destination equal to the send mailbox, so no mail the CRM
-sends can become a note.
+a note normally keeps its Sent reading and the inbox copy is skipped. When the owner
+mailbox is the send mailbox, the daily report is self-mail too, so that profile has no
+notes.
 
 Unread notes come first in the replies lane, in `ownerNotes` with `id`, `at` and `text`,
 oldest first. `notesToConfirm` counts the notes read since the last report. The agent

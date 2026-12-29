@@ -454,11 +454,6 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     legal_footer = _legal_footer(root)
     _check_required_footers(reader, markets, legal_footer)
     alerts = _alerts(root, mailboxes)
-    if mailboxes and _plain(mailboxes.owner) == _plain(mailboxes.send):
-        # The agent would read the owner's mail and its own report as owner notes.
-        reader.fail("mailboxes.owner", "must not be the send mailbox")
-    if mailboxes and report and _plain(report.to) == _plain(mailboxes.send):
-        reader.fail("report.to", "must not be the send mailbox")
     profile = _build(
         Profile,
         company=company,

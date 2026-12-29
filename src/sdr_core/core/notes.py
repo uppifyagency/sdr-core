@@ -39,12 +39,17 @@ WRITES = (work.Transition.NURTURE, work.Transition.HAND_BACK)
 
 
 def is_note(crm: CrmState, message: inbound.IngestMessage) -> bool:
-    """Mail from the send mailbox to itself alone, which no attempt of the CRM can claim."""
+    """Mail from the send mailbox to itself alone, which no attempt of the CRM can claim.
+
+    When the owner reads the send mailbox, the daily report is such mail too: no notes then.
+    """
     if not crm.operations or message.body_unverified:
         return False
-    send = crm.operations.profile.mailboxes.send
+    boxes = crm.operations.profile.mailboxes
+    send = boxes.send
     return (
-        message.sender == send
+        boxes.owner != send
+        and message.sender == send
         and message.to == (send,)
         and not message.cc
         and not any(o.to == send for o in crm.outbox.values())

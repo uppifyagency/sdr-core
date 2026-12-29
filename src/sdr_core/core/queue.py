@@ -482,7 +482,17 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
             continue
         decision = research.first_contact(rules.dossier, rules.registry, p, now)
-        if decision.refresh_contact:
+        resume = None
+        if decision.outcome == research.FirstContact.MONITOR:
+            resume = research.resume(rules.dossier, rules.registry, p, day)
+        if resume == research.Resume.OCCASION_UNDATED and calendar.local_date(p.dossier.at) == day:
+            defer("firstContact", resume, pid)  # studied today: the next study starts tomorrow
+        elif resume:
+            dated = {"occasionDate": p.dossier.occasion_date} if p.dossier.occasion_date else {}
+            research_rows[p.segment].append(
+                {**row, "website": p.website, "country": p.country, "resume": resume, **dated}
+            )
+        elif decision.refresh_contact:
             research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
         elif decision.search and work.targeted_search(crm, rules, pid, now):
             points = research.score(rules.dossier, rules.registry, p, p.dossier).score
@@ -518,6 +528,12 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
 
     for key, rows in ready.items():
         ready[key] = deque(sorted(rows, key=priority))
+
+    def occasion_first(row):
+        return "resume" not in row, "occasionDate" not in row, row.get("occasionDate", day)
+
+    for key, rows in research_rows.items():
+        research_rows[key] = deque(sorted(rows, key=occasion_first))
     counts = Counter({k: len(rows) for k, rows in ready.items()})
     served = Counter(
         o.labels.get("segment", crm.prospects[o.prospect_id].segment)

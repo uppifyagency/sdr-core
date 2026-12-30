@@ -59,6 +59,7 @@ class SequenceStatus(StrEnum):
     REPLIED = "replied"
     BOUNCED = "bounced"
     OUT_OF_CRM = "out_of_crm"
+    REFERRED = "referred"  # a referral born from mail on this sequence went to a colleague
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,24 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
         ]
         if closure := crm.sequence_closures.get(to):
             stops.append((closure.at, SequenceStatus.CLOSED))
+        # An accepted referral passes the contact on, whatever later lifts a hold on the source.
+        for item in crm.outbox.values():
+            source = (
+                crm.messages.get(item.purpose.message_id)
+                if isinstance(item.purpose, Referral)
+                else None
+            )
+            if (
+                source is not None
+                and item.receipt is not None
+                and item.status == OutreachStatus.SENT
+                and source.at > first_sent
+                and (
+                    (thread is not None and source.thread_id == thread)
+                    or _addresses_mailbox(to, (source.sender,))
+                )
+            ):
+                stops.append((item.receipt.accepted_at, SequenceStatus.REFERRED))
         soft_seen = False
         for message in sorted(crm.messages.values(), key=lambda m: (m.at, m.id)):
             if message.direction != Direction.INBOUND or message.at <= first_sent:
@@ -238,6 +257,7 @@ def _check_sequence(
         SequenceStatus.REPLIED,
         SequenceStatus.BOUNCED,
         SequenceStatus.OUT_OF_CRM,
+        SequenceStatus.REFERRED,
     ):
         raise CommandRejected(
             f"sequence to {to} stopped ({view.status}) at {view.stopped_at}: "

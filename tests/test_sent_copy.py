@@ -22,7 +22,8 @@ from sdr_core.adapters.mail.gmail_api import GmailApiSender, GmailConfig
 from sdr_core.adapters.mail.imap_readonly import ImapReadOnlySource, parse_message
 from sdr_core.adapters.mail.smtp import SmtpSender
 from sdr_core.core.commands import Command, rebuild
-from sdr_core.core.model import OPEN, CommandId
+from sdr_core.core.model import OPEN, CommandId, CommandRejected
+from sdr_core.core.queue import build_queue
 from sdr_core.core.sequence import Reserve
 from sdr_core.core.store import Store
 from sdr_core.delivery import cycle
@@ -702,3 +703,112 @@ def test_receipt_saved_by_the_sender_wins(world):
     journal.settle(world.crm)
     journal.save(row, receipt)  # still the same entry
     assert journal.get(row).thread_id == "T-1"
+
+
+def replies(world):
+    return {row["id"]: row for row in build_queue(world.crm, RULES, world.now).details["replies"]}
+
+
+def follow_up_then_reply(world):
+    """The second step leaves, its answer is lost, then the buyer writes on the thread."""
+    world.provider.lost = False
+    story(world, "1")
+    world.wait(days=4)
+    world.run(
+        "prepare_step",
+        outreachId="step-2",
+        prospectId=world.pid,
+        to=BUYER,
+        step=2,
+        body="A short note about the room.",
+    )
+    world.provider.lost = True
+    world.dispatch("step-2")
+    world.wait(minutes=2)
+    question = copy_id(world.mail(answers=world.sent[0].message_id))
+    assert world.status("step-2") == "unknown"
+    return question
+
+
+def test_a_reply_beside_an_uncertain_follow_up_reaches_a_person_and_then_the_agent(world):
+    from sdr_core.delivery.alert import uncertain_sends
+
+    question = follow_up_then_reply(world)
+    assert question not in replies(world)
+    assert uncertain_sends(world.crm, world.now) == []
+    world.wait(hours=1)
+    assert uncertain_sends(world.crm, world.now) == ["step-2"]
+    assert world.service.close_from_copy("step-2") == "sent"
+    closed = world.row("step-2")
+    assert closed.receipt.accepted_at < world.crm.messages[question].at
+    assert world.service.close_from_copy("step-2") == "sent"
+    assert world.row("step-2") == closed
+    assert uncertain_sends(world.crm, world.now) == []
+    assert replies(world)[question]["state"] == "agent"
+    world.run(
+        "prepare_reply",
+        outreachId="answer",
+        prospectId=world.pid,
+        to=BUYER,
+        messageId=question,
+        body="We can suggest a layout.",
+    )
+    world.provider.lost = False
+    assert world.dispatch("answer") == "sent"
+    assert len(world.provider.sent) == 3
+
+
+def test_a_block_recorded_after_the_send_stays_after_closing_it(world):
+    follow_up_then_reply(world)
+    world.run("suppress_recipient", address=BUYER, reason="opt_out", evidence="By phone")
+    blocks = world.crm.suppressions
+    assert world.service.close_from_copy("step-2") == "sent"
+    assert world.crm.suppressions == blocks
+
+
+def no_copy(world):
+    world.alter(message_id="<other@mail.example>", subject="Another subject")
+
+
+def two_copies(world):
+    copy = world.sent[-1]
+    world.provider.folders[(AGENT, "Sent")].append(
+        replace(copy, uid=copy.uid + 1, message_id="<twin@mail.example>")
+    )
+
+
+def different_copy(world):
+    world.alter(body="Another text")
+
+
+def never_filed(world):
+    world.provider.folders.pop((AGENT, "Sent"))
+
+
+@pytest.mark.parametrize(
+    ("event", "reason"),
+    [
+        (no_copy, "no Sent copy matches"),
+        (two_copies, "2 Sent copies match"),
+        (different_copy, "differs"),
+        (never_filed, "no Sent copy matches"),
+    ],
+    ids=lambda value: getattr(value, "__name__", ""),
+)
+def test_close_from_copy_needs_one_exact_copy(world, event, reason):
+    world.dispatch()
+    world.mail(answers=world.sent[0].message_id)
+    event(world)
+    assert world.status() == "unknown"
+    with pytest.raises(CommandRejected, match=reason):
+        world.service.close_from_copy("first")
+    assert world.row().status == "unknown"
+    assert len(world.provider.sent) == 1
+
+
+def test_close_from_copy_closes_only_an_open_attempt(world):
+    with pytest.raises(CommandRejected, match="no attempt"):
+        world.service.close_from_copy("first")
+    with pytest.raises(CommandRejected, match="unknown outreach"):
+        world.service.close_from_copy("missing")
+    assert world.row().status == "ready"

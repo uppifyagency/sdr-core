@@ -262,6 +262,16 @@ def test_each_message_set_aside_is_announced_once_with_its_crm_id():
     assert [m.get("ids") for m in st["queue"]] == [["aside-1", "aside-2"], ["aside-1"]]
 
 
+def test_each_uncertain_send_is_announced_once_at_any_hour():
+    night = NOW.replace(month=12, day=25, hour=3)
+    st = alert.evaluate({}, alert.HEALTHY, "idle", night, CALENDAR, [], None, ["step-2"])
+    st = alert.evaluate(st, alert.HEALTHY, "idle", night, CALENDAR, [], None, ["step-2"])
+    (message,) = st["queue"]
+    assert alert.subject(message).startswith("Agent send without a certain outcome")
+    assert "step-2" in message["text"] and "close-from-copy" in message["text"]
+    assert not st.get("since")
+
+
 def test_a_message_set_aside_by_the_scan_reaches_the_operator(tmp_path):
     host, box, clock = service(tmp_path)
     for name, date in (("other", NOW), ("stop", None)):

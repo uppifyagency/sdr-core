@@ -444,6 +444,9 @@ def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress
         if not message.body.strip():
             # Only a header or a subject says it is automatic. A person may be behind it.
             return Category.NEEDS_REVIEW, "an automatic reply without text", sender
+        if REFUSAL.search(text):
+            # Nobody wrote it, so it blocks nobody. Someone may have, so nothing goes out unread.
+            return Category.NEEDS_REVIEW, "a refusal in an automatic reply", sender
         return Category.AUTO_REPLY, "automatic reply header or wording; not a person", sender
     if REFUSAL.search(text):
         if re.search(r"\?(?!\S)", written):  # not the "?" inside a link

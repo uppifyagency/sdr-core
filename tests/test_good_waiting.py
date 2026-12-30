@@ -5,10 +5,13 @@ from dataclasses import replace
 
 import pytest
 from samples import research
+from test_occasion_dates import OCCASION, at, day, flow_with, later
 from test_qualification import begun, configured, queue, rules, study
+from test_recipient_referrals import automatic
+from test_referral_ends_sequence import accepted, ended, referred
 from test_research_batches import CHOICES, answer, host_queue, publish, sample, setup
 from test_sequence import BUYER, local
-from test_sequence_integration import DUE, START
+from test_sequence_integration import DUE, START, started
 
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import rebuild
@@ -81,15 +84,31 @@ def test_a_started_sequence_is_parked_without_a_dossier():
     assert not flow.crm.parked
 
 
-def test_a_first_contact_in_flight_is_parked_without_a_dossier():
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_a_first_contact_in_flight_is_parked_without_a_dossier(uncertain):
     flow = configured()
     pid = flow.prospect(BUYER)
     study(flow, pid, START)
     flow.sync(START)
     flow.prepare("first", pid, BUYER, 1, START)
     assert flow.reserve("first", START)["status"] == "sending"
+    if uncertain:
+        assert flow.outcome("first", "unknown", START)["status"] == "unknown"
     with pytest.raises(CommandRejected, match="before the first contact"):
         flow.run("record_dossier", dossier(prospectId=pid, parkReason=REASON), START)
+    assert pid not in flow.crm.parked
+    assert queue(flow, START)["goodWithoutFirstContact"] == {"in_flight": 1}
+
+
+def test_a_referred_sequence_takes_no_pause_and_stays_ended():
+    flow = started()
+    automatic(flow, when="2027-02-05 09:00")
+    accepted(referred(flow))
+    with pytest.raises(CommandRejected, match="before the first contact"):
+        flow.run("record_dossier", dossier(prospectId=flow.buyer, parkReason=REASON), DUE)
+    assert not flow.crm.parked
+    ended(flow)
+    assert queue(flow, DUE)["goodWithoutFirstContact"] == {}
 
 
 def test_a_dossier_never_shortens_a_longer_pause():
@@ -98,6 +117,59 @@ def test_a_dossier_never_shortens_a_longer_pause():
     flow.run("park", dict(prospectId=pid, reason="Closed", until="2027-12-01"), START)
     result = flow.run("record_dossier", dossier(prospectId=pid, parkReason=REASON), START)
     assert result["parkedUntil"] == "2027-12-01" and flow.crm.parked[pid].reason == "Closed"
+
+
+def waiting_for(occasion, **rule):
+    """A dossier that waits for a dated occasion and carries a verified reason to wait."""
+    flow = configured(rules(lambda d: d.update(occasion=OCCASION | rule)))
+    pid = flow.prospect(BUYER)
+    choices = dict(CHOICES, timing="later")
+    payload = dossier(prospectId=pid, choices=choices, occasionDate=day(occasion))
+    return flow, pid, payload | dict(parkReason=REASON)
+
+
+def test_a_pause_with_its_dossier_ends_when_the_occasion_window_opens():
+    flow, pid, payload = waiting_for(20, window_days=10)
+    assert flow.run("record_dossier", payload, START)["parkedUntil"] == day(10)
+    data = queue(flow, at(9))
+    assert data["toResearch"] == [] and data["goodWithoutFirstContact"] == {"parked": 1}
+    data = queue(flow, at(10))
+    assert [(r["prospectId"], r["resume"]) for r in data["toResearch"]] == [(pid, "occasion_near")]
+    assert data["goodWithoutFirstContact"] == {"occasion_near": 1}
+
+
+def test_a_distant_occasion_keeps_the_thirty_days_and_its_day():
+    flow, pid, payload = waiting_for(200)
+    assert flow.run("record_dossier", payload, START)["parkedUntil"] == day(30)
+    assert flow.crm.prospects[pid].dossier.occasion_date.isoformat() == day(200)
+    assert queue(flow, at(29))["goodWithoutFirstContact"] == {"parked": 1}
+    data = queue(flow, at(30))  # The pause ends with the dossier: a plain new study.
+    assert [r["prospectId"] for r in data["toResearch"]] == [pid]
+    assert "resume" not in data["toResearch"][0] and data["goodWithoutFirstContact"] == {}
+    assert flow.crm == rebuild(flow.ledger.values())
+
+
+def test_a_company_back_for_its_occasion_is_counted_under_that_reason():
+    flow, _ = flow_with((START, later(100)))
+    assert queue(flow, at(9))["goodWithoutFirstContact"] == {"monitor": 1}
+    assert queue(flow, at(10))["goodWithoutFirstContact"] == {"occasion_near": 1}
+
+
+def test_the_occasion_never_shortens_a_pause_someone_chose():
+    flow, pid, payload = waiting_for(20, window_days=10)
+    flow.run("park", dict(prospectId=pid, reason="Closed", until=day(60)), START)
+    assert flow.run("record_dossier", payload, START)["parkedUntil"] == day(60)
+    assert queue(flow, at(10))["toResearch"] == []
+
+
+def test_the_report_line_stays_with_the_daily_numbers_when_owner_notes_are_listed():
+    flow = configured()
+    study(flow, flow.prospect(BUYER), START, timing="unknown")
+    data = report(flow.crm, flow.crm.operations.profile, local(START))
+    data["ownerNotes"] = dict(unread=1, oldest="2027-02-01", toConfirm=[])
+    lines = report_text(data, fresh=True).splitlines()
+    market = next(n for n, line in enumerate(lines) if line.startswith("Prospecting by market"))
+    assert lines[market + 1] == "A or B without a first contact: 1 (monitor: 1)"
 
 
 def test_a_deal_is_left_out_and_an_unverified_mailbox_is_a_new_study():

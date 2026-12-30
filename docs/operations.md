@@ -304,8 +304,9 @@ it does not authenticate a caller. The older `configure_sending` cannot authoriz
    second look can settle, such as who decides or photos that did not load.
    `goodWithoutFirstContact` counts by reason the fresh A or B dossiers that are not ready
    for a first contact. It uses the reasons of `deferred` and `stopped`, plus `search` for
-   the targeted search and `new_study` for a dossier that must be done again. Deals are left
-   out. The daily report shows it in one line. It creates no work.
+   the targeted search, the `resume` reason of a company back for its occasion, and
+   `new_study` for a dossier that must be done again. Deals are left out. The daily report
+   shows it in one line. It creates no work.
    `stopped` counts the rest by reason, without IDs, under `firstContact` and `followUp`.
    Reasons include `parked`, `suppressed`, `owner`, `waiting_for_reply`, `closed_segment`,
    `in_flight`, `not_due`, `paused`, `no_thread` and the final status of a sequence.
@@ -475,7 +476,7 @@ command ID and time. Only these actions are available.
 | Queue | Actions |
 | --- | --- |
 | toReview | review_dossier with the current version and dossier time |
-| toResearch, including held follow-ups with `hold` and targeted searches with `missing` | record_dossier or park with a reason. Before the first contact, `parkReason` in the dossier does both in one command, for 30 days or until the end of a longer pause |
+| toResearch, including held follow-ups with `hold` and targeted searches with `missing` | record_dossier or park with a reason. Before the first contact, `parkReason` in the dossier does both in one command, for 30 days, until the occasion window opens if sooner, or until the end of a longer pause |
 | toClassify | classify_prospect with an open segment and evidence, or park with a reason |
 
 Classification covers unsegmented source records in a country served by an open

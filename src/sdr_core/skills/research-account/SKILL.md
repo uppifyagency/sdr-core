@@ -68,9 +68,10 @@ fields and names the field it refuses. Fix that field within the same 15 minutes
 
 If there is no hook, or you verified another reason to wait, save the facts you found and
 park the company with the reason in the same turn: put `parkReason` in the dossier for a
-pause of 30 days, or use `sdr park` right after it to choose the date. If a page
-fails to load, try another source. If no source loads, park the company for a short time.
-Choose an end date tied to the occasion.
+pause of 30 days, or until the window of its `occasionDate` opens if sooner, or use
+`sdr park` right after it to choose the date. If a page fails to load, try another source.
+If no source loads, park the company for a short time. Choose an end date tied to the
+occasion.
 
 A company listed as `requalify` was parked until someone studies it again. The end date
 alone does not reopen it. Look for the new fact, check the sources again and save a complete

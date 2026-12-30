@@ -653,6 +653,20 @@ def resume(
     return None
 
 
+def window_opens(policy: DossierPolicy, dossier: Dossier | None) -> date | None:
+    """The day a dossier that waits for its dated occasion is studied again."""
+    rule = policy.occasion
+    if (
+        rule is None
+        or dossier is None
+        or dossier.occasion_date is None
+        or dossier.choices.get(rule.axis) not in rule.upcoming
+        or rule.axis in dossier.level_sources
+    ):
+        return None
+    return dossier.occasion_date - timedelta(days=rule.window_days)
+
+
 def first_step_refusal(
     policy: DossierPolicy, registry: Registry, prospect: Prospect, now: datetime
 ) -> str | None:

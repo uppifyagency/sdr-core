@@ -594,11 +594,16 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     # They keep that half when enough accounts are ready: only a new dossier moves them on.
     held_first = sorted(held_rows.values(), key=lambda item: (item[0], item[1]["prospectId"]))
     todo = [row for _, row in held_first[: max(0, study_limit + 1) // 2]]
+    studies = [row for rows in research_rows.values() for row in rows]
     waiting = [
         *deferred["firstContact"].items(),
         *stopped["firstContact"].items(),
         ("search", [row["prospectId"] for _, row in searches]),
-        ("new_study", [row["prospectId"] for rows in research_rows.values() for row in rows]),
+        *(
+            (r.value, [row["prospectId"] for row in studies if row.get("resume") == r])
+            for r in research.Resume
+        ),
+        ("new_study", [row["prospectId"] for row in studies if "resume" not in row]),
     ]
     # One missing axis is a shorter study than a new company, and it opens a first contact.
     searches.sort(key=lambda item: item[0])

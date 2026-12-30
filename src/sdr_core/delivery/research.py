@@ -43,7 +43,8 @@ FORMATS = {
         "levelSources names, per axis, the source page that shows a with_source level. "
         "occasionDate (YYYY-MM-DD) is the day of the occasion under the occasion rule. "
         "parkReason is optional: a verified reason to wait, which parks the company for "
-        "30 days with its dossier. Never use it on a row with hold."
+        "30 days with its dossier, or until its occasion window opens. Never use it on a row "
+        "with hold."
     ),
     Category.REVIEW: (
         "review_dossier needs name, dossierAt, previousVersion, facts, "

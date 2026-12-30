@@ -31,7 +31,7 @@ from sdr_core.core.model import (
     ThreadId,
 )
 from sdr_core.core.operations_profile import OperationsProfile
-from sdr_core.core.report import anonymous_metrics, report, report_due
+from sdr_core.core.report import anonymous_metrics, report, report_due, report_text
 from sdr_core.profile import load_profile
 
 PROFILE = load_profile(Path(__file__).parents[1] / "profiles" / "corvino-labs")
@@ -287,3 +287,24 @@ def test_report_and_anonymous_cli_read_only(tmp_path, capsys):
     assert main(["report", *args, "--profile", "profiles/corvino-labs"]) == 0
     assert json.loads(capsys.readouterr().out)["to"] == PROFILE.report.to
     assert not list(tmp_path.iterdir())
+
+
+def test_report_counts_every_uncertain_send_still_open():
+    crm = _conversation()
+    earlier = NOW - timedelta(days=3)
+    step = replace(
+        _accepted("private-second", SequenceStep(2), earlier),
+        status=OutreachStatus.UNKNOWN,
+        attempts=(Attempt(AttemptId("private-second"), earlier, AttemptOutcome.UNKNOWN, earlier),),
+        receipt=None,
+    )
+    answer = replace(
+        _accepted("private-late", Reply(REPLY), NOW),
+        status=OutreachStatus.SENDING,
+        attempts=(Attempt(AttemptId("private-late"), NOW),),
+        receipt=None,
+    )
+    crm = replace(crm, outbox={**crm.outbox, step.id: step, answer.id: answer})
+    data = report(crm, PROFILE, NOW)
+    assert data["uncertainSends"] == 2
+    assert "Uncertain sends, all days: 2" in report_text(data, fresh=True)

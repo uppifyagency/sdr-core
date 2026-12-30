@@ -28,6 +28,7 @@ COMMANDS = {
     "prepare": "prepare a sequence step or reply from a local JSON payload",
     "reserve": "reserve and dispatch one ready draft to FakeMailbox",
     "outcome": "reconcile an existing attempt from local receipts",
+    "close-from-copy": "close an uncertain send from its Sent copy after checking it",
     "cycle": "run one active lane with fake mail and a prepared draft",
     "release": "release one message from quarantine after reading it, with a reason",
     "close-set-aside": "close the review of a message set aside, after reading it",
@@ -48,7 +49,7 @@ def add_parsers(commands):
             group = parser.add_mutually_exclusive_group()
             group.add_argument("--reply", action="store_true")
             group.add_argument("--referral", action="store_true")
-        if name in ("reserve", "outcome"):
+        if name in ("reserve", "outcome", "close-from-copy"):
             parser.add_argument("--outreach-id", required=True)
         if name == "close-set-aside":
             parser.add_argument("--message-id", required=True)
@@ -92,6 +93,8 @@ def _run(args: argparse.Namespace):
     )
     if name == "outcome":
         return {"status": delivery.reconcile(args.outreach_id)}
+    if name == "close-from-copy":
+        return {"status": delivery.close_from_copy(args.outreach_id)}
     snap = delivery.checked()
     if name == "prepare":
         command = Command.parse_untrusted(

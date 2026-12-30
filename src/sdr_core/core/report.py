@@ -19,6 +19,7 @@ from sdr_core.core import (
 from sdr_core.core.codec import JsonObject
 from sdr_core.core.inbound import SET_ASIDE
 from sdr_core.core.model import (
+    OPEN,
     Category,
     CrmState,
     Direction,
@@ -219,9 +220,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         "stepsSent": {
             str(n): sent[n] for n in sorted(set(range(1, len(policy.step_days) + 1)) | sent.keys())
         },
-        "stepsUncertain": sum(
-            item.status in {OutreachStatus.SENDING, OutreachStatus.UNKNOWN} for item in reservations
-        ),
+        "uncertainSends": sum(item.status in OPEN for item in crm.outbox.values()),
         **pipeline_metrics(crm, all_accepted, inbound, calendar, now),
         "commercialProgress": progress,
         "dossierTiers": dict(tiers) if tiers is not None else None,
@@ -390,7 +389,7 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         "",
         f"Daily capacity used: {data['used']} of {data['cap']}",
         f"Accepted by step: {counts(data['stepsSent'])}",
-        f"Uncertain steps: {data['stepsUncertain']}",
+        f"Uncertain sends, all days: {data['uncertainSends']}",
         f"Contacted by segment: {counts(activity['contactedBySegment'])}",
         f"Replies sent: {activity['emailReplies']}",
         *([f"Referrals sent: {activity['referrals']}"] if activity.get("referrals") else []),

@@ -187,6 +187,8 @@ AUTO_REPLY_BODY = re.compile(
     r"|automatisch generiert)",
     re.I,
 )
+# Whoever answers an automatic reply writes "Re: Automatic reply": the subject is theirs.
+REPLY_PREFIX = re.compile(r"^(?:re|fw|fwd|aw|sv|r):", re.I)
 ADMIN_SUBJECT = re.compile(r"\b(fattura|invoice|pagamento|payment|scadenza pagamento)\b")
 NON_COMMERCIAL = re.compile(
     r"\b(newsletter|otp|verification code|codice di verifica|security alert|avviso di sicurezza)\b"
@@ -348,7 +350,7 @@ def evidence_text(body: str) -> str:
 def _request_text(message: IngestMessage) -> str:
     # A new subject can itself be the request. Ignore inherited conversation titles.
     body = evidence_text(message.body)
-    if re.match(r"^(?:re|fw|fwd|aw|sv|r):", message.subject.strip(), re.I):
+    if REPLY_PREFIX.match(message.subject.strip()):
         return body
     return message.subject + "\n" + body
 
@@ -392,7 +394,7 @@ def _is_auto_reply(message: IngestMessage, subject: str, text: str) -> bool:
         (message.header("Auto-Submitted") or "").startswith("auto-replied")
         or bool(message.header("X-Autoreply"))
         or message.header("Precedence") == "auto_reply"
-        or bool(AUTO_REPLY_SUBJECT.search(subject))
+        or bool(AUTO_REPLY_SUBJECT.search(subject) and not REPLY_PREFIX.match(subject.strip()))
         or bool(AUTO_REPLY_BODY.search(text[:300]))
     )
 

@@ -252,3 +252,36 @@ def test_review_backlog_respects_research_band_and_provider_pause(tmp_path):
     assert tick(tmp_path, replace(queue, replies=REPLY.replies), start).status == "paused"
     assert json.loads((tmp_path / "heartbeat.json").read_text())["warning"] == "work_pending"
     assert (tmp_path / LEDGER).read_bytes() == ledger
+
+
+def spend(root, remaining):
+    configure(root)
+    run = record(100 - remaining)
+    append(root, replace(run, status=RunStatus.RUNNING, finished_at=None, usage=None))
+    append(root, run)
+    append(root, run)
+
+
+def test_a_send_waiting_for_proof_is_not_work(tmp_path):
+    spend(tmp_path, 14)
+    runtime = FakeRuntime(RunResult(0, usage=Usage(0, 0, 0)))
+    waiting = replace(RESEARCH, uncertain=("waiting",))
+    for minutes in range(4):
+        outcome = tick(tmp_path, waiting, NOW + timedelta(minutes=minutes), runtime)
+        assert outcome.status == "reserved" and outcome.band == Band.REPLIES
+    assert not runtime.calls
+
+
+def test_a_reply_that_makes_no_progress_still_stalls_beside_a_waiting_send(tmp_path):
+    spend(tmp_path, 14)
+    runtime = FakeRuntime(RunResult(0, usage=Usage(0, 0, 0)))
+    stuck = replace(RESEARCH, replies=REPLY.replies, uncertain=("waiting",))
+    statuses = [tick(tmp_path, stuck, runtime=runtime).status for _ in range(4)]
+    assert statuses == ["completed", "completed", "completed", "stalled"]
+    assert len(runtime.calls) == 3
+
+
+def test_a_send_waiting_for_proof_does_not_hold_first_contacts(tmp_path):
+    spend(tmp_path, 50)
+    outcome = tick(tmp_path, replace(CONTACTS, uncertain=("waiting",)))
+    assert outcome.status == "completed" and outcome.lane == Lane.OUTREACH

@@ -42,6 +42,12 @@ One open, uncertain or accepted attempt excludes every other candidate on
 that message. A confirmed failure releases the slot. Reconcile uncertainty
 before retrying. An introduction does not advance the original deal as a reply.
 
+Once a referral is accepted, the sequence to the first address ends with status
+`referred` when its source arrived after step 1 on that thread or from that mailbox.
+A later dossier, a review of the source or a lifted hold does not reopen it. The queue
+counts it under `stopped.followUp`, and steps to that address are refused. A draft,
+an uncertain attempt or a confirmed failure ends nothing.
+
 ## End an active sequence
 
 Use `sdr close-sequence` with a command ID and a payload such as

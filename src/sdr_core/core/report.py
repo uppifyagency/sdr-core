@@ -2,18 +2,30 @@
 
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from statistics import median
 
-from sdr_core.core import deals, experiments, research, send_policy, sequence
+from sdr_core.core import (
+    activity,
+    deals,
+    experiments,
+    notes,
+    research,
+    send_policy,
+    sequence,
+    suppression,
+)
 from sdr_core.core.codec import JsonObject
 from sdr_core.core.inbound import SET_ASIDE
 from sdr_core.core.model import (
+    OPEN,
     Category,
     CrmState,
     Direction,
     Outreach,
     OutreachStatus,
+    OwnerNote,
     ProspectId,
     Referral,
     Reply,
@@ -70,6 +82,17 @@ def _inbound(crm: CrmState):
             yield message, classification.category if classification else Category.NEEDS_REVIEW
 
 
+def _blocked_follow_up(crm: CrmState, profile: Profile, deal: deals.Deal) -> bool:
+    """The agent would follow up this offer, but never writes to a blocked recipient."""
+    msg = crm.messages.get(deal.reply_to)
+    return bool(
+        activity.agent_follows_offer(deal, profile)
+        and deal.next_action.nudge
+        and msg
+        and suppression.is_suppressed(crm, msg.sender)
+    )
+
+
 def owner_tasks(crm: CrmState, profile: Profile, now: datetime):
     """One outstanding task per deal, even after the prospect writes again."""
     calendar = profile.calendar
@@ -77,7 +100,10 @@ def owner_tasks(crm: CrmState, profile: Profile, now: datetime):
     actions, alerts = [], []
     for pid, deal in sorted(crm.deals.items()):
         task = deal.pending_handoff or deal.next_action
-        if not task or task.assignee != deals.Assignee.OWNER:
+        if _blocked_follow_up(crm, profile, deal):
+            action = f"Follow up on the offer ({task.nudge}) yourself: the recipient is blocked"
+            task = replace(task, action=action)
+        elif not task or task.assignee != deals.Assignee.OWNER:
             continue
         row = {
             "prospectId": pid,
@@ -90,6 +116,37 @@ def owner_tasks(crm: CrmState, profile: Profile, now: datetime):
         if day >= calendar.add_workdays(task.due, 1):
             alerts.append({**row, "alertId": f"{pid}:{task.due}:{task.nudge or 0}"})
     return actions, alerts
+
+
+def _note(crm: CrmState, profile: Profile, note: OwnerNote) -> JsonObject:
+    row: JsonObject = {
+        "messageId": note.message_id,
+        "date": profile.calendar.local_date(note.at).isoformat(),
+        "status": note.status,
+    }
+    if note.invalid:
+        return row | {"reason": note.invalid}
+    reading = note.reading
+    prospect = crm.prospects.get(reading.prospect_id) if reading.prospect_id else None
+    return row | {
+        "prospect": prospect.name if prospect else None,
+        "understood": reading.understood,
+        "question": reading.question,
+        "wontDo": list(reading.wont_do),
+        "blocked": [f"{b.address} ({b.reason})" for b in reading.blocked],
+    }
+
+
+def owner_notes(crm: CrmState, profile: Profile) -> JsonObject | None:
+    """What the owner must learn: unread notes and every note read since the last report."""
+    unread, listed = notes.unread(crm), notes.to_confirm(crm)
+    if not unread and not listed:
+        return None
+    return {
+        "unread": len(unread),
+        "oldest": profile.calendar.local_date(unread[0].at).isoformat() if unread else None,
+        "toConfirm": [_note(crm, profile, note) for note in listed],
+    }
 
 
 def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
@@ -144,6 +201,13 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
             for p in crm.prospects.values()
             if p.dossier
         )
+    held = {}
+    if crm.operations:
+        from sdr_core.core.queue import build_queue  # the queue imports this module
+
+        counts = build_queue(crm, crm.operations, now).details["deferred"]["followUp"]["counts"]
+        events = (research.Hold.FAILED_ATTEMPT, research.Hold.AUTO_REPLY)
+        held = {reason: n for reason, n in counts.items() if reason in events}
     actions, alerts = owner_tasks(crm, profile, now)
     # Unread mail the reader set aside: it holds its sender until a person closes it.
     aside = sum(
@@ -159,9 +223,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         "stepsSent": {
             str(n): sent[n] for n in sorted(set(range(1, len(policy.step_days) + 1)) | sent.keys())
         },
-        "stepsUncertain": sum(
-            item.status in {OutreachStatus.SENDING, OutreachStatus.UNKNOWN} for item in reservations
-        ),
+        "uncertainSends": sum(item.status in OPEN for item in crm.outbox.values()),
         **pipeline_metrics(crm, all_accepted, inbound, calendar, now),
         "commercialProgress": progress,
         "dossierTiers": dict(tiers) if tiers is not None else None,
@@ -174,6 +236,8 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         },
         "inboundKnown": known,
         **({"setAside": aside} if aside else {}),
+        **({"heldFollowUps": held} if held else {}),
+        **({"ownerNotes": noted} if (noted := owner_notes(crm, profile)) else {}),
         "mailboxSyncedAt": synced.isoformat() if synced else None,
         "byMessageDate": _counts(categories) if known else None,
         "total": _counts(Counter(c for _, c in inbound)),
@@ -292,6 +356,26 @@ def anonymous_metrics(crm: CrmState, now: datetime) -> JsonObject:
     }
 
 
+def _note_lines(noted: JsonObject) -> list[str]:
+    lines = []
+    if noted["unread"]:
+        lines.append(f"Owner notes unread: {noted['unread']} (oldest {noted['oldest']})")
+    if noted["toConfirm"]:
+        lines.append("Owner notes read since the last report:")
+    for row in noted["toConfirm"]:
+        parts = [row["date"], row["status"]]
+        if row["status"] == "invalid":
+            parts.append(row["reason"])
+        else:
+            parts += [row["prospect"]] if row["prospect"] else []
+            parts.append(row["understood"])
+            parts += [f"question: {row['question']}"] if row["question"] else []
+            parts += [f"will not do: {'; '.join(row['wontDo'])}"] if row["wontDo"] else []
+            parts += [f"blocked: {', '.join(row['blocked'])}"] if row["blocked"] else []
+        lines.append("- " + " | ".join(parts))
+    return lines
+
+
 def report_text(data: JsonObject, *, fresh: bool) -> str:
     """Render the owner's snapshot without consulting a clock, mailbox or model."""
 
@@ -309,7 +393,7 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         "",
         f"Daily capacity used: {data['used']} of {data['cap']}",
         f"Accepted by step: {counts(data['stepsSent'])}",
-        f"Uncertain steps: {data['stepsUncertain']}",
+        f"Uncertain sends, all days: {data['uncertainSends']}",
         f"Contacted by segment: {counts(activity['contactedBySegment'])}",
         f"Replies sent: {activity['emailReplies']}",
         *([f"Referrals sent: {activity['referrals']}"] if activity.get("referrals") else []),
@@ -319,6 +403,7 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         "",
         f"Deals by stage: {counts(data['deals']['byStage'])}",
         f"Overdue: {counts(data['deals']['overdue'])}",
+        *([*_note_lines(data["ownerNotes"]), ""] if "ownerNotes" in data else []),
         "Pending owner actions:",
     ]
     waiting = data.get("goodWithoutFirstContact")
@@ -334,6 +419,8 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
             f"Mail set aside unread: {data['setAside']}. Read it in the mailbox and close "
             "each review in replies.",
         )
+    if held := data.get("heldFollowUps"):
+        lines.insert(2, f"Follow-ups held until a new dossier: {counts(held)}")
     if stalled := data.get("firstContactsStalled"):
         lines.insert(
             1,

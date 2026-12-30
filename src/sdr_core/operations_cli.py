@@ -22,6 +22,7 @@ WRITES = {
     "update-deal": "update_deal",
     "resolve-non-commercial": "resolve_non_commercial",
     "confirm-reply": "confirm_reply",
+    "apply-note": "apply_note",
     "record-report": "record_report",
     "close-contact-check": "close_contact_check",
 }
@@ -38,6 +39,7 @@ COMMANDS = {
     "update-deal": "record a prospectId and deal transition",
     "resolve-non-commercial": "dismiss unrelated or automatic mail with messageId and evidence",
     "confirm-reply": "mark a message under review as a reply with messageId and evidence",
+    "apply-note": "record what an owner note says and what the CRM may change because of it",
     "record-report": "acknowledge a delivered report with a receipt",
     "close-contact-check": "close a contact check with checkId and outcome",
     "contact-checks": "list the contact addresses an operator must still verify",

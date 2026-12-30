@@ -41,20 +41,28 @@ def same_text(copy: Message, row: Outreach) -> bool:
 
 
 def close_from_copy(
-    store: Store, mail: MailBinding, row: Outreach, copy: Message, now: datetime
-) -> None:
+    store: Store,
+    mail: MailBinding,
+    row: Outreach,
+    copy: Message,
+    now: datetime,
+    confirmed: bool = False,
+) -> str | None:
     """Record the send as accepted if `copy`, the only candidate in Sent, proves it and nothing
-    else happened to the prospect since the reservation. Otherwise change nothing."""
+    else happened to the prospect since the reservation, or a person `confirmed` it.
+    Otherwise change nothing and return why."""
     journal = Receipts(store.directory)
     snapshot = store.read()
     row = snapshot.crm.outbox[row.id]
-    if row.status not in OPEN or journal.get(row) or journal.quarantined():
-        return
+    if row.status not in OPEN or journal.get(row):
+        return "the attempt has a local receipt or is closed"
+    if journal.quarantined():
+        return "a message is held in quarantine"
     try:
         parent = journal.parent(snapshot.crm, row)
         sent = prepared(mail.sender, replace(row, status=OutreachStatus.SENDING), parent)
     except ValueError:
-        return
+        return "the message it answers is unknown"
     if (
         not same_text(copy, row)
         or copy.date > now
@@ -65,10 +73,10 @@ def close_from_copy(
         or copy.in_reply_to != (sent.thread.in_reply_to if sent.thread else "")
         or copy.references != (sent.thread.references if sent.thread else ())
     ):
-        return
+        return "the Sent copy differs from the stored message"
     receipt = mail.recovered(sent, copy)
     if receipt is None or (sent.thread and receipt.thread_id != sent.thread.thread_id):
-        return
+        return "the Sent copy has no provider evidence or another thread"
     accepted = max(receipt.accepted_at.astimezone(UTC), row.attempts[-1].reserved_at)
     receipt = replace(receipt, accepted_at=accepted)
     if not undisturbed(
@@ -77,14 +85,19 @@ def close_from_copy(
         row,
         copy_id(receipt.message_id),
         thread_id(receipt.thread_id),
+        confirmed,
     ):
-        return
+        return "the copy is not this prospect's alone" if confirmed else "the prospect changed"
     journal.observe(row, receipt)
     # The revision is the one just judged. A write in between, or a refusal by the CRM, leaves
     # the attempt open and must not stop the scan.
-    with suppress(RevisionConflict, CommandRejected):
+    try:
         store.execute(snapshot.revision, outcome(row, receipt, now))
-    journal.settle(store.read().crm)
+    except (RevisionConflict, CommandRejected):
+        return "the CRM changed during the check"
+    finally:
+        journal.settle(store.read().crm)
+    return None
 
 
 class SentScan:

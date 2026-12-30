@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from sdr_core.core.codec import JsonValue
+
 if TYPE_CHECKING:
     from sdr_core.profile.calendar import BusinessCalendar
     from sdr_core.profile.schema import Profile
@@ -233,6 +235,8 @@ class Dossier:
     identity: str | None = field(default=None, metadata={"omit_empty": True})
     # axis -> the source page that shows a level which opens step 1 only with proof
     level_sources: Mapping[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
+    # The day of the event or opening the dossier waits for, under the profile's occasion rule.
+    occasion_date: date | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass(frozen=True)
@@ -736,6 +740,57 @@ class Parked:
     at: datetime
     # The date alone does not reopen the contact: it needs a complete dossier dated after `at`.
     requalify: bool = False
+    # The same company as this prospect, which is the one worked.
+    duplicate_of: ProspectId | None = field(default=None, metadata={"omit_empty": True})
+
+
+class NoteOutcome(StrEnum):
+    APPLY = "apply"
+    ASK = "ask"
+    REFUSE = "refuse"
+    REQUEST = "request"
+
+
+@dataclass(frozen=True)
+class Blocked:
+    address: EmailAddress
+    reason: SuppressionReason
+
+
+@dataclass(frozen=True)
+class NoteReading:
+    """What the agent understood of an owner note and what the CRM did with it."""
+
+    outcome: NoteOutcome
+    understood: str
+    at: datetime
+    question: str | None = None
+    wont_do: tuple[str, ...] = field(default=(), metadata={"omit_empty": True})
+    prospect_id: ProspectId | None = None
+    results: tuple[JsonValue, ...] = field(default=(), metadata={"omit_empty": True})
+    blocked: tuple[Blocked, ...] = field(default=(), metadata={"omit_empty": True})
+
+
+@dataclass(frozen=True)
+class OwnerNote:
+    """Mail from the send mailbox to itself: the owner tells the agent what happened elsewhere.
+
+    Only a copy read in the Sent folder proves the agent's own mailbox wrote it. Any other
+    copy is kept with `invalid` set, so the owner learns that it did not count.
+    """
+
+    message_id: MessageId
+    at: datetime
+    text: str
+    invalid: str | None = None
+    reading: NoteReading | None = None
+    confirmed: MessageId | None = None  # receipt of the report that told the owner
+
+    @property
+    def status(self) -> str:
+        if self.invalid:
+            return "invalid"
+        return self.reading.outcome.value if self.reading else "unread"
 
 
 @dataclass(frozen=True)
@@ -763,6 +818,9 @@ class CrmState:
     follow_up_skips: Mapping[EmailAddress, FollowUpSkip] = field(
         default_factory=dict, metadata={"omit_empty": True}
     )
+    owner_notes: Mapping[MessageId, OwnerNote] = field(
+        default_factory=dict, metadata={"omit_empty": True}
+    )
 
     def __post_init__(self) -> None:
         keyed: tuple[tuple[str, Mapping[str, object], str], ...] = (
@@ -773,6 +831,7 @@ class CrmState:
             ("suppressions", self.suppressions, "address"),
             ("erasure_tasks", self.erasure_tasks, "id"),
             ("contact_checks", self.contact_checks, "id"),
+            ("owner_notes", self.owner_notes, "message_id"),
         )
         for name, entries, attribute in keyed:
             for key, value in entries.items():

@@ -1,0 +1,3 @@
+decision	why	evidence	result
+End the first sequence when a referral is accepted	After a referral to a colleague the next step still went to the first address, and a new dossier lifted any auto_reply hold	test_a_referral_from_an_automatic_reply_ends_the_first_sequence, test_a_referral_from_a_non_commercial_notice_ends_it_too, test_a_dossier_that_lifts_the_hold_does_not_reopen_it, test_a_referral_sent_after_the_hold_was_lifted_ends_it	A derived final status, referred: no lane, no study, nothing to release
+Only an accepted referral from mail after step 1 counts	A draft, an uncertain or failed attempt, or older mail passed nothing on	test_a_referral_not_accepted_ends_nothing, test_mail_before_the_first_send_ends_nothing	The sequence stays active

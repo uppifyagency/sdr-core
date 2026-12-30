@@ -64,6 +64,15 @@ def _aside_sender(
     return None if _mailbox(sender) in ours else sender
 
 
+def _same_but_flag(earlier: Mapping, later: Mapping) -> bool:
+    """A copy stored before `blindCopied` existed, read again with it: the first reading stands."""
+    return (
+        "blindCopied" in later
+        and "blindCopied" not in earlier
+        and {k: v for k, v in later.items() if k != "blindCopied"} == dict(earlier)
+    )
+
+
 def _same_but_text(earlier: Mapping, later: Mapping) -> bool:
     """The same message read once with its text and once without: nothing else differs."""
     if bool(earlier.get("bodyUnverified")) == bool(later.get("bodyUnverified")):
@@ -97,8 +106,13 @@ def _page(
     return batch
 
 
-def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
+def read_mail(
+    store: Store, mail: MailBinding, now: datetime, confirmed: dict[str, str] | None = None
+) -> int:
     """Return the number of new messages. Close open attempts from exact, unique Sent copies.
+
+    Each attempt a person named in `confirmed` closes despite later events, or gets the reason
+    it stayed open.
 
     The caller may certify freshness only when this returns and the quarantine is empty.
     """
@@ -122,12 +136,25 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             snapshot = store.read()
             key = copy_id(message.message_id)
             prior = snapshot.crm.messages.get(key)
+            if (
+                prior
+                and prior.direction != direction
+                and prior.sender == mail.sender
+                and mail.sender in prior.to + prior.cc
+                and message.sender == (mail.sender,)
+            ):
+                # Mail the send mailbox wrote to itself sits in Sent and in the inbox.
+                # The first copy read stands, and Sent is scanned first.
+                return None
             # Later evidence must not change the command fingerprint on rescan.
             resolved = prior.thread_id if prior else thread_id(thread) if thread else None
             payload = ingest(message, direction, resolved)
             command = Command(CommandId(f"ingest:{key}"), "ingest_message", now, encode(payload))
             earlier = snapshot.ledger.get(command.command_id)
-            if earlier and _same_but_text(earlier.command.payload, command.payload):
+            if earlier and (
+                _same_but_text(earlier.command.payload, command.payload)
+                or _same_but_flag(earlier.command.payload, command.payload)
+            ):
                 # A text cut once and whole later, or the reverse: the first reading stands.
                 # An unverified one already holds its sequence until a person reads it.
                 # Any other difference is a conflicting copy and the CRM refuses it.
@@ -253,9 +280,15 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             journal.release(held, store.read().ledger)
 
     # Last, so that an answer read by this same scan is already in the CRM.
+    confirmed = {} if confirmed is None else confirmed
     for row in pending:
-        if len(found[row.id]) == 1:
-            close_from_copy(store, mail, row, found[row.id][0], now)
-        elif evidence is not None and not found[row.id]:
-            evidence.close_if_absent(store, journal, mail, row, now)
+        copies = found[row.id]
+        if len(copies) == 1:
+            reason = close_from_copy(store, mail, row, copies[0], now, row.id in confirmed)
+        else:
+            reason = f"{len(copies)} Sent copies match" if copies else "no Sent copy matches"
+            if evidence is not None and not copies:
+                evidence.close_if_absent(store, journal, mail, row, now)
+        if row.id in confirmed:
+            confirmed[row.id] = reason or ""
     return count

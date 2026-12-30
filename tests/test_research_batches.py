@@ -361,3 +361,29 @@ def test_mail_found_during_the_study_keeps_its_hold(tmp_path, monkeypatch, found
 
 def host_queue(service):
     return service._lane_queue(service.checked(), service.clock()).as_json()
+
+
+def test_a_resumed_occasion_reaches_the_research_prompt(tmp_path, monkeypatch):
+    from test_occasion_dates import DATED, at, day, flow_with, later
+
+    monkeypatch.setattr(OperationsProfile, "load", lambda *_: DATED)
+    flow, (pid,) = flow_with((START, later(115)))
+    now = local(at(25))
+    service, _ = setup(tmp_path, now=now)
+    service.rules = DATED
+    for revision, entry in enumerate(flow.ledger.values()):
+        service.store.execute(revision, entry.command)
+    (tmp_path / "active").touch()
+    (tmp_path / "quota.json").write_text('{"enabled":true}')
+    publish(tmp_path, sample(now=now))
+    runtime = answer({})
+    service.cycle(runtime)
+    ((prompt, *_),) = runtime.calls
+    (row,) = json.loads(prompt.splitlines()[-1])["rows"]
+    assert (row["prospectId"], row["resume"], row["occasionDate"]) == (
+        pid,
+        "occasion_near",
+        day(115),
+    )
+    assert "Always answer a row with resume" in prompt
+    assert json.loads(prompt.splitlines()[-1])["occasion"]["windowDays"] == 90

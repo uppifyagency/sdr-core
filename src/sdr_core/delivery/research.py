@@ -41,6 +41,7 @@ FORMATS = {
         "record_dossier needs research (whatTheyDo, hook, persona with role, language, "
         "angle, material, currentSolution, sources, notes), choices and evidence. "
         "levelSources names, per axis, the source page that shows a with_source level. "
+        "occasionDate (YYYY-MM-DD) is the day of the occasion under the occasion rule. "
         "parkReason is optional: a verified reason to wait, which parks the company for "
         "30 days with its dossier. Never use it on a row with hold."
     ),
@@ -79,8 +80,9 @@ def _prompt(
                 country=p.country,
                 segment=p.segment,
             )
-            if category == Category.RESEARCH and listed[pid].get("hold"):
-                row.update(hold=listed[pid]["hold"])
+            if category == Category.RESEARCH:
+                keys = ("hold", "resume", "occasionDate")
+                row.update({k: listed[pid][k] for k in keys if k in listed[pid]})
             if category == Category.RESEARCH and listed[pid].get("missing"):
                 d = p.dossier
                 known = dict(research=d.research, choices=d.choices, evidence=d.evidence)
@@ -109,6 +111,8 @@ def _prompt(
     if category in (Category.RESEARCH, Category.REVIEW):
         guide = (SKILLS / "research-account/SKILL.md").read_text(encoding="utf-8")
         context.update(axes=rules.dossier.axes, evidence=rules.dossier.evidence)
+        if rules.dossier.occasion:
+            context["occasion"] = rules.dossier.occasion
     if not item:
         guide += (
             '\nEach value is {"type":"action","payload":{...}} without prospectId. '
@@ -118,6 +122,8 @@ def _prompt(
             guide += "To park supply only a verified reason in reason. "
         if any(row.get("hold") for row in context["rows"]):
             guide += "Always answer a row with hold. Park it if you cannot confirm. "
+        if any(row.get("resume") for row in context["rows"]):
+            guide += "Always answer a row with resume: check its occasion and date it. "
         if any(row.get("missing") for row in context["rows"]):
             guide += (
                 "Always answer a row with missing: return its dossier again with what you found. "

@@ -59,6 +59,7 @@ class SequenceStatus(StrEnum):
     REPLIED = "replied"
     BOUNCED = "bounced"
     OUT_OF_CRM = "out_of_crm"
+    REFERRED = "referred"  # a referral born from mail on this sequence went to a colleague
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,24 @@ def _view(crm: CrmState, policy: SendingPolicy, entries: list[Outreach]) -> Sequ
         ]
         if closure := crm.sequence_closures.get(to):
             stops.append((closure.at, SequenceStatus.CLOSED))
+        # An accepted referral passes the contact on, whatever later lifts a hold on the source.
+        for item in crm.outbox.values():
+            source = (
+                crm.messages.get(item.purpose.message_id)
+                if isinstance(item.purpose, Referral)
+                else None
+            )
+            if (
+                source is not None
+                and item.receipt is not None
+                and item.status == OutreachStatus.SENT
+                and source.at > first_sent
+                and (
+                    (thread is not None and source.thread_id == thread)
+                    or _addresses_mailbox(to, (source.sender,))
+                )
+            ):
+                stops.append((item.receipt.accepted_at, SequenceStatus.REFERRED))
         soft_seen = False
         for message in sorted(crm.messages.values(), key=lambda m: (m.at, m.id)):
             if message.direction != Direction.INBOUND or message.at <= first_sent:
@@ -238,6 +257,7 @@ def _check_sequence(
         SequenceStatus.REPLIED,
         SequenceStatus.BOUNCED,
         SequenceStatus.OUT_OF_CRM,
+        SequenceStatus.REFERRED,
     ):
         raise CommandRejected(
             f"sequence to {to} stopped ({view.status}) at {view.stopped_at}: "
@@ -391,6 +411,8 @@ def prepare_step(crm: CrmState, payload: PrepareStep, at: datetime) -> tuple[Crm
                 f"step {payload.step} goes on the step-1 thread {thread}: leave subject out"
             )
         first = view.sent[0].subject
+        # A subject stored before the encoding check must not reach the prospect again.
+        content_policy.check_characters(first)
         subject = first if REPLY_PREFIX.match(first) else "Re: " + first
     elif payload.subject is None or not payload.subject.strip():
         raise CommandRejected("step 1 needs a subject")
@@ -466,7 +488,11 @@ def _admit_reminder(crm: CrmState, pid: ProspectId) -> None:
     if crm.operations is None or deal is None or deal.next_action is None:
         return
     reminder = deal.stage == DealStage.NURTURE or deal.next_action.assignee == Assignee.PROSPECT
-    if reminder and deal.stage == DealStage.OFFER:
+    if (
+        reminder
+        and deal.stage == DealStage.OFFER
+        and not activity.agent_follows_offer(deal, crm.operations.profile)
+    ):
         raise CommandRejected("offer follow-ups belong to the owner", "owner")
     if reminder and any(pid in held for held in activity.index(crm, crm.operations).holds.values()):
         raise CommandRejected(

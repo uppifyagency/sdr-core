@@ -10,6 +10,7 @@ from sdr_core.core import (
     evidence,
     experiments,
     inbound,
+    notes,
     owner,
     prospecting,
     prospects,
@@ -147,8 +148,10 @@ def _conversations(crm, rules, owners, now, busy, prepared):
         msg = crm.messages.get(item.reply_to)
         if msg and msg.sender in busy:
             continue
+        deal = crm.deals[item.prospect_id]
+        offer = item.stage == deals.DealStage.OFFER and item.kind == "nudge"
         try:
-            if item.stage == deals.DealStage.OFFER and item.kind == "nudge":
+            if offer and not activity.agent_follows_offer(deal, rules.profile):
                 raise CommandRejected("offer follow-ups belong to the owner", "owner")
             if not msg:
                 raise CommandRejected("no received message to answer", "no_message")
@@ -167,6 +170,7 @@ def _conversations(crm, rules, owners, now, busy, prepared):
                 "email": msg.sender,
                 "threadId": msg.thread_id,
                 "preparedId": prepared.get((item.prospect_id, msg.sender, Reply(msg.id))),
+                **({"offerMessageId": deal.offer_message_id} if offer else {}),
             }
         )
     return replies, dict(reminders=reminders, blocked=blocked)
@@ -494,7 +498,17 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
             continue
         decision = research.first_contact(rules.dossier, rules.registry, p, now)
-        if decision.refresh_contact:
+        resume = None
+        if decision.outcome == research.FirstContact.MONITOR:
+            resume = research.resume(rules.dossier, rules.registry, p, day)
+        if resume == research.Resume.OCCASION_UNDATED and calendar.local_date(p.dossier.at) == day:
+            defer("firstContact", resume, pid)  # studied today: the next study starts tomorrow
+        elif resume:
+            dated = {"occasionDate": p.dossier.occasion_date} if p.dossier.occasion_date else {}
+            research_rows[p.segment].append(
+                {**row, "website": p.website, "country": p.country, "resume": resume, **dated}
+            )
+        elif decision.refresh_contact:
             research_rows[p.segment].append({**row, "website": p.website, "country": p.country})
         elif decision.search and work.targeted_search(crm, rules, pid, now):
             points = research.score(rules.dossier, rules.registry, p, p.dossier).score
@@ -530,6 +544,12 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
 
     for key, rows in ready.items():
         ready[key] = deque(sorted(rows, key=priority))
+
+    def occasion_first(row):
+        return "resume" not in row, "occasionDate" not in row, row.get("occasionDate", day)
+
+    for key, rows in research_rows.items():
+        research_rows[key] = deque(sorted(rows, key=occasion_first))
     counts = Counter({k: len(rows) for k, rows in ready.items()})
     served = Counter(
         o.labels.get("segment", crm.prospects[o.prospect_id].segment)
@@ -568,12 +588,12 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
         bool(p.dossier and calendar.local_date(p.dossier.at) == day) for p in crm.prospects.values()
     )
     added = sum(calendar.local_date(p.created_at) == day for p in crm.prospects.values())
-    research_limit = (
-        min(20, 60 - studied) if window and sum(counts.values()) < remaining + cap else 0
-    )
+    study_limit = min(20, 60 - studied) if window else 0
+    research_limit = study_limit if sum(counts.values()) < remaining + cap else 0
     # Held follow-ups take at most half, whatever their segment, so new accounts still advance.
+    # They keep that half when enough accounts are ready: only a new dossier moves them on.
     held_first = sorted(held_rows.values(), key=lambda item: (item[0], item[1]["prospectId"]))
-    todo = [row for _, row in held_first[: max(0, research_limit + 1) // 2]]
+    todo = [row for _, row in held_first[: max(0, study_limit + 1) // 2]]
     waiting = [
         *deferred["firstContact"].items(),
         *stopped["firstContact"].items(),
@@ -616,6 +636,10 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             sendableNow=slots,
             nextSendAt=send_policy.burst_release(crm, policy, now),
             reportDue=report.report_due(crm, profile, now),
+            ownerNotes=[
+                dict(id=note.message_id, at=note.at, text=note.text) for note in notes.unread(crm)
+            ],
+            notesToConfirm=len(notes.to_confirm(crm)),
             replies=replies,
             deals=moves,
             followUps=due,

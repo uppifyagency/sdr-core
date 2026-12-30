@@ -51,6 +51,7 @@ The scheduler switches take `--state-dir DIR` pointing to that same directory.
 | `prepare --payload JSON` | Apply a local prepare_step payload. Add `--reply` for prepare_reply. See [field definitions](operations.md). |
 | `reserve --outreach-id ID` | Recheck the queue, reserve and dispatch one ready draft to FakeMailbox, then record its outcome. |
 | `outcome --outreach-id ID` | Reconcile local acceptance evidence. It takes no user-supplied receipt or status. |
+| `close-from-copy --outreach-id ID` | Close an uncertain send from its Sent copy after a person checked it. See [closing from a Sent copy by hand](#closing-from-a-sent-copy-by-hand). |
 | `cycle` | Sync, reconcile and run at most one lane, using a local prepared draft or the fixed example briefs for steps 1–3. Research and missing drafts stop for operator work. Use `--report local` or `--report send` for the daily owner report. |
 
 The manual commands never seed prospects. Use the existing CRM commands to add a
@@ -80,6 +81,9 @@ One copy must match the day's subject, configured sender and sole owner.
 A conflicting copy, duplicate proof headers, Cc or Bcc stops the cycle for
 review. The owner, owner mailbox and report destination must agree.
 Only verified evidence records the day in the CRM.
+With the text the host saves `reports/YYYY-MM-DD.notes.json`, the owner notes that
+the report lists. Once the day is recorded, those notes are confirmed with its receipt,
+also by a later run after a crash.
 
 Keep the reports directory and journal with the CRM. A day in
 `report_attempts` without a recorded report means delivery is uncertain.
@@ -144,6 +148,12 @@ failing channel the oldest are dropped, counted in `dropped` in `alert.json`, an
 dropped set-aside notice is not sent again. Close it with `close-set-aside`. One closed
 and set aside again is announced again.
 
+A send left uncertain for over an hour is announced the same way, once with its
+outreach ID, by any run at any hour, holidays included, when it answers a prospect or
+when human mail from its recipient arrived after the reservation. While it stays open
+that mail reaches no queue. It is no stop: the agent goes on working. See
+[closing from a Sent copy by hand](#closing-from-a-sent-copy-by-hand).
+
 The texts carry outcome codes, times and CRM message IDs only: no mail text,
 sender or prospect data. Each message has a code, such as `AL20270201110000B3`, in
 its subject and Message-ID: the time, the kind and a serial number. The host saves
@@ -195,6 +205,8 @@ other sends.
 A delivery report supplies the final recipient and status from each DSN block.
 Conflicting copies of a stored Message-ID stay in quarantine. The original
 classification and suppression remain in force.
+Mail the send mailbox writes to itself sits in Sent and in its inbox under one
+Message-ID. The first copy read stands and the other is skipped without a hold.
 An incoming message that is complete except for an automatic header or subject,
 with no text at all, waits in `replies` for review with the evidence "an
 automatic reply without text". A person may be behind it. It halts the sequences
@@ -296,10 +308,26 @@ these hold:
   or company, no bounce without a recipient, no change of stage, deal, experiment,
   suppression or erasure, and no other send
 
+Mail that cannot be an answer does not count: an automatic reply, and administrative,
+non-commercial or review mail that someone read in full and dismissed. A message set aside
+or with a cut text still counts after its review.
+
 The result equals an outcome recorded at once. The acceptance time comes from the Date
 header, so it has whole seconds. In every other case the attempt stays unknown, including
 loss of an in-memory mailbox before journaling. Investigate manually. Never create a
 replacement to resolve uncertainty.
+
+### Closing from a Sent copy by hand
+
+A reply from the prospect after the reservation keeps the attempt open, and while it
+is open that reply reaches no queue. After checking Sent, a person runs
+`close-from-copy --outreach-id ID`. The host scans again and closes the attempt with
+every check above except the last one: the copy must still be the only exact one, be
+this prospect's alone, and the scan must end with an empty quarantine. Nothing else is
+accepted as proof, and no receipt can be typed in. A missing, doubled or different copy
+leaves the attempt open and the command says why. Run again on a closed send, it
+changes nothing. The send counts from the time of its copy, so a reply that came later
+waits for an answer, and a block recorded later stays.
 
 For programmatic binding, pass a trusted Profile and FakeMailbox to MailBinding.
 The alternative Gmail and SMTP constructors require external Secret references and

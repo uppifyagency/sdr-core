@@ -47,6 +47,29 @@ class Park:
     reason: str
     until: date | None = None
     requalify: bool = False
+    # Another prospect is the same company: this one waits as long as a park can.
+    duplicate_of: ProspectId | None = field(default=None, metadata={"omit_empty": True})
+
+
+def worked(crm: CrmState, pid: ProspectId) -> bool:
+    return (
+        crm.prospects[pid].stage is not Stage.TO_CONTACT
+        or pid in crm.deals
+        or any(o.prospect_id == pid for o in crm.outbox.values())
+        or any(pid in m.prospect_ids for m in crm.messages.values())
+    )
+
+
+def _check_duplicate(crm: CrmState, entry: Park) -> None:
+    original = entry.duplicate_of
+    if original == entry.prospect_id:
+        raise CommandRejected("a prospect cannot be the duplicate of itself")
+    if original not in crm.prospects:
+        raise CommandRejected(f"unknown original prospect {original}")
+    if (parked := crm.parked.get(original)) and parked.duplicate_of:
+        raise CommandRejected(f"{original} is itself a declared duplicate")
+    if worked(crm, entry.prospect_id):
+        raise CommandRejected("only a prospect never worked can be parked as a duplicate")
 
 
 @dataclass(frozen=True)
@@ -65,12 +88,15 @@ def park_batch(crm: CrmState, payload: ParkBatch, at: datetime) -> tuple[CrmStat
             raise CommandRejected(f"unknown or duplicate prospect {pid}")
         if not 1 <= len(entry.reason.strip()) <= 500:
             raise CommandRejected("parking requires a reason of 1 to 500 characters")
-        until = entry.until or day + timedelta(days=30)
-        if not day <= until <= day + timedelta(days=365):
+        if entry.duplicate_of is not None:
+            _check_duplicate(crm, entry)
+        longest = day + timedelta(days=365)
+        until = entry.until or (longest if entry.duplicate_of else day + timedelta(days=30))
+        if not day <= until <= longest:
             raise CommandRejected("park until today or within the next 365 days")
         # A later plain park cannot waive a requalification that is still owed.
         requalify = entry.requalify or requalify_pending(crm, pid)
-        additions[pid] = Parked(entry.reason.strip(), until, at, requalify)
+        additions[pid] = Parked(entry.reason.strip(), until, at, requalify, entry.duplicate_of)
     return replace(crm, parked={**crm.parked, **additions}), {"parked": len(additions)}
 
 
@@ -164,7 +190,8 @@ def update_deal(
                     else deal._wait(DealStage.OFFER, at, calendar)
                 )
             else:
-                new = deal.offer_sent(at, calendar, answering)
+                by = rules_of(crm).profile.deals.offer_follow_ups
+                new = deal.offer_sent(at, calendar, answering, by)
         case Transition.NURTURE:
             new = deal.nurture(at, calendar, payload.reason, payload.resume_on)
         case Transition.WON | Transition.LOST:
@@ -222,8 +249,10 @@ def targeted_search(
 
 def record_dossier(crm: CrmState, payload: research.RecordDossier, at: datetime):
     rules = crm.operations
-    if rules and (errors := research.admit_dossier(rules.dossier, payload)):
-        raise CommandRejected("; ".join(errors))
+    if rules:
+        today = rules.profile.calendar.local_date(at)
+        if errors := research.admit_dossier(rules.dossier, payload, today):
+            raise CommandRejected("; ".join(errors))
     updated, result = research.record_dossier(crm, payload, at)
     prospect = updated.prospects[payload.prospect_id]
     if rules and not research.first_step_refusal(rules.dossier, rules.registry, prospect, at):

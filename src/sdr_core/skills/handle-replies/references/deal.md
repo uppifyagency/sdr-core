@@ -14,8 +14,8 @@ with type `call` or `offer`, quote and messageId. Never fill gaps by guessing.
 
 Four fields qualify, or two with an explicit request. Ask about one missing
 field at a time. A direct call request can go ahead immediately. Pass proposed
-times to the owner even before qualification. Offer follow-ups belong to the
-owner. Never send them yourself.
+times to the owner even before qualification. Send an offer follow-up only
+when `deals.reminders` lists it. Otherwise it belongs to the owner.
 
 ## Who moves next
 
@@ -39,6 +39,11 @@ wrote. Never write "I wanted to check if you read my email". The second reminder
 door open and does not apologise. After the second reminder, the CRM moves the deal to
 nurture and brings it back later. After two returns without an answer, the last reminder
 closes the deal as lost for `silence`. It opens again if the prospect or the owner writes.
+
+A reminder with stage `offer` follows up an offer from {{profile.owner.name}}. Read the
+offer with `sdr read-message --message-id` using its `offerMessageId`, when present. Start
+from what the offer proposes: answer a likely doubt or add one detail it left open. Never
+change its price, terms or dates, and never send a new offer.
 
 A message written just before one of our sends and read after it comes back to you as a
 new message to answer.

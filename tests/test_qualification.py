@@ -89,8 +89,14 @@ def begun(profile=None):
     return flow
 
 
+# An occasion far enough ahead to stay upcoming in every test that waits on `later`.
+DISTANT = "2028-06-01"
+
+
 def study(flow, pid, when, **changes):
     payload = dict(prospectId=pid, research=encode(research()), choices=CHOICES | changes)
+    if changes.get("timing") == "later":
+        payload["occasionDate"] = DISTANT
     flow.run("record_dossier", payload, when)
 
 
@@ -174,12 +180,14 @@ def test_record_dossier_accepts_a_level_source_only_for_its_level_and_among_sour
     pid = flow.prospect(BUYER)
     found = encode(research(sources=(*research().sources, SALES)))
     base = dict(prospectId=pid, research=found, choices=CHOICES | {"timing": "later"})
+    base["occasionDate"] = DISTANT
     for timing, sources, error in (
         ("now", {"timing": SALES}, "only for a level"),
         ("later", {"rooms": SALES}, "only for a level"),
         ("later", {"timing": "https://other.example/tickets"}, "one of the sources"),
     ):
         payload = base | dict(choices=CHOICES | {"timing": timing}, levelSources=sources)
+        payload["occasionDate"] = DISTANT
         with pytest.raises(CommandRejected, match=error):
             flow.run("record_dossier", payload, DUE)
     flow.run("record_dossier", base | dict(levelSources={"timing": SALES}), DUE)

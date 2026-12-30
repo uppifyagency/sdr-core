@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from sdr_core.core import (
     experiments,
     inbound,
+    notes,
     owner,
     research,
     segments,
@@ -38,6 +39,7 @@ from sdr_core.core.model import (
     Stage,
 )
 from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.profile.schema import Mailboxes, OfferFollowUps, Profile
 
 REVIEW = (Category.NEEDS_REVIEW, Category.NON_COMMERCIAL, Category.ADMIN)
 NO = (Category.REFUSAL, Category.OPT_OUT)
@@ -117,6 +119,10 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
         ):
             key = ("prospect", pid)
             released[key] = max(deal.at, released.get(key, deal.at))
+        elif agent_follows_offer(deal, rules.profile):
+            # The offer mail carries the deal's own instant, and a hold ends only after it.
+            key, after = ("prospect", pid), deal.at + timedelta(microseconds=1)
+            released[key] = max(after, released.get(key, after))
     return replace(
         owners,
         replies=released,
@@ -124,6 +130,21 @@ def index(crm: CrmState, rules: OperationsProfile) -> owner.OwnerIndex:
         waiting=waiting,
         set_aside=tuple(sorted(aside.values(), key=str)),
         set_aside_held=frozenset(aside_held),
+    )
+
+
+def agent_follows_offer(deal: Deal, profile: Profile) -> bool:
+    """The agent follows up the owner's offer, then resumes after nurture. Owner mail up to the
+    deal's last move is known: any later one hands the deal to the owner."""
+    action = deal.next_action
+    return bool(
+        profile.deals.offer_follow_ups == OfferFollowUps.AGENT
+        and deal.offered_at
+        and action
+        and (
+            deal.stage == DealStage.NURTURE
+            or (deal.stage == DealStage.OFFER and action.assignee == Assignee.PROSPECT)
+        )
     )
 
 
@@ -319,10 +340,13 @@ def _event(crm: CrmState, msg: Message) -> CrmState:
     category = crm.classifications[msg.id].category
     deals = dict(crm.deals)
     calendar = rules.profile.calendar
+    by = rules.profile.deals.offer_follow_ups
     for pid in msg.prospect_ids:
         previous = deals.get(pid)
         if msg.owner_mail:
             if not previous or not previous.next_action or msg.at < previous.at:
+                continue
+            if msg.id == previous.offer_message_id:
                 continue
             if (
                 previous.stage == DealStage.OFFER
@@ -331,7 +355,7 @@ def _event(crm: CrmState, msg: Message) -> CrmState:
             ):
                 deals[pid] = previous.owner_follow_up(msg.at, calendar)
             elif msg.contains_offer and previous.stage != DealStage.OFFER:
-                offer = previous.offer_sent(msg.at, calendar, answering=True)
+                offer = previous.offer_sent(msg.at, calendar, answering=True, by=by)
                 deals[pid] = replace(offer, offer_message_id=msg.id, handed_back_at=None)
             else:
                 deals[pid] = Deal.owner_contact(msg.at, calendar, previous)
@@ -358,6 +382,10 @@ def configure_operations(crm: CrmState, rules: OperationsProfile, at: datetime):
         state = suppression.stop_ready(state, lambda _: True)
         if not crm.operations or crm.operations.profile.mailboxes != rules.profile.mailboxes:
             state = replace(state, mailbox_synced_at=None)
+        by = rules.profile.deals.offer_follow_ups
+        if crm.operations and crm.operations.profile.deals.offer_follow_ups != by:
+            moved = {pid: deal.offer_follow_ups_by(by) for pid, deal in state.deals.items()}
+            state = replace(state, deals=moved)
         for msg in sorted(crm.messages.values(), key=lambda m: (m.at, m.id)):
             if msg.id in crm.classifications and msg.id not in crm.reviewed:
                 state = _event(state, msg)
@@ -374,34 +402,63 @@ def ingest_message(
     recorded: Classification | None = None,
     *,
     track_owner: bool = True,
+    track_notes: bool = True,
 ):
-    state, result = inbound.ingest_message(crm, payload, at, recorded)
+    """`track_owner` and `track_notes` are off when a ledger written before them replays."""
+    note = track_notes and payload.id not in crm.messages and notes.is_note(crm, payload)
+    state, result = inbound.ingest_message(crm, payload, at, recorded, unlinked=note)
+    if note:
+        state = notes.record(state, payload)
+        result["ownerNote"] = state.owner_notes[payload.id].status
+        return state, result
     if state.operations and payload.id not in crm.messages:
         msg = state.messages[payload.id]
         boxes = state.operations.profile.mailboxes
-        if (
-            track_owner
-            and (
-                msg.sender == boxes.owner
-                or (msg.direction == Direction.OUTBOUND and msg.sender == boxes.send)
-            )
-            and len(msg.prospect_ids) == 1
+        if track_owner and (
+            msg.sender == boxes.owner
+            or (msg.direction == Direction.OUTBOUND and msg.sender == boxes.send)
         ):
-            pid = msg.prospect_ids[0]
+            writers = _writers(state, boxes)
+            linked = msg.prospect_ids
+            if not linked and msg.direction == Direction.OUTBOUND:
+                # Inbound mail links only by its sender: linking it here would hold the prospect.
+                linked = tuple(set().union(*(writers[a] for a in msg.to)))
+            pid = linked[0] if len(linked) == 1 else None
             prospect = state.prospects.get(pid)
             if (
                 pid in state.deals
                 and prospect
-                and any(c.email in msg.to for c in prospect.contacts)
+                and any(
+                    pid in writers[a] or any(c.email == a for c in prospect.contacts)
+                    for a in msg.to
+                )
             ):
                 written = inbound.evidence_text(payload.body)
-                state = _owner_copy(
-                    state, replace(msg, contains_offer=bool(_OFFER.search(written)))
-                )
+                msg = replace(msg, prospect_ids=(pid,), contains_offer=bool(_OFFER.search(written)))
+                state = _owner_copy(state, msg)
+                result["prospectIds"] = [pid]
                 result["ownerMail"] = state.messages[msg.id].owner_mail
                 return state, result
         state = _event(state, msg)
     return state, result
+
+
+def _writers(crm: CrmState, boxes: Mailboxes) -> defaultdict[EmailAddress, set[ProspectId]]:
+    """The addresses that wrote a human reply about each prospect. Ours never count, even
+    when old data linked them: a copy to our own mailbox reaches nobody outside."""
+    ours = {boxes.send, boxes.owner, *boxes.read_only}
+    found = defaultdict(set)
+    for msg in crm.messages.values():
+        item = crm.classifications.get(msg.id)
+        if (
+            msg.direction == Direction.INBOUND
+            and item
+            and item.category == Category.REPLY
+            and msg.id not in crm.reviewed
+            and msg.sender not in ours
+        ):
+            found[msg.sender].update(msg.prospect_ids)
+    return found
 
 
 @dataclass(frozen=True)
@@ -614,12 +671,20 @@ def follow_up_deferral(
     rule = rules.dossier.follow_up
     if rule is None:
         return None
+    rows = [item for item in crm.outbox.values() if item.prospect_id == pid]
+    # The same step later accepted for the same address replaces a failed attempt.
+    accepted = defaultdict(list)
+    for item in rows:
+        if isinstance(item.purpose, SequenceStep):
+            for attempt in item.attempts:
+                if attempt.outcome == AttemptOutcome.SENT:
+                    accepted[item.purpose, item.to].append(attempt.reserved_at)
     if research.Hold.FAILED_ATTEMPT in rule.hold_after and any(
         attempt.outcome == AttemptOutcome.FAILED
         and attempt.later_sent_id is None
+        and not any(at > attempt.reserved_at for at in accepted[item.purpose, item.to])
         and not work.reviewed_after(crm, pid, attempt.outcome_at or attempt.reserved_at)
-        for item in crm.outbox.values()
-        if item.prospect_id == pid
+        for item in rows
         for attempt in item.attempts
     ):
         return research.Hold.FAILED_ATTEMPT
@@ -703,11 +768,13 @@ def check_reply(
             and other.id != key
             and other.at >= msg.at
             and (other.sender == to or other.thread_id == msg.thread_id)
-            # What the owner wrote before the hand back needs no answer from us.
+            # What the owner wrote before the hand back or the offer needs no answer from us.
             and not (
                 other.sender == rules.profile.mailboxes.owner
-                and deal.handed_back_at
-                and other.at <= deal.handed_back_at
+                and (
+                    (deal.handed_back_at and other.at <= deal.handed_back_at)
+                    or (agent_follows_offer(deal, rules.profile) and other.at <= deal.at)
+                )
             )
             and (
                 other.id not in crm.classifications
@@ -734,7 +801,8 @@ def after_receipt(crm: CrmState, item: Outreach) -> CrmState:
     calendar = crm.operations.profile.calendar
     if calendar.local_date(item.receipt.accepted_at) < deal.next_action.due:
         return crm
-    changed = deal.sent(item.receipt.accepted_at, calendar)
+    by = crm.operations.profile.deals.offer_follow_ups
+    changed = deal.sent(item.receipt.accepted_at, calendar, by)
     return replace(crm, deals={**crm.deals, item.prospect_id: changed})
 
 

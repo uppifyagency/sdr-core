@@ -25,9 +25,11 @@ from sdr_core.profile.schema import (
     Content,
     CountryCode,
     CurrencyCode,
+    Deals,
     LanguageCode,
     Mailboxes,
     Market,
+    OfferFollowUps,
     Person,
     Pricing,
     Profile,
@@ -99,6 +101,7 @@ _country_text = _matching(r"[A-Z]{2}", "must be an ISO 3166-1 alpha-2 country co
 _language_text = _matching(r"[a-z]{2}", "must be an ISO 639-1 language code, e.g. en")
 _currency_text = _matching(r"[A-Z]{3}", "must be an ISO 4217 currency code, e.g. EUR")
 _email_text = _matching(r"[^@\s]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", "must be an email address")
+_follow_ups_text = _matching("owner|agent", 'must be "owner" or "agent"')
 
 
 def _country(value: object) -> CountryCode:
@@ -111,6 +114,10 @@ def _language(value: object) -> LanguageCode:
 
 def _currency(value: object) -> CurrencyCode:
     return CurrencyCode(_currency_text(value))
+
+
+def _follow_ups(value: object) -> OfferFollowUps:
+    return OfferFollowUps(_follow_ups_text(value))
 
 
 def _email(value: object) -> EmailAddress:
@@ -326,6 +333,7 @@ SECTIONS = _keys(
     "screening",
     "labels",
     "alerts",
+    "deals",
 )
 
 
@@ -422,6 +430,11 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
             if "restricted_mail_domains" in t.data
             else (),
         )
+    deals = Deals()
+    if "deals" in root.data:
+        t = root.table("deals", _keys("offer_follow_ups"))
+        if "offer_follow_ups" in t.data:
+            deals = _build(Deals, offer_follow_ups=t.get("offer_follow_ups", _follow_ups))
     calendar = _calendar(root)
     if "reply_window" in root.data:
         t = root.table("reply_window", _keys("start", "end"))
@@ -458,6 +471,7 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
         pricing=pricing,
         content=content,
         screening=screening,
+        deals=deals,
         labels=_labels(root),
     )
     if reader.issues or profile is None:

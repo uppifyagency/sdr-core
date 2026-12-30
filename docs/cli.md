@@ -41,6 +41,7 @@ simulation uses the host clock and starts without prospects.
 | `prepare --payload JSON [--reply]` | Store a sequence step or reply using the [payload fields](operations.md). |
 | `reserve --outreach-id ID` | Check eligibility, reserve and dispatch a ready draft to fake mail, then record the result. |
 | `outcome --outreach-id ID` | Reconcile local evidence for an attempt. No receipt argument is accepted. |
+| `close-from-copy --outreach-id ID` | Close an uncertain send from its exact Sent copy after checking it, despite later mail. See [closing from a Sent copy by hand](delivery.md#closing-from-a-sent-copy-by-hand). |
 | `cycle` | Sync, reconcile and run at most one lane. Missing drafts or research can require operator work. |
 
 ```sh
@@ -67,17 +68,18 @@ These commands default to `--data-dir ~/.sdr` and, except for `metrics`,
 | `report` | Private daily report. Reading it does not mark it delivered. |
 | `metrics` | Aggregate metrics without a profile argument. |
 | `experiment` | Experiment ID, dimension and variants. |
-| `park` | Prospect ID, reason and optional end date. `requalify: true` also asks for a complete dossier recorded after the parking before any step. |
+| `park` | Prospect ID, reason and optional end date. `requalify: true` also asks for a complete dossier recorded after the parking before any step. `duplicateOf` names the prospect that is the same company: the duplicate waits 365 days unless you give a date. |
 | `park-batch` | A `parks` array applied atomically. |
 | `update-deal` | Prospect ID and deal transition. `hand_back` returns a conversation from the owner to the agent and ends the hold of the owner's earlier mail. |
 | `resolve-non-commercial` | Message ID and evidence for dismissing unrelated mail. `automatic: true` also dismisses a reply that nobody wrote. |
 | `confirm-reply` | Message ID and evidence that an unclear message is a reply. Add `prospectId` when no single prospect is linked. |
+| `apply-note` | Message ID of an owner note, `outcome` (`apply`, `ask`, `refuse` or `request`) and `understood`. See [owner notes](operations.md#owner-notes). |
 | `record-report` | Receipt for a delivered report. |
 | `close-contact-check` | Check ID and outcome: `recovered`, `unreachable` or `excluded`. |
 | `contact-checks` | JSON list of companies whose contact address still needs a manual check. |
-| `read-message --message-id ID` | JSON text of one customer message and of our last send to the same person. Pass the `id` of a reply row or the `replyTo` of a reminder. |
+| `read-message --message-id ID` | JSON text of one customer message and of our last send to the same person. Pass the `id` of a reply row, the `replyTo` of a reminder or the `offerMessageId` of an offer follow-up, which names the owner's offer. |
 
-The eight writes from `experiment` through `close-contact-check` require configured
+The nine writes from `experiment` through `close-contact-check` require configured
 rules, `--command-id ID` and `--payload JSON` (one JSON object). Use a new
 ID for each change. See [daily operations](operations.md) for retry rules.
 

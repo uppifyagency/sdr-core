@@ -2,7 +2,8 @@
 
 `Delivery.cycle` calls `watch` after every run. It never raises: its own faults go into
 alert.json and the cycle goes on. The texts carry only outcome codes, times and CRM message
-IDs, never mail text or sender data. The channel and the recipient come from `[alerts]`.
+IDs, never mail text or sender data. A send left uncertain while prospect mail waits is
+announced at any hour, like mail set aside. The channel and the recipient come from `[alerts]`.
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ from sdr_core.adapters.mail.base import MessageId, PreparedMessage
 from sdr_core.adapters.runtime.base import FailureClass
 from sdr_core.adapters.scheduler.locked import _try_lock
 from sdr_core.core.inbound import SET_ASIDE
-from sdr_core.core.model import CommandRejected, CrmState
+from sdr_core.core.model import OPEN, CommandRejected, CrmState, Direction, Reply
+from sdr_core.core.suppression import _mailbox
 from sdr_core.lanes.cycle import Outcome
 from sdr_core.lanes.queue import Lane
 from sdr_core.profile import BusinessCalendar
@@ -54,7 +56,14 @@ HEALTHY, JUSTIFIED, BLOCK = "healthy", "justified", "block"
 NEUTRAL = "neutral"
 # The key of a fault that is not a lane's own: an error, unread mail, a failed sign-in.
 EVERYWHERE = "*"
-TITLES = {"block": "stopped", "restart": "running again", "aside": "mail set aside"}
+# A send without a certain outcome this long, while mail of its prospect waits, needs a person.
+UNCERTAIN_AFTER = timedelta(hours=1)
+TITLES = {
+    "block": "stopped",
+    "restart": "running again",
+    "aside": "mail set aside",
+    "uncertain": "send without a certain outcome",
+}
 
 
 class PendingDelivery(RuntimeError):
@@ -136,11 +145,11 @@ def _enqueue(state: dict, kind: str, text: str, now: datetime, ids: list[str] = 
     if kind == "restart":
         # The notice replaces the alert of the same stop: it says when the stop began.
         queue[:] = [m for m in queue if m["kind"] != "block"]
-    waiting = next((m for m in queue if kind == m["kind"] == "aside" and not m.get("tried")), None)
+    waiting = next((m for m in queue if kind == m["kind"] in LISTS and not m.get("tried")), None)
     if waiting:
         # New IDs join the message not yet tried: one message, no ID lost.
         waiting["ids"] += [i for i in ids if i not in waiting["ids"]]
-        waiting["text"] = _aside_text(waiting["ids"])
+        waiting["text"] = LISTS[kind](waiting["ids"])
         return
     # The time and a serial: unique even for two messages of the same second.
     state["serial"] = state.get("serial", 0) + 1
@@ -161,6 +170,39 @@ def _aside_text(ids: list[str]) -> str:
         "from prospects, and every prospect at the sender's address and company waits. Read "
         "each one in the mailbox, record any stop, then run close-set-aside."
     )
+
+
+def _uncertain_text(ids: list[str]) -> str:
+    count = f"{len(ids)} send" + (" has" if len(ids) == 1 else "s have")
+    return (
+        f"{count} had no certain outcome for over an hour while mail from the prospect waits: "
+        f"{', '.join(ids)}. Nothing retries them, and that mail reaches nobody until they close. "
+        "Look for each one in Sent: if it left, run close-from-copy with its ID."
+    )
+
+
+LISTS = {"aside": _aside_text, "uncertain": _uncertain_text}
+
+
+def uncertain_sends(crm: CrmState, now: datetime) -> list[str]:
+    """Open attempts older than UNCERTAIN_AFTER that hide prospect mail: an answer to a
+    prospect, or any send with human mail from its recipient read since the reservation."""
+    found = []
+    for row in crm.outbox.values():
+        since = row.attempts[-1].reserved_at if row.attempts else now
+        if row.status not in OPEN or now - since < UNCERTAIN_AFTER:
+            continue
+        if isinstance(row.purpose, Reply) or any(
+            m.direction == Direction.INBOUND
+            and _mailbox(m.sender) == _mailbox(row.to)
+            and (m.received_at or m.at) >= since
+            and m.id in crm.classifications
+            and crm.classifications[m.id].category.is_human
+            and m.id not in crm.reviewed
+            for m in crm.messages.values()
+        ):
+            found.append(row.id)
+    return sorted(found)
 
 
 def _reset(state: dict) -> None:
@@ -193,6 +235,7 @@ def evaluate(
     calendar: BusinessCalendar,
     aside: list[str],
     lane: str | None = None,
+    uncertain: list[str] = (),
 ) -> dict:
     """The state after one run, with the messages it owes. Pure: nothing is sent here.
 
@@ -252,12 +295,13 @@ def evaluate(
         text += " Check heartbeat.json and alert.json in the data directory."
         _enqueue(state, "block", text, now)
         state["alerted"] = True
-    # Each message set aside once. One closed and set aside again is announced again.
-    seen = set(state.get("asideSeen", []))
-    new = [i for i in aside if i not in seen]
-    if new:
-        _enqueue(state, "aside", _aside_text(new), now, new)
-    state["asideSeen"] = sorted(aside)
+    # Each ID once. One closed and listed again is announced again.
+    for kind, ids in (("aside", aside), ("uncertain", uncertain)):
+        seen = set(state.get(kind + "Seen", []))
+        new = [i for i in ids if i not in seen]
+        if new:
+            _enqueue(state, kind, LISTS[kind](new), now, new)
+        state[kind + "Seen"] = sorted(ids)
     return state
 
 
@@ -455,7 +499,9 @@ def _watch(
         if item.evidence == SET_ASIDE and key not in crm.reviewed
     )
     ran = outcome.lane if outcome and outcome.lane else lane
-    state = evaluate(state, found, reason, now, profile.calendar, aside, ran and ran.value)
+    lane_name = ran and ran.value
+    uncertain = uncertain_sends(crm, now)
+    state = evaluate(state, found, reason, now, profile.calendar, aside, lane_name, uncertain)
     # Detection is saved before any send: a slow or stuck channel cannot lose it.
     _save(path, state)
     deliver(state, _channel(host, profile), now, lambda value: _save(path, value))

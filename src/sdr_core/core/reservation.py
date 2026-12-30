@@ -8,7 +8,7 @@ import dataclasses
 
 from sdr_core.core import owner
 from sdr_core.core.commands import Ledger, LedgerEntry, rebuild
-from sdr_core.core.inbound import BOUNCE_SENDER
+from sdr_core.core.inbound import BOUNCE_SENDER, SET_ASIDE, UNVERIFIED
 from sdr_core.core.model import (
     Category,
     CrmState,
@@ -59,13 +59,16 @@ def undisturbed(
         return False
     # Copies of our own confirmed sends can reach the Sent folder late. They are not news.
     ours = {o.receipt.provider_id for o in crm.outbox.values() if o.receipt} | {copy}
+    ours |= {k for k, m in crm.messages.items() if _not_an_answer(crm, m)}
     now = _surroundings(crm, outreach, ours, thread)
     for entry in ledger.values():
         # New mail is the common case. It answers without the cost of a replay.
+        key = entry.command.payload.get("id")
         if (
             entry.revision > reserved.revision
             and entry.command.type == "ingest_message"
-            and (entry.command.payload.get("id") in now[0] or _answers(entry, copy))
+            and key not in ours
+            and (key in now[0] or _answers(entry, copy))
         ):
             return False
     try:
@@ -84,6 +87,23 @@ def undisturbed(
         outreach.prospect_id in before.prospects
         and before.outbox.get(outreach.id) == opened
         and _surroundings(before, outreach, ours, thread) == now
+    )
+
+
+def _not_an_answer(crm: CrmState, message: Message) -> bool:
+    """An automatic reply, or unrelated mail someone read in full and dismissed."""
+    item = crm.classifications.get(message.id)
+    return (
+        message.direction is Direction.INBOUND
+        and item is not None
+        and (
+            item.category is Category.AUTO_REPLY
+            or (
+                item.category in (Category.ADMIN, Category.NON_COMMERCIAL, Category.NEEDS_REVIEW)
+                and message.id in crm.reviewed
+                and item.evidence not in (SET_ASIDE, UNVERIFIED)
+            )
+        )
     )
 
 

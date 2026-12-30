@@ -301,6 +301,10 @@ these hold:
   or company, no bounce without a recipient, no change of stage, deal, experiment,
   suppression or erasure, and no other send
 
+Mail that cannot be an answer does not count: an automatic reply, and administrative,
+non-commercial or review mail that someone read in full and dismissed. A message set aside
+or with a cut text still counts after its review.
+
 The result equals an outcome recorded at once. The acceptance time comes from the Date
 header, so it has whole seconds. In every other case the attempt stays unknown, including
 loss of an in-memory mailbox before journaling. Investigate manually. Never create a

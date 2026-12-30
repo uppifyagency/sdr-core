@@ -191,20 +191,21 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         group["contactedWithDeal"] += int(stage is not None and pid in contacted)
         group["won"] += int(stage == deals.DealStage.WON)
         group["lost"] += int(stage == deals.DealStage.LOST)
-    tiers = None
+    tiers = waiting = None
+    held = {}
     if crm.operations:
+        from sdr_core.core.queue import build_queue  # the queue imports this module
+
+        queued = build_queue(crm, crm.operations, now).details
+        waiting = queued["goodWithoutFirstContact"]
+        events = (research.Hold.FAILED_ATTEMPT, research.Hold.AUTO_REPLY)
+        counts = queued["deferred"]["followUp"]["counts"]
+        held = {reason: n for reason, n in counts.items() if reason in events}
         tiers = Counter(
             research.score(crm.operations.dossier, crm.operations.registry, p, p.dossier).tier.value
             for p in crm.prospects.values()
             if p.dossier
         )
-    held = {}
-    if crm.operations:
-        from sdr_core.core.queue import build_queue  # the queue imports this module
-
-        counts = build_queue(crm, crm.operations, now).details["deferred"]["followUp"]["counts"]
-        events = (research.Hold.FAILED_ATTEMPT, research.Hold.AUTO_REPLY)
-        held = {reason: n for reason, n in counts.items() if reason in events}
     actions, alerts = owner_tasks(crm, profile, now)
     # Unread mail the reader set aside: it holds its sender until a person closes it.
     aside = sum(
@@ -224,6 +225,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         **pipeline_metrics(crm, all_accepted, inbound, calendar, now),
         "commercialProgress": progress,
         "dossierTiers": dict(tiers) if tiers is not None else None,
+        **({"goodWithoutFirstContact": waiting} if waiting is not None else {}),
         "dailyActivity": {
             "contactedBySegment": dict(by_segment),
             **({"referrals": referrals} if referrals else {}),
@@ -352,6 +354,14 @@ def anonymous_metrics(crm: CrmState, now: datetime) -> JsonObject:
     }
 
 
+def _waiting_lines(waiting: JsonObject | None) -> list[str]:
+    if waiting is None:
+        return []
+    reasons = ", ".join(f"{reason}: {n}" for reason, n in waiting.items())
+    total = f"A or B without a first contact: {sum(waiting.values())}"
+    return [total + (reasons and f" ({reasons})")]
+
+
 def _note_lines(noted: JsonObject) -> list[str]:
     lines = []
     if noted["unread"]:
@@ -396,6 +406,7 @@ def report_text(data: JsonObject, *, fresh: bool) -> str:
         f"Positive replies received: {positive if positive is not None else 'unknown'}",
         f"Received today: {counts(data['byMessageDate'])}",
         f"Prospecting by market: {counts(data['marketProspecting'])}",
+        *_waiting_lines(data.get("goodWithoutFirstContact")),
         "",
         f"Deals by stage: {counts(data['deals']['byStage'])}",
         f"Overdue: {counts(data['deals']['overdue'])}",

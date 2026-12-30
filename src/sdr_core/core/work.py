@@ -257,7 +257,22 @@ def record_dossier(crm: CrmState, payload: research.RecordDossier, at: datetime)
     prospect = updated.prospects[payload.prospect_id]
     if rules and not research.first_step_refusal(rules.dossier, rules.registry, prospect, at):
         updated = experiments.assign(updated, prospect, at)
-    if (
+    if payload.park_reason:
+        if prospect.stage != Stage.TO_CONTACT or any(
+            o.prospect_id == prospect.id and o.status in OPEN for o in crm.outbox.values()
+        ):
+            # A saved dossier lifts the hold of a started sequence: it cannot also say to wait.
+            raise CommandRejected("parkReason: only before the first contact")
+        # The pause ends when the occasion window opens, so the company is studied before it.
+        until = None
+        if rules and (opens := research.window_opens(rules.dossier, prospect.dossier)):
+            until = min(opens, rules.profile.calendar.local_date(at) + timedelta(days=30))
+        paused, _ = park(updated, Park(prospect.id, payload.park_reason, until), at)
+        kept = crm.parked.get(prospect.id)
+        if not kept or kept.until < paused.parked[prospect.id].until:
+            updated = paused  # A longer pause that someone chose stays as it is.
+        result |= {"parkedUntil": updated.parked[prospect.id].until.isoformat()}
+    elif (
         rules
         and targeted_search(crm, rules, prospect.id, at)
         and (missing := targeted_search(updated, rules, prospect.id, at))

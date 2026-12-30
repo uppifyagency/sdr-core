@@ -373,6 +373,8 @@ class RecordDossier:
     # axis -> the page among the sources that shows a level under first_contact.with_source
     level_sources: Mapping[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     occasion_date: date | None = field(default=None, metadata={"omit_empty": True})
+    # A verified reason to wait, found by this study: the company is parked with its dossier.
+    park_reason: str = field(default="", metadata={"omit_empty": True})
 
 
 def _choice_errors(policy: DossierPolicy, choices: Mapping[str, str]) -> list[str]:
@@ -534,6 +536,10 @@ def _research_needed(policy: DossierPolicy, dossier: Dossier | None, now: dateti
     return None
 
 
+def fresh(policy: DossierPolicy, dossier: Dossier | None, now: datetime) -> bool:
+    return _research_needed(policy, dossier, now) is None
+
+
 @dataclass(frozen=True)
 class FirstContactDecision:
     outcome: FirstContact
@@ -645,6 +651,20 @@ def resume(
     if today >= dossier.occasion_date - timedelta(days=rule.window_days):
         return Resume.OCCASION_NEAR
     return None
+
+
+def window_opens(policy: DossierPolicy, dossier: Dossier | None) -> date | None:
+    """The day a dossier that waits for its dated occasion is studied again."""
+    rule = policy.occasion
+    if (
+        rule is None
+        or dossier is None
+        or dossier.occasion_date is None
+        or dossier.choices.get(rule.axis) not in rule.upcoming
+        or rule.axis in dossier.level_sources
+    ):
+        return None
+    return dossier.occasion_date - timedelta(days=rule.window_days)
 
 
 def first_step_refusal(

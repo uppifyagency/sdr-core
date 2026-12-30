@@ -106,8 +106,13 @@ def _page(
     return batch
 
 
-def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
+def read_mail(
+    store: Store, mail: MailBinding, now: datetime, confirmed: dict[str, str] | None = None
+) -> int:
     """Return the number of new messages. Close open attempts from exact, unique Sent copies.
+
+    Each attempt a person named in `confirmed` closes despite later events, or gets the reason
+    it stayed open.
 
     The caller may certify freshness only when this returns and the quarantine is empty.
     """
@@ -275,9 +280,15 @@ def read_mail(store: Store, mail: MailBinding, now: datetime) -> int:
             journal.release(held, store.read().ledger)
 
     # Last, so that an answer read by this same scan is already in the CRM.
+    confirmed = {} if confirmed is None else confirmed
     for row in pending:
-        if len(found[row.id]) == 1:
-            close_from_copy(store, mail, row, found[row.id][0], now)
-        elif evidence is not None and not found[row.id]:
-            evidence.close_if_absent(store, journal, mail, row, now)
+        copies = found[row.id]
+        if len(copies) == 1:
+            reason = close_from_copy(store, mail, row, copies[0], now, row.id in confirmed)
+        else:
+            reason = f"{len(copies)} Sent copies match" if copies else "no Sent copy matches"
+            if evidence is not None and not copies:
+                evidence.close_if_absent(store, journal, mail, row, now)
+        if row.id in confirmed:
+            confirmed[row.id] = reason or ""
     return count

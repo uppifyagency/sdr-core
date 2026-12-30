@@ -26,10 +26,15 @@ from sdr_core.core.suppression import _mailbox, prospects_of
 
 
 def undisturbed(
-    crm: CrmState, ledger: Ledger, outreach: Outreach, copy: MessageId, thread: ThreadId
+    crm: CrmState,
+    ledger: Ledger,
+    outreach: Outreach,
+    copy: MessageId,
+    thread: ThreadId,
+    confirmed: bool = False,
 ) -> bool:
     """`copy` is the stored Sent copy of the open attempt and `thread` its conversation.
-    Any doubt answers no."""
+    Any doubt answers no. A person who `confirmed` the send skips only what came after it."""
     sent = crm.messages.get(copy)
     if (
         outreach.prospect_id not in crm.prospects
@@ -57,6 +62,8 @@ def undisturbed(
     )
     if reserved is None:
         return False
+    if confirmed:
+        return True
     # Copies of our own confirmed sends can reach the Sent folder late. They are not news.
     ours = {o.receipt.provider_id for o in crm.outbox.values() if o.receipt} | {copy}
     ours |= {k for k, m in crm.messages.items() if _not_an_answer(crm, m)}

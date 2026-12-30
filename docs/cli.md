@@ -41,6 +41,7 @@ simulation uses the host clock and starts without prospects.
 | `prepare --payload JSON [--reply]` | Store a sequence step or reply using the [payload fields](operations.md). |
 | `reserve --outreach-id ID` | Check eligibility, reserve and dispatch a ready draft to fake mail, then record the result. |
 | `outcome --outreach-id ID` | Reconcile local evidence for an attempt. No receipt argument is accepted. |
+| `close-from-copy --outreach-id ID` | Close an uncertain send from its exact Sent copy after checking it, despite later mail. See [closing from a Sent copy by hand](delivery.md#closing-from-a-sent-copy-by-hand). |
 | `cycle` | Sync, reconcile and run at most one lane. Missing drafts or research can require operator work. |
 
 ```sh

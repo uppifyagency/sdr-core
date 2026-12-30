@@ -80,7 +80,7 @@ class Delivery:
             raise CommandRejected("trusted profile differs from configured operations")
         return current
 
-    def sync(self) -> int:
+    def sync(self, confirmed: dict[str, str] | None = None) -> int:
         """Scan as the only reader. Freshness returns only with nothing left in quarantine."""
         with (self.store.directory / "sync.lock").open("a+b") as lock:
             if not _try_lock(lock):
@@ -90,7 +90,7 @@ class Delivery:
             if snap.crm.mailbox_synced_at:
                 # A reserve sent straight to the store must not trust the scan before this one.
                 self.store.execute(snap.revision, Command(uid(), "begin_mailbox_sync", start, {}))
-            count = read_mail(self.store, self.mail, start)
+            count = read_mail(self.store, self.mail, start, confirmed)
             snap = self.checked()
             if not Receipts(self.store.directory).quarantined():
                 done = Command(
@@ -138,6 +138,23 @@ class Delivery:
         payload = {"messageId": message_id, "evidence": evidence}
         command = Command(uid(), "close_set_aside", self.clock(), payload)
         return self.store.execute(snap.revision, command).result
+
+    def close_from_copy(self, key: str) -> str:
+        """A person checked a send that mail about the prospect keeps open. Rescan and close it
+        from its Sent copy with every check of an automatic close but what came later."""
+        row = self.checked().crm.outbox.get(key)
+        if not row:
+            raise CommandRejected("unknown outreach")
+        if row.status not in OPEN:
+            if row.status in (OutreachStatus.SENT, OutreachStatus.FAILED):
+                return row.status
+            raise CommandRejected("no attempt to close")
+        confirmed = {key: "the attempt has a local receipt: run outcome"}
+        self.sync(confirmed)
+        status = self.store.read().crm.outbox[key].status
+        if status in OPEN:
+            raise CommandRejected(confirmed[key])
+        return status
 
     def reconcile(self, key: str) -> str:
         # Acceptance remains a fact even after a profile change.

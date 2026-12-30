@@ -758,6 +758,22 @@ def test_a_reply_beside_an_uncertain_follow_up_reaches_a_person_and_then_the_age
     assert len(world.provider.sent) == 3
 
 
+def test_a_refusal_in_an_out_of_office_keeps_the_send_visible_until_closed(world):
+    from sdr_core.delivery.alert import uncertain_sends
+
+    world.dispatch()
+    world.wait(minutes=1)
+    body = "I am out of the office until Monday. We are not interested, thank you."
+    refusal = copy_id(world.mail(body=body, subject="Out of office"))
+    assert world.status() == "unknown"
+    assert replies(world)[refusal]["category"] == "needs_review"
+    world.wait(hours=1)
+    assert uncertain_sends(world.crm, world.now) == ["first"]
+    assert world.service.close_from_copy("first") == "sent"
+    assert uncertain_sends(world.crm, world.now) == []
+    assert refusal in replies(world)
+
+
 def test_a_block_recorded_after_the_send_stays_after_closing_it(world):
     follow_up_then_reply(world)
     world.run("suppress_recipient", address=BUYER, reason="opt_out", evidence="By phone")

@@ -533,6 +533,95 @@ def test_unrelated_mail_does_not_matter(world):
     assert world.status() == "sent"
 
 
+OWNER = RULES.profile.mailboxes.owner
+
+
+def out_of_office(world):
+    world.mail(body="I am out of the office until Monday.", subject="Out of office")
+
+
+def automatic_answer_on_the_thread(world):
+    world.mail(
+        body="I am out of the office until Monday.",
+        subject="Automatic reply: Dining room",
+        answers=world.sent[0].message_id,
+    )
+
+
+def colleague_out_of_office(world):
+    world.mail("boss@acme.example", "I am away this week.", subject="Out of office")
+
+
+def report_to_the_owner(world):
+    world.mail(AGENT, "Daily report.", "Sent", to=OWNER, subject="Daily report")
+
+
+def alert_to_operations(world):
+    world.mail(AGENT, "The agent stopped.", "Sent", to="ops@corvino-labs.example", subject="Stop")
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        out_of_office,
+        automatic_answer_on_the_thread,
+        colleague_out_of_office,
+        report_to_the_owner,
+        alert_to_operations,
+    ],
+    ids=lambda event: event.__name__,
+)
+def test_mail_that_cannot_be_an_answer_does_not_keep_the_attempt_open(world, event):
+    world.dispatch()
+    world.wait(minutes=1)
+    event(world)
+    assert world.status() == "sent"
+    assert len(world.provider.sent) == 1
+
+
+@pytest.mark.parametrize("subject", ["Security alert", "Invoice 12", "We received your email"])
+def test_reviewed_unrelated_mail_does_not_keep_the_attempt_open(world, subject):
+    world.dispatch()
+    world.wait(minutes=1)
+    key = copy_id(world.mail("noreply@acme.example", "Nothing to do.", subject=subject))
+    assert world.status() == "unknown"
+    world.run("resolve_non_commercial", messageId=key, evidence="Read in full: a notice.")
+    assert world.status() == "sent"
+
+
+def automatic_reply_without_text(world):
+    world.mail(body="", subject="Automatic reply: Dining room")
+
+
+def report_with_the_buyer_in_copy(world):
+    world.mail(AGENT, "Daily report.", "Sent", to=OWNER, cc=BUYER, subject="Daily report")
+
+
+def our_mail_that_answers_the_copy(world):
+    world.mail(AGENT, "Daily report.", "Sent", to=OWNER, answers=world.sent[0].message_id)
+
+
+def owner_on_the_thread(world):
+    world.mail(OWNER, "I will call them.", answers=world.sent[0].message_id)
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        automatic_reply_without_text,
+        report_with_the_buyer_in_copy,
+        our_mail_that_answers_the_copy,
+        owner_on_the_thread,
+    ],
+    ids=lambda event: event.__name__,
+)
+def test_what_may_be_an_answer_still_keeps_the_attempt_open(world, event):
+    world.dispatch()
+    world.wait(minutes=1)
+    event(world)
+    assert world.status() == "unknown"
+
+
 def test_reply_after_the_close_waits_for_an_answer(world):
     world.dispatch()
     assert world.status() == "sent"

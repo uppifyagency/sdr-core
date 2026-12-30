@@ -163,3 +163,15 @@ def test_a_refusal_from_an_unknown_address_holds_the_first_contact():
     assert data["newContacts"] == []
     assert review_rows(data) == [("away", "needs_review")]
     assert is_suppressed(flow.crm, sender) is None
+
+
+def test_once_read_as_a_refusal_the_buyer_hears_nothing_more():
+    flow = refused_after_the_first_step()
+    evidence = "Read in full: the buyer refuses."
+    block = dict(address=BUYER, reason="refusal", evidence=evidence)
+    flow.run("suppress_recipient", block, DUE)
+    flow.run("resolve_non_commercial", dict(messageId="away", evidence=evidence), DUE)
+    data = queue(flow, "2027-02-12 10:00")
+    assert data["followUps"] == [] and data["replies"] == []
+    with pytest.raises(CommandRejected, match="suppressed"):
+        flow.prepare("second", flow.buyer, BUYER, 2, DUE)

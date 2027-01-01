@@ -180,7 +180,7 @@ def test_delivery_scans_even_when_research_is_stalled(tmp_path, monkeypatch):
     queue = snapshot(draft())
 
     research = replace(queue, sendable_now=0, need_prospects=True, report_due=False)
-    monkeypatch.setattr("sdr_core.delivery.cycle.build_queue", lambda *_: research)
+    monkeypatch.setattr("sdr_core.delivery.cycle.build_queue", lambda *_, **kwargs: research)
     runtime = FakeRuntime()
     for _ in range(3):
         assert service.cycle(runtime).lane == Lane.RESEARCH

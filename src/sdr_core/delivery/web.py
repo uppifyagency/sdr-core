@@ -25,7 +25,10 @@ def marker(directory, day, market):
 
 
 def claimed(directory, day, market, items, configured):
-    if any(i.lot.request.day == day and i.lot.request.market == market for i in items):
+    if any(
+        not i.lot.extra_id and i.lot.request.day == day and i.lot.request.market == market
+        for i in items
+    ):
         return True
     return any(
         (directory / f"ghost-{area.request(day).id}.json").exists()
@@ -101,7 +104,8 @@ def parse(text, day, slot, language, limit):
         slot["market"],
         slot["nextRegion"],
         slot["segment"],
-        "Public web search " + " ".join(result.sources),
+        ("Extra web search " if slot.get("reason") == "extra" else "Public web search ")
+        + " ".join(result.sources),
         language,
     )
     return request, SourceState(SourceStatus.DONE, candidates=tuple(rows))

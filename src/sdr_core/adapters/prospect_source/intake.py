@@ -19,8 +19,9 @@ from sdr_core.core.candidates import (
 )
 from sdr_core.core.codec import encode
 from sdr_core.core.commands import Command
-from sdr_core.core.model import CommandId, CrmState, Outcome, SourceKey
+from sdr_core.core.model import CommandId, CrmState, Outcome, RequestId, SourceKey
 from sdr_core.core.operations_profile import OperationsProfile
+from sdr_core.core.prospecting import RecordProspecting, pending_extra
 from sdr_core.core.prospects import prospect_id_for
 from sdr_core.core.store import Executed, RevisionConflict, Snapshot, Store
 
@@ -36,6 +37,7 @@ class Lot:
     request: SourceRequest
     candidates: tuple[Candidate, ...]
     partial: bool = False
+    extra_id: RequestId | None = None
 
     @property
     def close_id(self) -> CommandId:
@@ -100,6 +102,12 @@ def _settle(
     to_judge = {key for key, reason in screened.items() if reason is Screen.TO_JUDGE}
     judged = parse_verdicts(verdicts, lot.candidates, to_judge)
 
+    room = len(lot.candidates)
+    if lot.extra_id:
+        block = RecordProspecting(
+            request.market, request.day, request.region, (), request.query, extra_id=lot.extra_id
+        )
+        _, room = pending_extra(snapshot.crm, block, now)
     outcomes: dict[SourceKey, Outcome] = {}
     admissions, admitted, notes = [], [], []
     for candidate in lot.candidates:
@@ -110,6 +118,9 @@ def _settle(
         verdict = judged[key]
         outcomes[key] = verdict.decision.outcome
         if verdict.decision is Decision.ADMIT:
+            if len(admissions) >= room:
+                outcomes[key] = Outcome.DAILY_LIMIT
+                continue
             payload = {
                 "name": candidate.name,
                 "contacts": [{"email": verdict.email}],
@@ -138,6 +149,8 @@ def _settle(
             encode(c) for c in lot.candidates if outcomes[c.key] is Outcome.VERIFY_CONTACT
         ],
     }
+    if lot.extra_id:
+        block["extraId"] = lot.extra_id
     payload = {"admissions": admissions, "block": block}
     kind = "record_source_lot"
     if lot.partial:

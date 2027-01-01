@@ -275,7 +275,9 @@ def _good_waiting(crm: CrmState, rules: OperationsProfile, now: datetime, waitin
     return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
 
 
-def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> DailyQueue:
+def build_queue(
+    crm: CrmState, profile: OperationsProfile, now: datetime, *, ghost_enabled: bool = True
+) -> DailyQueue:
     rules = profile
     profile = rules.profile
     calendar = profile.calendar
@@ -590,6 +592,19 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     added = sum(calendar.local_date(p.created_at) == day for p in crm.prospects.values())
     study_limit = min(20, 60 - studied) if window else 0
     research_limit = study_limit if sum(counts.values()) < remaining + cap else 0
+
+    def enabled(row):
+        return ghost_enabled or not (crm.prospects[row["prospectId"]].source_key or "").startswith(
+            "gm2-"
+        )
+
+    if not ghost_enabled:
+        classifications = list(filter(enabled, classifications))
+        reviews = list(filter(enabled, reviews))
+        searches = [pair for pair in searches if enabled(pair[1])]
+        held_rows = {pid: pair for pid, pair in held_rows.items() if enabled(pair[1])}
+        research_rows = {k: deque(filter(enabled, rows)) for k, rows in research_rows.items()}
+
     # Held follow-ups take at most half, whatever their segment, so new accounts still advance.
     # They keep that half when enough accounts are ready: only a new dossier moves them on.
     held_first = sorted(held_rows.values(), key=lambda item: (item[0], item[1]["prospectId"]))
@@ -607,9 +622,41 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
     ]
     # One missing axis is a shorter study than a new company, and it opens a first contact.
     searches.sort(key=lambda item: item[0])
-    todo += [row for _, row in searches[: max(0, research_limit - len(todo))]]
-    new_rows = research_limit - len(todo)
-    todo += _rotate(research_rows, rules.registry, counts, cap, new_rows, lambda _: True)
+    if profile.extra_search:
+        groups = [defaultdict(deque) for _ in range(3)]
+        for row in [
+            *(row for _, row in held_first),
+            *(r for _, r in searches),
+            *(r for rows in research_rows.values() for r in rows),
+        ]:
+            p = crm.prospects[row["prospectId"]]
+            rank = 0
+            if p.dossier:
+                tier = research.score(rules.dossier, rules.registry, p, p.dossier).tier
+                rank = 1 if tier in (research.Tier.A, research.Tier.B) else 2
+            row["priority"] = ("new", "resume", "other")[rank]
+            if research_limit > 0 or "hold" in row:
+                groups[rank][p.segment].append(row)
+        todo = []
+        for group in groups:
+            held_left = max(0, study_limit + 1) // 2
+
+            def within_hold_limit(row):
+                nonlocal held_left
+                if "hold" not in row:
+                    return True
+                held_left -= 1
+                return held_left >= 0
+
+            todo = _rotate(
+                group, rules.registry, counts, cap, max(0, study_limit), within_hold_limit
+            )
+            if todo:
+                break
+    else:
+        todo += [row for _, row in searches[: max(0, research_limit - len(todo))]]
+        new_rows = research_limit - len(todo)
+        todo += _rotate(research_rows, rules.registry, counts, cap, new_rows, lambda _: True)
     review_slots = 0
     if policy_evidence and window:
         remaining_reviews = policy_evidence.reviews_per_day - evidence.reviews_today(
@@ -678,4 +725,10 @@ def build_queue(crm: CrmState, profile: OperationsProfile, now: datetime) -> Dai
             uncertain=[o.id for o in in_flight],
         )
     )
+    if profile.extra_search and data["needProspects"]:
+        data["extraSearch"] = encode(
+            prospecting.extra_slot(
+                profile, rules.registry, crm.prospecting, day, counts, cap, added
+            )
+        )
     return DailyQueue(details=data, **vars(summarize(data)))

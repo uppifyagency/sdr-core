@@ -26,6 +26,7 @@ from sdr_core.profile.schema import (
     CountryCode,
     CurrencyCode,
     Deals,
+    ExtraSearch,
     LanguageCode,
     Mailboxes,
     Market,
@@ -445,12 +446,34 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
             calendar = replace(calendar, reply_window=SendWindow(start, end))
     language = None
     web_first = False
+    extra = None
     if "web_search" in root.data:
-        t = root.table("web_search", _keys("language", "web_first"))
+        t = root.table("web_search", _keys("language", "web_first", "extra"))
         language = t.get("language", _language)
         if "web_first" in t.data:
             web_first = t.get("web_first", _boolean)
+        if "extra" in t.data:
+            x = t.table("extra", _keys("markets", "min_remaining", "daily_target", "empty_limit"))
+            names = x.items("markets", _text, non_empty=True)
+            extra = _build(
+                ExtraSearch,
+                markets=names,
+                min_remaining=x.get("min_remaining", lambda v: _int(v, 50, 100))
+                if "min_remaining" in x.data
+                else 50,
+                daily_target=x.get("daily_target", _count) if "daily_target" in x.data else 7,
+                empty_limit=x.get("empty_limit", _count) if "empty_limit" in x.data else 2,
+            )
     markets = _markets(root)
+    if (
+        extra
+        and markets
+        and (
+            len(set(extra.markets)) != len(extra.markets)
+            or set(extra.markets) - {m.name for m in markets}
+        )
+    ):
+        reader.fail("web_search.extra.markets", "expected distinct configured markets")
     legal_footer = _legal_footer(root)
     _check_required_footers(reader, markets, legal_footer)
     alerts = _alerts(root, mailboxes)
@@ -476,7 +499,13 @@ def parse_profile(data: Mapping[str, object]) -> Profile:
     )
     if reader.issues or profile is None:
         raise ProfileError(tuple(reader.issues))
-    return replace(profile, web_search_language=language, web_first=web_first, alerts=alerts)
+    return replace(
+        profile,
+        web_search_language=language,
+        web_first=web_first,
+        extra_search=extra,
+        alerts=alerts,
+    )
 
 
 _channel = _matching("mail|file", 'must be "mail" or "file"')

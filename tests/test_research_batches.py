@@ -189,7 +189,7 @@ def test_source_scope_and_resume_in_delivery(host, tmp_path):
     assert len(snap.crm.prospects) == 2 and snap.crm.prospecting[0].day == request().day
 
 
-@pytest.mark.parametrize("kind", ["classify_prospect", "finish_source_lot"])
+@pytest.mark.parametrize("kind", ["classify_prospect", "finish_source_lot", "start_extra_search"])
 def test_host_only(kind):
     with pytest.raises(CommandRejected):
         Command.parse_untrusted({"type": kind})

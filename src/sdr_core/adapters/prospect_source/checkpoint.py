@@ -7,8 +7,8 @@ from pathlib import Path
 
 from sdr_core.core.candidates import Candidate, Screen, parse_verdicts
 from sdr_core.core.codec import JsonObject, decode, encode
-from sdr_core.core.model import CommandRejected
-from sdr_core.core.prospecting import RecordProspecting, admit_prospecting
+from sdr_core.core.model import CommandRejected, RequestId
+from sdr_core.core.prospecting import RecordProspecting, admit_prospecting, pending_extra
 from sdr_core.core.store import Snapshot, Store
 
 from .base import SourceRequest, SourceState, SourceStatus
@@ -53,11 +53,12 @@ def stage(
     now: datetime,
     *,
     region_reason: str | None = None,
+    extra_id: RequestId | None = None,
 ) -> None:
     """Host supplies the DONE reply for this request while its market slot is due."""
     if state.status != SourceStatus.DONE:
         raise CommandRejected("only finished searches can enter review")
-    _stage(store, Lot(request, state.candidates), now, region_reason)
+    _stage(store, Lot(request, state.candidates, extra_id=extra_id), now, region_reason)
 
 
 def stage_partial(
@@ -100,17 +101,39 @@ def _stage(store: Store, lot: Lot, now: datetime, region_reason: str | None) -> 
         block = RecordProspecting(
             request.market, request.day, request.region, (), request.query, region_reason
         )
-        errors = admit_prospecting(rules.profile, snap.crm.prospecting, block, now)
+        if lot.extra_id:
+            pending_extra(snap.crm, replace(block, extra_id=lot.extra_id), now)
+            errors = []
+        else:
+            errors = admit_prospecting(rules.profile, snap.crm.prospecting, block, now)
         if errors:
             raise CommandRejected("; ".join(errors))
         item.remaining(snap)
         item.save(store)
 
 
+def ghost_enabled(directory: Path) -> bool:
+    path = directory / "ghost-map.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return True  # Manual imports work without a browser plan.
+    except (ValueError, OSError, RecursionError):
+        return False
+    return isinstance(data, list) or (isinstance(data, dict) and data.get("enabled") is True)
+
+
+def _disabled(store, lot):
+    return not ghost_enabled(store.directory) and (
+        (store.directory / f"ghost-{lot.request.id}.json").exists()
+        or any(c.key.startswith("gm2-") for c in lot.candidates)
+    )
+
+
 def pending(store: Store, snap: Snapshot, now: datetime) -> list[Checkpoint]:
     rules = snap.crm.operations
     day = rules.profile.calendar.local_date(now)
-    done = {(b.day, b.market) for b in snap.crm.prospecting}
+    done = {(b.day, b.market) for b in snap.crm.prospecting if not b.extra}
     result = []
     for path in sorted((store.directory / "source-reviews").glob("*.json")):
         try:
@@ -119,12 +142,30 @@ def pending(store: Store, snap: Snapshot, now: datetime) -> list[Checkpoint]:
             # Leave unreadable reviews for the operator. They cannot stop mail processing.
             continue
         request = item.lot.request
+        if _disabled(store, item.lot):
+            continue
+        if item.lot.extra_id:
+            try:
+                pending_extra(
+                    snap.crm,
+                    RecordProspecting(
+                        request.market,
+                        request.day,
+                        request.region,
+                        (),
+                        request.query,
+                        extra_id=item.lot.extra_id,
+                    ),
+                    now,
+                )
+            except CommandRejected:
+                continue
         if (
             item.path(store) == path
             and item.profile_digest == rules.digest
             and item.opened_at <= now
             and request.day <= day
-            and (request.day, request.market) not in done
+            and (item.lot.extra_id or (request.day, request.market) not in done)
             and item.lot.close_id not in snap.ledger
         ):
             result.append(item)
@@ -133,6 +174,8 @@ def pending(store: Store, snap: Snapshot, now: datetime) -> list[Checkpoint]:
 
 def accept(store: Store, snap: Snapshot, item: Checkpoint, verdicts: JsonObject, now: datetime):
     """The cycle lock serializes reviewers. Never retry a stale authorization."""
+    if _disabled(store, item.lot):
+        raise CommandRejected("source disabled")
     if item.profile_digest != snap.crm.operations.digest or item.opened_at > now:
         raise CommandRejected("stale source review")
     remaining = item.remaining(snap)

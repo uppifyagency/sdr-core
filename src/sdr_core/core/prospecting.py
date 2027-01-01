@@ -13,6 +13,7 @@ from sdr_core.core.model import (
     ContactCheck,
     ContactCheckId,
     CrmState,
+    ExtraAttempt,
     Outcome,
     ProspectId,
     ProspectingBlock,
@@ -50,6 +51,7 @@ class RecordProspecting:
     request_id: RequestId | None = None
     screening: Mapping[Outcome, int] = field(default_factory=dict)
     contact_checks: tuple[Candidate, ...] = ()
+    extra_id: RequestId | None = None
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,7 @@ def due_blocks(
     if not profile.calendar.in_send_window(now):
         return ()
     local = now.astimezone(profile.calendar.tz)
-    done = {b.market for b in blocks if b.day == local.date()}
+    done = {b.market for b in blocks if b.day == local.date() and not b.extra}
     return tuple(
         DueBlock(m.name, datetime.combine(local.date(), m.prospecting_at, profile.calendar.tz))
         for m in profile.markets
@@ -93,6 +95,74 @@ def next_region(market: Market, blocks: Sequence[ProspectingBlock]) -> str:
         coverage(market, blocks),
         key=lambda r: (r.last_searched is not None, r.last_searched or date.min, r.prospects),
     ).region
+
+
+def extra_room(profile, blocks, day, added):
+    policy = profile.extra_search
+    if not policy:
+        return 0
+    today = [b for b in blocks if b.day == day]
+    extras = [b for b in today if b.extra]
+    if len(extras) >= policy.empty_limit and not any(
+        b.prospect_ids for b in extras[-policy.empty_limit :]
+    ):
+        return 0
+    return max(0, policy.daily_target - added)
+
+
+def extra_slot(profile, registry, blocks, day, counts, cap, added):
+    room = extra_room(profile, blocks, day, added)
+    if not room:
+        return None
+    names = profile.extra_search.markets
+    today = [b for b in blocks if b.day == day]
+    last = next((b.market for b in reversed(today) if b.extra and b.market in names), None)
+    start = names.index(last) + 1 if last else 0
+    markets = {m.name: m for m in profile.markets}
+    for name in names[start:] + names[:start]:
+        market = markets[name]
+        segment = suggest_segment(profile, registry, name, counts, cap)
+        used = {b.region for b in today if b.market == name}
+        if not any(b.market == name and not b.extra for b in today):
+            used.add(next_region(market, blocks))
+        regions = tuple(r for r in market.regions if r not in used)
+        if regions and segment:
+            return dict(
+                market=name,
+                nextRegion=next_region(replace(market, regions=regions), blocks),
+                segment=segment,
+                room=room,
+                reason="extra",
+            )
+    return None
+
+
+def pending_extra(crm, payload, at):
+    profile = crm.operations.profile
+    day = profile.calendar.local_date(at)
+    latest = next((b for b in reversed(crm.prospecting) if b.extra and b.day == day), None)
+    if (
+        not latest
+        or latest.extra.id != payload.extra_id
+        or latest.request_id
+        or latest.at > at
+        or not profile.calendar.in_send_window(at)
+        or (latest.market, latest.region, day) != (payload.market, payload.region, payload.day)
+    ):
+        raise CommandRejected("inactive extra search")
+    added = sum(profile.calendar.local_date(p.created_at) == day for p in crm.prospects.values())
+    room = extra_room(profile, [b for b in crm.prospecting if b is not latest], day, added)
+    if not room or len(payload.prospect_ids) > room:
+        raise CommandRejected("extra daily limit")
+    return latest.extra, room
+
+
+def start_extra(crm: CrmState, attempt: ExtraAttempt, at: datetime):
+    day = crm.operations.profile.calendar.local_date(at)
+    block = ProspectingBlock(
+        attempt.market, day, attempt.region, (), "Extra web search started", at, extra=attempt
+    )
+    return replace(crm, prospecting=(*crm.prospecting, block)), {"extraId": attempt.id}
 
 
 def suggest_segment(
@@ -124,6 +194,14 @@ def admit_prospecting(
         errors.append("day must be today's local date")
     if not any(slot.market == market.name for slot in due_blocks(profile, blocks, now)):
         errors.append(f"market {market.name!r} is not due")
+    if any(
+        b.extra
+        and b.day == payload.day
+        and b.market == payload.market
+        and b.region == payload.region
+        for b in blocks
+    ):
+        errors.append("region reserved by extra search")
     if payload.region not in market.regions:
         errors.append(f"unknown region {payload.region!r} for {market.name!r}")
     elif (
@@ -134,7 +212,12 @@ def admit_prospecting(
 
 
 def record_prospecting(
-    crm: CrmState, payload: RecordProspecting, at: datetime, *, partial: bool = False
+    crm: CrmState,
+    payload: RecordProspecting,
+    at: datetime,
+    *,
+    partial: bool = False,
+    extra: ExtraAttempt | None = None,
 ) -> tuple[CrmState, JsonObject]:
     if not payload.evidence.strip():
         raise CommandRejected("search evidence must not be blank")
@@ -146,7 +229,7 @@ def record_prospecting(
     for block in crm.prospecting:
         if block.day != payload.day:
             continue
-        if block.market == payload.market:
+        if block.market == payload.market and not block.extra and not extra:
             raise CommandRejected(f"block already recorded for {payload.market} on {payload.day}")
         if counted := ids.intersection(block.prospect_ids):
             raise CommandRejected(f"prospect {min(counted)} already counted on {payload.day}")
@@ -161,6 +244,7 @@ def record_prospecting(
         payload.region_reason,
         payload.request_id,
         payload.screening,
+        extra,
     )
     result: JsonObject = {
         "market": payload.market,
@@ -172,7 +256,11 @@ def record_prospecting(
         result["contactChecks"] = len(payload.contact_checks)
     if partial:
         return replace(crm, contact_checks=checks), result | {"partial": True}
-    return replace(crm, prospecting=(*crm.prospecting, completed), contact_checks=checks), result
+    blocks = (*crm.prospecting, completed)
+    if extra:
+        blocks = tuple(completed if b.extra == extra else b for b in crm.prospecting)
+        result["extraId"] = extra.id
+    return replace(crm, prospecting=blocks, contact_checks=checks), result
 
 
 def contact_check_id(request_id: RequestId, key: SourceKey) -> ContactCheckId:

@@ -14,6 +14,7 @@ from sdr_core.core.model import (
     CommandRejected,
     CrmState,
     Direction,
+    ExtraAttempt,
     MessageId,
     Parked,
     ProspectId,
@@ -283,7 +284,35 @@ def record_dossier(crm: CrmState, payload: research.RecordDossier, at: datetime)
     return updated, result
 
 
+def admit_extra(crm: CrmState, attempt: ExtraAttempt, at: datetime):
+    from sdr_core.core.queue import build_queue
+
+    rules = rules_of(crm)
+    policy = rules.profile.extra_search
+    if (
+        not policy
+        or not timedelta() <= at - attempt.observed_at <= timedelta(seconds=60)
+        or not (
+            policy.min_remaining <= min(attempt.short_remaining, attempt.long_remaining)
+            and max(attempt.short_remaining, attempt.long_remaining) <= 100
+            and at < attempt.short_reset <= attempt.observed_at + timedelta(hours=5)
+            and at < attempt.long_reset <= attempt.observed_at + timedelta(days=7)
+        )
+    ):
+        raise CommandRejected("insufficient extra search quota")
+    slot = build_queue(crm, rules, at).details.get("extraSearch")
+    if (
+        not slot
+        or (attempt.market, attempt.region, attempt.segment)
+        != (slot["market"], slot["nextRegion"], slot["segment"])
+        or any(b.extra and b.extra.id == attempt.id for b in crm.prospecting)
+    ):
+        raise CommandRejected("extra search no longer available")
+
+
 def record_prospecting(crm: CrmState, payload: prospecting.RecordProspecting, at: datetime):
+    if payload.extra_id:
+        raise CommandRejected("extra needs a source lot")
     if crm.operations:
         errors = prospecting.admit_prospecting(crm.operations.profile, crm.prospecting, payload, at)
         if errors:
@@ -310,6 +339,11 @@ class RecoverSourceLot(FinishSourceLot):
 
 
 def admit_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime) -> None:
+    if payload.block.extra_id:
+        from sdr_core.core.queue import build_queue
+
+        if not build_queue(crm, rules_of(crm), at).need_prospects:
+            raise CommandRejected("no extra prospects needed")
     for admission in payload.admissions:
         admit_prospect(crm, admission, at)
 
@@ -318,6 +352,13 @@ def record_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime):
     """One command for the whole lot: a refused admission or block leaves nothing behind."""
     if payload.block.request_id is None:
         raise CommandRejected("a source lot names its request")
+    extra = None
+    if payload.block.extra_id:
+        if isinstance(payload, FinishSourceLot):
+            raise CommandRejected("extra search cannot carry over")
+        extra, _ = prospecting.pending_extra(crm, payload.block, at)
+        if any(a.segment != extra.segment for a in payload.admissions):
+            raise CommandRejected("extra segment changed")
     added = []
     for admission in payload.admissions:
         if admission.source_key is None:
@@ -326,6 +367,8 @@ def record_source_lot(crm: CrmState, payload: RecordSourceLot, at: datetime):
         added.append(result["prospectId"])
     if sorted(added) != sorted(payload.block.prospect_ids):
         raise CommandRejected("the block must list exactly the prospects the lot admits")
+    if extra:
+        return prospecting.record_prospecting(crm, payload.block, at, extra=extra)
     if isinstance(payload, RecoverSourceLot):
         rules = rules_of(crm)
         if payload.opened_at > at:

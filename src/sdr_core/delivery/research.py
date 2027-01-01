@@ -12,7 +12,7 @@ from sdr_core.adapters.prospect_source import checkpoint
 from sdr_core.adapters.runtime.base import ModelRuntime, RunResult
 from sdr_core.core.codec import JsonObject, decode, encode
 from sdr_core.core.commands import HANDLERS, Command
-from sdr_core.core.model import CommandId, CommandRejected
+from sdr_core.core.model import CommandId, CommandRejected, ExtraAttempt, RequestId
 from sdr_core.core.queue import DailyQueue
 from sdr_core.core.store import RevisionConflict, Snapshot, Store
 from sdr_core.ghost_browser import search
@@ -167,7 +167,11 @@ def with_sources(store: Store, snap: Snapshot, now: datetime, queue: DailyQueue)
     if not _allowed(queue):
         return queue
     items = checkpoint.pending(store, snap, now)
-    keys = tuple(f"{i.lot.request.id}:{len(i.verdicts)}" for i in items)
+    keys = tuple(
+        f"{i.lot.request.id}:{len(i.verdicts)}"
+        for i in items
+        if not i.lot.extra_id or queue.need_prospects
+    )
     return replace(queue, source_reviews=keys)
 
 
@@ -190,22 +194,47 @@ def run(
     if not limit or not _allowed(queue) or not active.is_file():
         return blocked
     items = {i.lot.request.id: i for i in checkpoint.pending(store, initial, start)}
-    sources = {key: tuple(c.key for c in i.remaining(initial)) for key, i in items.items()}
-    language = initial.crm.operations.profile.web_search_language
-    web_first = initial.crm.operations.profile.web_first
+    profile = initial.crm.operations.profile
+    language = profile.web_search_language
+    policy = profile.extra_search
+    scheduled = {key: i for key, i in items.items() if not i.lot.extra_id}
+    sources = {key: tuple(c.key for c in i.remaining(initial)) for key, i in scheduled.items()}
+    web_first = profile.web_first
     slot, mapped = None, False
     if language and limit >= 2:
         # Unknown provider scope blocks collection, but existing reviews can proceed.
         with suppress(ValueError, OSError, RecursionError):
             slot, mapped = web.available(
-                store.directory, queue, items.values(), web_first=web_first
+                store.directory, queue, scheduled.values(), web_first=web_first
             )
+    extra = False
+    if policy:
+        web_first = True
+        if not slot and sources:
+            queue = replace(queue, to_review=(), to_classify=(), to_research=())
+        elif (
+            not slot
+            and queue.need_prospects
+            and limit >= 2
+            and min(quota.short_remaining, quota.long_remaining) >= policy.min_remaining
+        ):
+            rows = queue.details["toResearch"]
+            if not rows or rows[0]["priority"] == "other":
+                if items:
+                    sources = {
+                        key: tuple(c.key for c in i.remaining(initial)) for key, i in items.items()
+                    }
+                    queue = replace(queue, to_review=(), to_classify=(), to_research=())
+                else:
+                    slot = queue.details.get("extraSearch")
+                    extra = bool(slot)
     batch = assign(store.directory, queue, limit, sources, collect=bool(slot), web_first=web_first)
     item = items.get(batch.request) if isinstance(batch, Assignment) else None
     duration = min(timeout(quota), host.rules.profile.calendar.time_left(start, replies=False))
     expires = start.astimezone(UTC) + duration
 
     def current():
+        nonlocal quota
         snap = host.checked()
         now = host.clock()
         view = host._lane_queue(snap, now)
@@ -214,12 +243,20 @@ def run(
             not latest
             or latest.observed_at < quota.observed_at
             or not latest.continue_research
+            or (
+                (extra or (item and item.lot.extra_id))
+                and (
+                    not view.need_prospects
+                    or min(latest.short_remaining, latest.long_remaining) < policy.min_remaining
+                )
+            )
             or not active.is_file()
             or not start.astimezone(UTC) <= now.astimezone(UTC) < expires
             or view.details["date"] != queue.details["date"]
             or not _allowed(view)
         ):
             raise CommandRejected("inactive research batch")
+        quota = latest
         return snap, now, view
 
     try:
@@ -228,6 +265,8 @@ def run(
                 found = search(store, queue, current, market=slot["market"])
                 return RunResult(0) if found else blocked
             day = date.fromisoformat(queue.details["date"])
+            if extra:
+                limit = min(limit, slot["room"])
             prompt = web.prompt(initial.crm.operations, slot, limit)
 
             def check_scope():
@@ -245,20 +284,51 @@ def run(
                     raise CommandRejected("market already assigned")
                 return now
 
-            check_scope()
-            web.marker(store.directory, day, slot["market"]).touch(exist_ok=False)
+            attempt = None
+            if extra:
+                snap, now, view = current()
+                if slot != view.details.get("extraSearch") or snap.revision != initial.revision:
+                    raise CommandRejected("extra assignment changed")
+                attempt = ExtraAttempt(
+                    RequestId(uuid4().hex),
+                    slot["market"],
+                    slot["nextRegion"],
+                    slot["segment"],
+                    quota.observed_at,
+                    quota.short_remaining,
+                    quota.long_remaining,
+                    quota.short_reset,
+                    quota.long_reset,
+                )
+                started = store.execute(
+                    snap.revision,
+                    Command(
+                        CommandId("extra:" + attempt.id), "start_extra_search", now, encode(attempt)
+                    ),
+                )
+            else:
+                check_scope()
+                web.marker(store.directory, day, slot["market"]).touch(exist_ok=False)
             result = runtime.run(prompt, workdir, duration, None)
             calls.append(result)
             if result.returncode or result.blocked:
                 return result
             request, state = web.parse(result.stdout, day, slot, language, limit)
-            checkpoint.stage(store, request, state, check_scope())
+            if attempt:
+                snap, now, _ = current()
+                if snap.revision != started.revision:
+                    raise CommandRejected("extra search context changed")
+                checkpoint.stage(store, request, state, now, extra_id=attempt.id)
+            else:
+                checkpoint.stage(store, request, state, check_scope())
             return RunResult(0)
         if not batch:
             if language:
                 return blocked
 
             return RunResult(0) if search(store, queue, current) else blocked
+        if item and item.lot.extra_id:
+            current()
         answers = {}
         if batch.ids:
             prompt = _prompt(initial, queue, batch, item)

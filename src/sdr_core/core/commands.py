@@ -19,6 +19,7 @@ from sdr_core.core.model import (
     CommandRejected,
     CrmState,
     Direction,
+    ExtraAttempt,
     Outreach,
     OutreachStatus,
     SendingPolicy,
@@ -26,7 +27,12 @@ from sdr_core.core.model import (
     ThreadId,
 )
 from sdr_core.core.operations_profile import OperationsProfile
-from sdr_core.core.prospecting import CloseContactCheck, RecordProspecting, close_contact_check
+from sdr_core.core.prospecting import (
+    CloseContactCheck,
+    RecordProspecting,
+    close_contact_check,
+    start_extra,
+)
 from sdr_core.core.prospects import (
     AddProspect,
     ClassifyProspect,
@@ -99,6 +105,7 @@ class Command:
     def parse_untrusted(cls, data: object) -> "Command":
         """Use for HTTP and model inputs. Only the local administrator binds a profile."""
         if isinstance(data, dict) and data.get("type") in (
+            "start_extra_search",
             "classify_prospect",
             "recover_source_lot",
             "finish_source_lot",
@@ -116,7 +123,13 @@ class Command:
             raise CommandRejected(
                 "command requires a trusted local administrator or mailbox adapter"
             )
-        return cls.parse(data)
+        command = cls.parse(data)
+        if (
+            command.type == "record_source_lot"
+            and decode(work.RecordSourceLot, command.payload).block.extra_id
+        ):
+            raise CommandRejected("extra search requires a trusted host")
+        return command
 
     @classmethod
     def parse(cls, data: object) -> "Command":
@@ -354,6 +367,7 @@ HANDLERS: Mapping[str, Handler[Any]] = {
     "edit_prospect": Handler(EditProspect, edit_prospect, admit_edit),
     "review_dossier": Handler(evidence.ReviewDossier, evidence.review_dossier),
     "record_dossier": Handler(RecordDossier, work.record_dossier),
+    "start_extra_search": Handler(ExtraAttempt, start_extra, work.admit_extra),
     "record_prospecting": Handler(RecordProspecting, work.record_prospecting),
     "close_contact_check": Handler(CloseContactCheck, close_contact_check),
     "recover_source_lot": Handler(

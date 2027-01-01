@@ -153,6 +153,10 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
     """Group receipts by provider acceptance and inbound by message time in the profile zone."""
     calendar = profile.calendar
     day = calendar.local_date(now)
+    totals = Counter()
+    for block in crm.prospecting:
+        if block.day == day:
+            totals[block.market] += len(block.prospect_ids)
     policy = crm.policy or SendingPolicy.from_profile(profile)
     reservations = [
         item
@@ -241,9 +245,7 @@ def report(crm: CrmState, profile: Profile, now: datetime) -> JsonObject:
         "total": _counts(Counter(c for _, c in inbound)),
         "sequences": dict(Counter(v.status.value for v in sequence.sequences(crm).values())),
         "stages": dict(Counter(p.stage.value for p in crm.prospects.values())),
-        "marketProspecting": {
-            block.market: len(block.prospect_ids) for block in crm.prospecting if block.day == day
-        },
+        "marketProspecting": dict(totals),
         "deals": {
             "byStage": dict(Counter(d.stage.value for d in crm.deals.values())),
             "overdue": dict(Counter(r.kind for r in deals.due(crm.deals, day - timedelta(days=1)))),

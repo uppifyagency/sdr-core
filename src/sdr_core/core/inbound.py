@@ -187,6 +187,8 @@ AUTO_REPLY_BODY = re.compile(
     r"|automatisch generiert)",
     re.I,
 )
+# Whoever answers an automatic reply writes "Re: Automatic reply": the subject is theirs.
+REPLY_PREFIX = re.compile(r"^(?:re|fw|fwd|aw|sv|r):", re.I)
 ADMIN_SUBJECT = re.compile(r"\b(fattura|invoice|pagamento|payment|scadenza pagamento)\b")
 NON_COMMERCIAL = re.compile(
     r"\b(newsletter|otp|verification code|codice di verifica|security alert|avviso di sicurezza)\b"
@@ -348,7 +350,7 @@ def evidence_text(body: str) -> str:
 def _request_text(message: IngestMessage) -> str:
     # A new subject can itself be the request. Ignore inherited conversation titles.
     body = evidence_text(message.body)
-    if re.match(r"^(?:re|fw|fwd|aw|sv|r):", message.subject.strip(), re.I):
+    if REPLY_PREFIX.match(message.subject.strip()):
         return body
     return message.subject + "\n" + body
 
@@ -392,7 +394,7 @@ def _is_auto_reply(message: IngestMessage, subject: str, text: str) -> bool:
         (message.header("Auto-Submitted") or "").startswith("auto-replied")
         or bool(message.header("X-Autoreply"))
         or message.header("Precedence") == "auto_reply"
-        or bool(AUTO_REPLY_SUBJECT.search(subject))
+        or bool(AUTO_REPLY_SUBJECT.search(subject) and not REPLY_PREFIX.match(subject.strip()))
         or bool(AUTO_REPLY_BODY.search(text[:300]))
     )
 
@@ -444,6 +446,9 @@ def _category(message: IngestMessage) -> tuple[Category, str, tuple[EmailAddress
         if not message.body.strip():
             # Only a header or a subject says it is automatic. A person may be behind it.
             return Category.NEEDS_REVIEW, "an automatic reply without text", sender
+        if REFUSAL.search(text):
+            # Nobody wrote it, so it blocks nobody. Someone may have, so nothing goes out unread.
+            return Category.NEEDS_REVIEW, "a refusal in an automatic reply", sender
         return Category.AUTO_REPLY, "automatic reply header or wording; not a person", sender
     if REFUSAL.search(text):
         if re.search(r"\?(?!\S)", written):  # not the "?" inside a link

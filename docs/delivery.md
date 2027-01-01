@@ -210,7 +210,13 @@ Message-ID. The first copy read stands and the other is skipped without a hold.
 An incoming message that is complete except for an automatic header or subject,
 with no text at all, waits in `replies` for review with the evidence "an
 automatic reply without text". A person may be behind it. It halts the sequences
-it is linked to, like any review.
+it is linked to, like any review. So does an automatic reply whose text refuses,
+such as "not interested", with the evidence "a refusal in an automatic reply". It
+blocks nobody: whoever reads it records a refusal with `suppress_recipient`,
+then closes the review with `resolve_non_commercial`, as for a mere notice. A stop
+in an automatic reply is an opt-out, as in any other mail. A subject such as
+"Re: Automatic reply" belongs to whoever answers the automatic reply, so only a
+header or the text can mark that message as automatic.
 
 Every scan starts by clearing the recorded sync time. It records a new one only
 after it reads every folder to the end and leaves nothing in quarantine. Until

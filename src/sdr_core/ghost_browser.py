@@ -40,9 +40,13 @@ class Area:
 
 
 def areas(path):
-    return decode(
-        tuple[Area, ...], json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-    )
+    data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique)
+    if isinstance(data, dict):
+        if data.get("enabled") is False:
+            return ()
+        if data.get("enabled") is True:
+            data = data.get("areas")
+    return decode(tuple[Area, ...], data)
 
 
 @contextmanager

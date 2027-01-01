@@ -525,6 +525,7 @@ class Outcome(StrEnum):
     VERIFY_CONTACT = "verify_contact"
     CHAIN = "chain"
     ADMITTED = "admitted"
+    DAILY_LIMIT = "daily_limit"
     DISCARDED = "discarded"
     VERIFY = "verify"
 
@@ -569,6 +570,19 @@ class ContactCheck:
 
 
 @dataclass(frozen=True)
+class ExtraAttempt:
+    id: RequestId
+    market: str
+    region: str
+    segment: SegmentId
+    observed_at: datetime
+    short_remaining: int
+    long_remaining: int
+    short_reset: datetime
+    long_reset: datetime
+
+
+@dataclass(frozen=True)
 class ProspectingBlock:
     market: str
     day: date  # local market slot, even when review finishes on a later day
@@ -579,6 +593,7 @@ class ProspectingBlock:
     region_reason: str | None = None
     request_id: RequestId | None = None
     screening: Mapping[Outcome, int] = field(default_factory=dict)
+    extra: ExtraAttempt | None = field(default=None, metadata={"omit_empty": True})
 
 
 @dataclass(frozen=True)

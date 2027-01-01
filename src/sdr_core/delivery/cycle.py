@@ -168,9 +168,12 @@ class Delivery:
         return self.store.execute(snap.revision, command).result["status"]
 
     def _lane_queue(self, snap: Snapshot, now: datetime) -> DailyQueue:
-        return build_queue(snap.crm, self.rules, now).for_lanes(
-            automatic_report=self.report_mode is ReportMode.SEND
-        )
+        return build_queue(
+            snap.crm,
+            self.rules,
+            now,
+            ghost_enabled=research.checkpoint.ghost_enabled(self.store.directory),
+        ).for_lanes(automatic_report=self.report_mode is ReportMode.SEND)
 
     def dispatch(self, key: str) -> str:
         with (self.store.directory / "dispatch.lock").open("a+b") as lock:

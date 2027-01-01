@@ -67,6 +67,8 @@ def test_thresholds(host, short, long, band, keep):
         "shortRemaining": short,
         "longRemaining": long,
         "limitReached": False,
+        "shortReset": (NOW + timedelta(minutes=300)).isoformat(),
+        "longReset": (NOW + timedelta(minutes=10080)).isoformat(),
     }
     if band == "replies":
         assert not runtime.calls

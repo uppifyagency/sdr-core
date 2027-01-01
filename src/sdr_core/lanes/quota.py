@@ -17,6 +17,8 @@ class ObservedQuota:
     short_remaining: int
     long_remaining: int
     limit_reached: bool
+    short_reset: datetime
+    long_reset: datetime
 
     @property
     def band(self) -> Band:
@@ -62,7 +64,15 @@ class _Sample:
             if not now < window.resets_at <= self.observed_at + timedelta(minutes=window.minutes):
                 raise ValueError("invalid reset")
             remaining[window.minutes] = 100 - window.used_percent
-        return ObservedQuota(self.observed_at, remaining[300], remaining[10080], self.limit_reached)
+        resets = {w.minutes: w.resets_at for w in self.windows}
+        return ObservedQuota(
+            self.observed_at,
+            remaining[300],
+            remaining[10080],
+            self.limit_reached,
+            resets[300],
+            resets[10080],
+        )
 
 
 def _read(path: Path) -> object:

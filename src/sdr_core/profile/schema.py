@@ -63,6 +63,14 @@ class Burst:
 
 
 @dataclass(frozen=True)
+class ExtraSearch:
+    markets: tuple[str, ...]
+    min_remaining: int = 50
+    daily_target: int = 7
+    empty_limit: int = 2
+
+
+@dataclass(frozen=True)
 class Market:
     name: str
     countries: tuple[CountryCode, ...]
@@ -146,4 +154,5 @@ class Profile:
     labels: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     web_search_language: LanguageCode | None = None
     web_first: bool = False
+    extra_search: ExtraSearch | None = field(default=None, metadata={"omit_empty": True})
     alerts: Alerts | None = field(default=None, metadata={"omit_empty": True})
